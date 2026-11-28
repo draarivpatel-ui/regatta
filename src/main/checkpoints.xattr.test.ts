@@ -122,6 +122,9 @@ describe.runIf(mac)('extended attributes and resource forks', () => {
     const { cwd, c } = setup({ 'a.txt': 'a original\n' })
     const step = await turn(c, cwd, 'edit', () => writeFileSync(join(cwd, 'a.txt'), 'a agent\n'))
     setAttribute(join(cwd, 'a.txt'), 'com.apple.lastuseddate#PS', 'x')
+    if (!execFileSync('xattr', [join(cwd, 'a.txt')], { encoding: 'utf8' }).includes('com.apple.provenance')) {
+      setAttribute(join(cwd, 'a.txt'), 'com.apple.provenance', 'x')
+    }
     expect(execFileSync('xattr', [join(cwd, 'a.txt')], { encoding: 'utf8' })).toContain('com.apple.provenance')
 
     const res = await c.rollback(step.id)
