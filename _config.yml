@@ -1,0 +1,7 @@
+defaults:
+  - scope:
+      path: ""
+    values:
+      image: https://aariv.xyz/regatta/docs/screenshot-heats.png
+twitter:
+  card: summary_large_image
