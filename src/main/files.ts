@@ -1,6 +1,7 @@
 // Backend for the Files panel.
 // Every path is relative to the workspace root and must stay inside it.
 
+import { isUtf8 } from 'node:buffer'
 import { promises as fs } from 'node:fs'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import type { FileContent, FileEntry } from '../shared/types'
@@ -133,7 +134,8 @@ export async function readFile(root: string, path: string): Promise<FileContent>
   }
   const bytes = await fs.readFile(abs)
   const head = bytes.subarray(0, Math.min(bytes.length, SNIFF_BYTES))
-  if (head.includes(0)) {
+  // Text in another encoding is not opened either: the bytes that are not UTF-8 would be replaced on save.
+  if (head.includes(0) || !isUtf8(bytes)) {
     return { path: rel, root: from, content: '', size: stat.size, binary: true, tooLarge: false }
   }
   return { path: rel, root: from, content: bytes.toString('utf8'), size: stat.size, binary: false, tooLarge: false }

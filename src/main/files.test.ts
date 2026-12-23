@@ -161,3 +161,24 @@ describe('writeFile', () => {
     expect(readFileSync(join(root, 'twice.txt'), 'utf8')).toBe('abcd')
   })
 })
+
+describe('text that is not UTF-8', () => {
+  it('is not opened for editing, because saving would replace the bytes it cannot read', async () => {
+    const latin1 = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])
+    writeFileSync(join(root, 'old.csv'), latin1)
+    const opened = await readFile(root, 'old.csv')
+    expect(opened.binary).toBe(true)
+    expect(opened.content).toBe('')
+    await expect(writeFile(root, 'old.csv', 'caf\uFFFD\nnew line\n', root, opened.content)).resolves.toBe('changed')
+    expect(readFileSync(join(root, 'old.csv')).equals(latin1)).toBe(true)
+  })
+
+  it('keeps a byte order mark and accented UTF-8 text as they are', async () => {
+    const bytes = Buffer.from('\uFEFFcafé\n', 'utf8')
+    writeFileSync(join(root, 'bom.txt'), bytes)
+    const opened = await readFile(root, 'bom.txt')
+    expect(opened.binary).toBe(false)
+    await writeFile(root, 'bom.txt', opened.content, root, opened.content)
+    expect(readFileSync(join(root, 'bom.txt')).equals(bytes)).toBe(true)
+  })
+})
