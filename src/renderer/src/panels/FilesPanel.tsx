@@ -18,6 +18,9 @@ import { errorMessage, useFileTree } from './files/useFileTree'
 /** What the panel asks before unsaved edits are dropped, or before a save replaces somebody else's change. */
 type Question = { kind: 'discard'; go: () => void } | { kind: 'overwrite' }
 
+// One save at a time, also when the panel was closed and opened again meanwhile: two writes could land in the wrong order.
+let writing = false
+
 export function FilesPanel(): React.JSX.Element {
   const tree = useFileTree()
   const request = useFiles((s) => s.openRequest)
@@ -52,8 +55,10 @@ export function FilesPanel(): React.JSX.Element {
   }, [])
 
   // Unsaved edits stay in the store while another side panel is open. Without edits the panel starts at the tree again.
+  // A read that is still running belongs to the panel that goes away, so it must not change the store later.
   useEffect(
     () => () => {
+      wanted.current += 1
       if (!hasUnsavedEdits(useFiles.getState())) useFiles.getState().setFile(null)
     },
     []
@@ -79,17 +84,22 @@ export function FilesPanel(): React.JSX.Element {
   )
 
   const save = useCallback(async (overwrite = false) => {
-    if (!file) return
+    if (!file || writing) return
+    writing = true
     setSaving(true)
     setError(null)
     try {
       const result = await bridge.invoke('files:write', file.path, draft, file.root, overwrite ? undefined : file.content)
-      if (result === 'changed') setQuestion({ kind: 'overwrite' })
+      if (result === 'changed') {
+        // The question is about the file that was being saved, so only ask while that one is still open.
+        if (useFiles.getState().file === file) setQuestion({ kind: 'overwrite' })
+      }
       // Only the saved text is marked as saved: whatever was typed meanwhile stays an unsaved edit.
       else useFiles.setState((s) => (s.file === file ? { file: { ...file, content: draft } } : s))
     } catch (err) {
       setError(errorMessage(err))
     } finally {
+      writing = false
       setSaving(false)
     }
   }, [file, draft])

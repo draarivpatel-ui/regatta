@@ -154,6 +154,19 @@ export default async function files() {
     t.check('the next save goes through without a question', readFileSync(join(project, 'notes.txt'), 'utf8') === 'mine again')
   })
 
+  await t.step('cmd s twice in a row', async () => {
+    await edit('pressed twice')
+    await win.focus(editor)
+    await win.evaluate((sel) => {
+      const el = document.querySelector(sel)
+      for (let i = 0; i < 2; i++) el.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true, cancelable: true }))
+    }, editor)
+    await win.waitForSelector('[data-testid=file-dirty]', { state: 'detached', timeout: 5000 })
+    await win.waitForTimeout(300)
+    t.check('it saves once and asks nothing', (await win.locator('[data-testid=files-overwrite-dialog]').count()) === 0)
+    t.check('the text is on disk', readFileSync(join(project, 'notes.txt'), 'utf8') === 'pressed twice')
+  })
+
   const results = await t.close()
   rmSync(project, { recursive: true, force: true })
   return results
