@@ -15,8 +15,8 @@ import { errorMessage, useFileTree } from './files/useFileTree'
 ;(window as unknown as { __regattaOpenFile: (path: string, line?: number) => void }).__regattaOpenFile = (path, line) =>
   useFiles.getState().requestOpen(path, line)
 
-/** What to do once the user agrees to drop the unsaved edits. */
-type Question = { go: () => void }
+/** What the panel asks before unsaved edits are dropped, or before a save replaces somebody else's change. */
+type Question = { kind: 'discard'; go: () => void } | { kind: 'overwrite' }
 
 export function FilesPanel(): React.JSX.Element {
   const tree = useFileTree()
@@ -47,7 +47,7 @@ export function FilesPanel(): React.JSX.Element {
 
   /** Goes on at once, or asks first when that would drop unsaved edits. */
   const leaveFile = useCallback((go: () => void) => {
-    if (hasUnsavedEdits(useFiles.getState())) setQuestion({ go })
+    if (hasUnsavedEdits(useFiles.getState())) setQuestion({ kind: 'discard', go })
     else go()
   }, [])
 
@@ -78,14 +78,15 @@ export function FilesPanel(): React.JSX.Element {
     [tree, openFile]
   )
 
-  const save = useCallback(async () => {
+  const save = useCallback(async (overwrite = false) => {
     if (!file) return
     setSaving(true)
     setError(null)
     try {
-      await bridge.invoke('files:write', file.path, draft, file.root)
+      const result = await bridge.invoke('files:write', file.path, draft, file.root, overwrite ? undefined : file.content)
+      if (result === 'changed') setQuestion({ kind: 'overwrite' })
       // Only the saved text is marked as saved: whatever was typed meanwhile stays an unsaved edit.
-      useFiles.setState((s) => (s.file === file ? { file: { ...file, content: draft } } : s))
+      else useFiles.setState((s) => (s.file === file ? { file: { ...file, content: draft } } : s))
     } catch (err) {
       setError(errorMessage(err))
     } finally {
@@ -130,18 +131,33 @@ export function FilesPanel(): React.JSX.Element {
       {/* Drawn on the page, not in the panel: the panel clips what is inside it. */}
       {question &&
         createPortal(
-          <ConfirmDialog
-            testId="files-discard-dialog"
-            title="Discard unsaved changes?"
-            body={`Your edits to ${file?.path ?? 'this file'} are not saved.`}
-            confirmLabel="Discard"
-            danger
-            onCancel={() => setQuestion(null)}
-            onConfirm={() => {
-              setQuestion(null)
-              question.go()
-            }}
-          />,
+          question.kind === 'discard' ? (
+            <ConfirmDialog
+              testId="files-discard-dialog"
+              title="Discard unsaved changes?"
+              body={`Your edits to ${file?.path ?? 'this file'} are not saved.`}
+              confirmLabel="Discard"
+              danger
+              onCancel={() => setQuestion(null)}
+              onConfirm={() => {
+                setQuestion(null)
+                question.go()
+              }}
+            />
+          ) : (
+            <ConfirmDialog
+              testId="files-overwrite-dialog"
+              title="This file changed on disk"
+              body={`${file?.path ?? 'The file'} was changed after you opened it. Saving replaces that version with yours.`}
+              confirmLabel="Save anyway"
+              danger
+              onCancel={() => setQuestion(null)}
+              onConfirm={() => {
+                setQuestion(null)
+                void save(true)
+              }}
+            />
+          ),
           document.body
         )}
     </div>

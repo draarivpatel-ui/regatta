@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { listDir, readFile, writeFile } from './files'
@@ -137,5 +137,27 @@ describe('writeFile', () => {
 
   it('needs the parent folder to exist already', async () => {
     await expect(writeFile(root, 'nowhere/file.txt', 'x', root)).rejects.toThrow()
+  })
+
+  it('refuses to save over a change made on disk since the file was opened', async () => {
+    writeFileSync(join(root, 'shared.txt'), 'one\ntwo\n')
+    const opened = await readFile(root, 'shared.txt')
+    writeFileSync(join(root, 'shared.txt'), 'one\ntwo\nadded by an agent\n')
+    const edited = 'one edited\ntwo\n'
+    expect(await writeFile(root, 'shared.txt', edited, root, opened.content)).toBe('changed')
+    expect(readFileSync(join(root, 'shared.txt'), 'utf8')).toBe('one\ntwo\nadded by an agent\n')
+
+    // Saving anyway is the user's choice: without the opened text there is nothing to compare.
+    expect(await writeFile(root, 'shared.txt', edited, root)).toBe('saved')
+    expect(readFileSync(join(root, 'shared.txt'), 'utf8')).toBe(edited)
+  })
+
+  it('saves twice in a row, and saves a file that is already gone', async () => {
+    writeFileSync(join(root, 'twice.txt'), 'a')
+    expect(await writeFile(root, 'twice.txt', 'ab', root, 'a')).toBe('saved')
+    expect(await writeFile(root, 'twice.txt', 'abc', root, 'ab')).toBe('saved')
+    rmSync(join(root, 'twice.txt'))
+    expect(await writeFile(root, 'twice.txt', 'abcd', root, 'abc')).toBe('saved')
+    expect(readFileSync(join(root, 'twice.txt'), 'utf8')).toBe('abcd')
   })
 })

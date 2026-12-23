@@ -75,7 +75,8 @@ export interface InvokeChannels {
   'workspace:set': (root: string) => WorkspaceInfo
   'files:list': (dir: string) => FileEntry[]
   'files:read': (path: string) => FileContent
-  'files:write': (path: string, content: string, openedIn: string) => void
+  /** `opened` is the text the editor started from; leave it out to replace the file whatever it holds now. */
+  'files:write': (path: string, content: string, openedIn: string, opened?: string) => 'saved' | 'changed'
   'search:run': (query: SearchQuery) => SearchResult
   'git:status': () => GitStatus | null
   /** Git panel. `cwd` null means the project folder; otherwise a folder a pane runs in. */

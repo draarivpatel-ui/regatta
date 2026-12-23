@@ -133,6 +133,27 @@ export default async function files() {
     t.check('Discard opens the other file, and nothing was written', !readFileSync(guide, 'utf8').includes('unsaved work'))
   })
 
+  await t.step('a change on disk is not overwritten', async () => {
+    await edit('mine')
+    writeFileSync(join(project, 'notes.txt'), 'written by an agent')
+    await win.click('[data-testid=file-save]')
+    await win.waitForSelector('[data-testid=files-overwrite-dialog]', { timeout: 5000 })
+    await win.waitForTimeout(300) // the dialog fades in
+    await t.shot('07-overwrite')
+    t.check('saving asks first and leaves the other version alone', readFileSync(join(project, 'notes.txt'), 'utf8') === 'written by an agent')
+    await win.click(no)
+    await win.waitForSelector('[data-testid=files-overwrite-dialog]', { state: 'detached', timeout: 5000 })
+    t.check('Cancel keeps the edits', (await win.inputValue(editor)) === 'mine')
+    await win.click('[data-testid=file-save]')
+    await win.click(yes)
+    await win.waitForSelector('[data-testid=file-dirty]', { state: 'detached', timeout: 5000 })
+    t.check('Save anyway writes the edits', readFileSync(join(project, 'notes.txt'), 'utf8') === 'mine')
+    await edit('mine again')
+    await win.click('[data-testid=file-save]')
+    await win.waitForSelector('[data-testid=file-dirty]', { state: 'detached', timeout: 5000 })
+    t.check('the next save goes through without a question', readFileSync(join(project, 'notes.txt'), 'utf8') === 'mine again')
+  })
+
   const results = await t.close()
   rmSync(project, { recursive: true, force: true })
   return results
