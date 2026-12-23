@@ -24,7 +24,7 @@ To open it:
 | Platform | Architecture | Status |
 | :--- | :--- | :--- |
 | macOS 13+ | Apple Silicon (`arm64`) | Supported and tested (`.dmg` and `.zip` on Releases page) |
-| macOS 13+ | Intel (`x64`) | Build from source (`npm run dev`) |
+| macOS 13+ | Intel (`x64`) | No download and not tested; you can try running it from source (`npm run dev`) |
 | Windows / Linux | `x64` / `arm64` | Not supported yet (worktree safety checks use macOS `lsof` and APFS clonefile) |
 
 ## Why I Built This
@@ -39,17 +39,16 @@ So I built Regatta around two main ideas: a live multi-pane terminal grid that t
 
 ## What Is Inside
 
-* **Multi-pane terminal grid (`1` to `16` panes):** Real PTY terminals (`@lydell/node-pty` + `@xterm/xterm`) with a layout picker, a Fleet sidebar that sorts panes by urgency (`Needs you`, `Working`, `Failed`, `Ready`), and a cross-project Inbox.
+* **Multi-pane terminal grid (`1` to `16` panes):** Real PTY terminals (`@lydell/node-pty` + `@xterm/xterm`) with a layout picker, a Fleet sidebar that groups panes by what they need (`Waiting on you`, `Working`, `Quiet`, `Ready for a prompt`, `Finished`), and a cross-project Inbox.
 * **Worktree Heats and Checkpoints:** Spin up 2 to 4 isolated git worktrees to test different approaches on the same task, run your project's test/lint commands against each lane, and only fast-forward merge when your branch hasn't moved and checks pass.
 * **Non-destructive Worktree Trash (`.regatta-trash`):** Instead of running `rm -rf` on finished worktrees, Regatta saves unmerged commits under `refs/regatta/discarded/*`, checks `lsof` so it never moves or empties a directory with an open process, and keeps trashed worktrees in `Settings > Storage` until you explicitly empty them.
-* **Built-in Git, Files, Find, and Preview panels:** Inspect diffs, search files, and preview a local dev server beside your terminal panes. The Git panel runs sandboxed git commands (`-c core.hooksPath=/dev/null`) so background status checks never trigger unexpected hooks or contact remotes.
-* **Workspace Snapshot Exporter (`src/shared/session-export.ts`):** Exports your active panes, branches, and worktree check results as a Markdown table or TSV log.
+* **Built-in Git, Files, Find, and Preview panels:** Inspect diffs, search files, and preview a local dev server beside your terminal panes. The Git panel runs git with an empty hooks folder (`-c core.hooksPath=...`) and every remote protocol switched off (`GIT_ALLOW_PROTOCOL`), so background status checks never trigger unexpected hooks or contact remotes.
 
 ![Regatta layout menu and pane controls](docs/screenshot-layout.png)
 
 ## Building and Running from Source
 
-You need macOS (Apple Silicon), Node.js 20+, and `git`.
+You need macOS on Apple Silicon (Intel is untested), Node.js 22.12 or newer, and `git`.
 
 ```sh
 git clone https://github.com/draarivpatel-ui/regatta.git
@@ -72,7 +71,7 @@ npm run dist    # package dist/Regatta-0.1.0-arm64.dmg and .zip via electron-bui
 * `src/main/` - Electron main process: PTY manager, git worktree engine (`heats/`), checkpoint journal, storage & trash safety checks, local MCP server, and IPC handlers.
 * `src/preload/` - Context-isolated preload bridge exposing typed IPC methods to the renderer.
 * `src/renderer/` - React 19 + Tailwind CSS + Zustand UI (pane grid, Fleet sidebar, Heats view, Git diff viewer, Settings).
-* `src/shared/` - Shared TypeScript types, theme contrast calculations, and session Markdown/TSV export helpers.
+* `src/shared/` - Shared TypeScript types and theme contrast calculations.
 * `scripts/e2e/` - Playwright end-to-end tests that launch the built Electron app in an isolated temp home folder.
 * `docs/` - Design notes on the repository safety rules (`docs/design/safety.md`) and packaging (`docs/PACKAGING.md`).
 
