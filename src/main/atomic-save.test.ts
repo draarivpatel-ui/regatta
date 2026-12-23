@@ -1,6 +1,6 @@
 // A save that dies half way (full disk, crash) must leave the file that was there before.
 
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { chmodSync, lstatSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -74,5 +74,28 @@ describe('a save on a full disk', () => {
     expect(() => new SettingsStore(dir).setPrefs({ quietAfterSec: 20 })).toThrow(/ENOSPC/)
     disk.full = false
     expect(new SettingsStore(dir).workspace('/nowhere').root).toBe(dir)
+  })
+})
+
+describe('a normal save', () => {
+  it('keeps the permissions of the file', () => {
+    saveConversation(dir, chat('First'))
+    const file = join(dir, 'chats', 'c1.json')
+    for (const mode of [0o600, 0o664]) {
+      chmodSync(file, mode)
+      saveConversation(dir, chat('Second'))
+      expect(statSync(file).mode & 0o777).toBe(mode)
+    }
+  })
+
+  it('writes to the file behind a link and leaves the link in place', () => {
+    saveConversation(dir, chat('First'))
+    const file = join(dir, 'chats', 'c1.json')
+    const elsewhere = join(dir, 'elsewhere.json')
+    renameSync(file, elsewhere)
+    symlinkSync(elsewhere, file)
+    saveConversation(dir, chat('Second'))
+    expect(lstatSync(file).isSymbolicLink()).toBe(true)
+    expect(JSON.parse(readFileSync(elsewhere, 'utf8')).title).toBe('Second')
   })
 })
