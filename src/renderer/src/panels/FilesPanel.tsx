@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { FileEntry } from '@shared/types'
+import type { FileContent, FileEntry } from '@shared/types'
 import { bridge } from '../lib/bridge'
 import { ConfirmDialog } from '../modes/flows/ConfirmDialog'
 import { hasUnsavedEdits, useFiles } from '../store/files'
@@ -16,7 +16,7 @@ import { errorMessage, useFileTree } from './files/useFileTree'
   useFiles.getState().requestOpen(path, line)
 
 /** What the panel asks before unsaved edits are dropped, or before a save replaces somebody else's change. */
-type Question = { kind: 'discard'; go: () => void } | { kind: 'overwrite' }
+type Question = { kind: 'discard'; go: () => void } | { kind: 'overwrite'; of: FileContent }
 
 // One save at a time, also when the panel was closed and opened again meanwhile: two writes could land in the wrong order.
 let writing = false
@@ -92,7 +92,7 @@ export function FilesPanel(): React.JSX.Element {
       const result = await bridge.invoke('files:write', file.path, draft, file.root, overwrite ? undefined : file.content)
       if (result === 'changed') {
         // The question is about the file that was being saved, so only ask while that one is still open.
-        if (useFiles.getState().file === file) setQuestion({ kind: 'overwrite' })
+        if (useFiles.getState().file === file) setQuestion({ kind: 'overwrite', of: file })
       }
       // Only the saved text is marked as saved: whatever was typed meanwhile stays an unsaved edit.
       else useFiles.setState((s) => (s.file === file ? { file: { ...file, content: draft } } : s))
@@ -139,7 +139,9 @@ export function FilesPanel(): React.JSX.Element {
       )}
 
       {/* Drawn on the page, not in the panel: the panel clips what is inside it. */}
+      {/* A question about a file that is no longer open is not shown, so it cannot let a save of another file through. */}
       {question &&
+        (question.kind === 'discard' || question.of === file) &&
         createPortal(
           question.kind === 'discard' ? (
             <ConfirmDialog

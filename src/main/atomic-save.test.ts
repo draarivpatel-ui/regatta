@@ -97,5 +97,10 @@ describe('a normal save', () => {
     saveConversation(dir, chat('Second'))
     expect(lstatSync(file).isSymbolicLink()).toBe(true)
     expect(JSON.parse(readFileSync(elsewhere, 'utf8')).title).toBe('Second')
+    // Also when the file behind the link is gone.
+    rmSync(elsewhere)
+    saveConversation(dir, chat('Third'))
+    expect(lstatSync(file).isSymbolicLink()).toBe(true)
+    expect(JSON.parse(readFileSync(elsewhere, 'utf8')).title).toBe('Third')
   })
 })

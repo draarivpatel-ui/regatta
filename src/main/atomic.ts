@@ -1,6 +1,7 @@
 // Saves a file so that a write that fails half way (a full disk, a crash of the app) leaves the old file whole.
 
-import { chmodSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 
 /**
  * Writes a file next to the target first and then renames it over the target. A link stays a link, and the file
@@ -13,7 +14,12 @@ export function writeFileAtomic(file: string, text: string): void {
     target = realpathSync(file)
     mode = statSync(target).mode & 0o777
   } catch {
-    // There is no file yet.
+    // There is no file yet, or a link whose target is missing. That link stays too.
+    try {
+      target = resolve(dirname(file), readlinkSync(file))
+    } catch {
+      // Not a link.
+    }
   }
   const tmp = `${target}.tmp-${process.pid}`
   try {
