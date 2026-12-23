@@ -45,8 +45,9 @@ What that means in practice:
 - An app you just built on your own Mac opens normally: `open dist/mac-arm64/Regatta.app`, or run
   the packaged e2e check below.
 - A copy someone **downloaded** carries the quarantine flag, so Gatekeeper blocks a plain double
-  click. To open it the first time: right click the app and choose Open, then click Open in the
-  dialog. If that is not enough, go to System Settings > Privacy & Security and click Open Anyway.
+  click. To open it the first time: try to open it once, then go to System Settings > Privacy &
+  Security and click Open Anyway. On macOS 14 and older, right clicking the app and choosing Open
+  also works.
 - If macOS says the app "is damaged and can't be opened", that is the quarantine flag plus the
   missing notarization. Clear the flag and it opens:
 

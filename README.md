@@ -7,7 +7,7 @@ Regatta is a macOS desktop app I built with Electron, React, TypeScript, and `no
 ## Download and Try It
 
 * **Download macOS Release (v0.1.0 DMG & ZIP):** [https://github.com/draarivpatel-ui/regatta/releases/tag/v0.1.0](https://github.com/draarivpatel-ui/regatta/releases/tag/v0.1.0)
-* **Video Walkthrough:** [https://aariv.me/regatta/docs/demo-720p.mp4](https://aariv.me/regatta/docs/demo-720p.mp4)
+* **Video Walkthrough:** [https://aariv.xyz/regatta/docs/demo-720p.mp4](https://aariv.xyz/regatta/docs/demo-720p.mp4)
 
 ### Opening the Downloaded App on macOS
 
@@ -19,7 +19,7 @@ To open it:
    ```sh
    xattr -cr /Applications/Regatta.app
    ```
-   (Or right-click `Regatta.app` in Finder and click **Open**.)
+   (Or try to open `Regatta.app` once, then go to **System Settings > Privacy & Security** and click **Open Anyway**.)
 
 | Platform | Architecture | Status |
 | :--- | :--- | :--- |
