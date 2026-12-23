@@ -1,9 +1,10 @@
 // Conversations and crew members as JSON in the app's data folder.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { CHAT_AGENTS, REASONING_LEVELS } from '../../shared/chat'
 import type { ChatAgent, ChatMessage, Conversation, Teammate } from '../../shared/chat'
+import { writeFileAtomic } from '../atomic'
 
 /** One file per conversation, so a conversation can be deleted on its own. */
 export function chatsDir(dataDir: string): string {
@@ -32,7 +33,7 @@ export function saveConversation(dataDir: string, conversation: Conversation): v
   const dir = chatsDir(dataDir)
   try {
     mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, `${safeName(conversation.id)}.json`), JSON.stringify(conversation, null, 2))
+    writeFileAtomic(join(dir, `${safeName(conversation.id)}.json`), JSON.stringify(conversation, null, 2))
   } catch {
     // A conversation that cannot be written to disk still works while the app is open.
   }
@@ -67,7 +68,7 @@ function teammateList(parsed: unknown): unknown[] {
 export function saveTeammates(dataDir: string, teammates: Teammate[]): void {
   try {
     mkdirSync(dataDir, { recursive: true })
-    writeFileSync(teammatesFile(dataDir), JSON.stringify(teammates, null, 2))
+    writeFileAtomic(teammatesFile(dataDir), JSON.stringify(teammates, null, 2))
   } catch {
     // Same as a conversation file: the app keeps working from memory.
   }

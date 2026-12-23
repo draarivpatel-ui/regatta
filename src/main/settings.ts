@@ -1,8 +1,9 @@
 // Small JSON settings file in the app's user data folder.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import type { Prefs, WorkspaceInfo } from '../shared/types'
+import { writeFileAtomic } from './atomic'
 
 interface StoredSettings {
   workspaceRoot: string | null
@@ -30,7 +31,7 @@ export class SettingsStore {
 
   private save(): void {
     mkdirSync(dirname(this.file), { recursive: true })
-    writeFileSync(this.file, JSON.stringify(this.data, null, 2))
+    writeFileAtomic(this.file, JSON.stringify(this.data, null, 2))
   }
 
   workspace(fallbackRoot: string): WorkspaceInfo {
