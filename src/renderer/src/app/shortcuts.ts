@@ -85,7 +85,8 @@ export function useShortcuts(): void {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey) return
+      // Command only: a terminal needs the Control keys, such as Ctrl+W to delete a word.
+      if (!e.metaKey || e.ctrlKey || e.altKey) return
       const key = e.key.toLowerCase()
       const n = Number(e.key)
       let handled: boolean
