@@ -1,5 +1,5 @@
 // One small confirm dialog for the three questions Flows mode asks: delete a flow, replace its steps with a
-// recipe, discard a run.
+// recipe, discard a run. The Files panel uses it too.
 
 import type { ReactNode } from 'react'
 import { Modal } from '../../components/overlay'

@@ -79,6 +79,60 @@ export default async function files() {
     t.check('Cmd+S saves while the editor has focus', readFileSync(join(project, 'docs', 'guide.md'), 'utf8').endsWith('added from the editor'))
   })
 
+  const editor = '[data-testid=file-editor]'
+  const askDiscard = '[data-testid=files-discard-dialog]'
+  const yes = '[data-testid=flow-confirm-yes]'
+  const no = '[data-testid=flow-confirm-cancel]'
+  const guide = join(project, 'docs', 'guide.md')
+  const edit = async (text) => {
+    await win.fill(editor, text)
+    await win.waitForSelector('[data-testid=file-dirty]', { timeout: 5000 })
+  }
+
+  await t.step('unsaved edits survive another panel', async () => {
+    await edit('unsaved work\nline two\n')
+    await win.click('[data-testid=panel-git]')
+    await win.waitForSelector('[data-testid=side-panel-git]', { timeout: 10000 })
+    await win.click('[data-testid=panel-files]')
+    await win.waitForSelector('[data-testid=side-panel-files]', { timeout: 10000 })
+    const kept = (await win.locator(editor).count()) ? await win.inputValue(editor) : 'the tree'
+    t.check('switching to Git and back keeps unsaved edits', kept === 'unsaved work\nline two\n', JSON.stringify(kept))
+    t.check('they are still marked as unsaved', (await win.locator('[data-testid=file-dirty]').count()) === 1)
+  })
+
+  await t.step('a hit in the same file', async () => {
+    await win.evaluate(() => window.__regattaOpenFile('docs/guide.md', 2))
+    await win.waitForTimeout(500)
+    const picked = await win.evaluate((sel) => {
+      const el = document.querySelector(sel)
+      return el ? el.value.slice(el.selectionStart, el.selectionEnd) : null
+    }, editor)
+    t.check('it moves to the line and keeps the edits', picked === 'line two' && (await win.inputValue(editor)).startsWith('unsaved work'), String(picked))
+  })
+
+  await t.step('back asks before dropping edits', async () => {
+    await win.click('[data-testid=file-back]')
+    await win.waitForSelector(askDiscard, { timeout: 5000 })
+    await win.waitForTimeout(300) // the dialog fades in
+    await t.shot('06-discard')
+    await win.click(no)
+    await win.waitForSelector(askDiscard, { state: 'detached', timeout: 5000 })
+    t.check('Cancel keeps the edits', (await win.inputValue(editor)).startsWith('unsaved work'))
+  })
+
+  await t.step('opening another file asks before dropping edits', async () => {
+    await win.evaluate(() => window.__regattaOpenFile('notes.txt', 1))
+    await win.waitForSelector(askDiscard, { timeout: 5000 })
+    await win.click(no)
+    await win.waitForSelector(askDiscard, { state: 'detached', timeout: 5000 })
+    t.check('Cancel stays in the edited file', (await win.inputValue(editor)).startsWith('unsaved work'))
+    await win.evaluate(() => window.__regattaOpenFile('notes.txt', 1))
+    await win.waitForSelector(askDiscard, { timeout: 5000 })
+    await win.click(yes)
+    await win.waitForFunction((sel) => document.querySelector(sel)?.value === 'hello world', editor, { timeout: 5000 })
+    t.check('Discard opens the other file, and nothing was written', !readFileSync(guide, 'utf8').includes('unsaved work'))
+  })
+
   const results = await t.close()
   rmSync(project, { recursive: true, force: true })
   return results
