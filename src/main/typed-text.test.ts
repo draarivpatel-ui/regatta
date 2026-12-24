@@ -21,6 +21,18 @@ describe('typedText', () => {
     }
   })
 
+  it.each([
+    '\x1b[M!! ',
+    '\x1b]4;1;rgb:ff/00/00\x07',
+    '\x1b]4;1;rgb:ff/00/00\x1b\\',
+    '\x1bP1$r0m\x1b\\'
+  ])('filters a terminal report across any split', (report) => {
+    for (let i = 0; i <= report.length; i++) {
+      expect(read([report.slice(0, i), report.slice(i) + 'typed\r'])).toBe('typed\r')
+    }
+    expect(read([...report, 'typed\r'])).toBe('typed\r')
+  })
+
   it('keeps text that only looks like the start of a key', () => {
     expect(read(['\x1bO', 'a\r'])).toBe('Oa\r')
     expect(read(['\x1b', 'O', 'p', 'e', 'n\r'])).toBe('Open\r')

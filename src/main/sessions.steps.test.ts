@@ -109,7 +109,17 @@ describe('step names from terminal input', () => {
     { chunks: ['\x1bO', 'a\r'], name: 'Oa' },
     { chunks: ['\x1b', '[200~pasted\x1b[201~\r'], name: 'pasted' },
     { chunks: ['test\x1b[', '1;5D\x1bO', 'A!\r'], name: 'test!' },
-    { chunks: ['ab\x7f\x1b[', '\x03', 'new [text]\r'], name: 'new [text]' }
+    { chunks: ['ab\x7f\x1b[', '\x03', 'new [text]\r'], name: 'new [text]' },
+    { chunks: ['\x1b[M!! abc\r'], name: 'abc' },
+    { chunks: ['\x1b[M!', '! abc\r'], name: 'abc' },
+    { chunks: ['\x1b]4;1;rgb:ff/00/00\x07abc\r'], name: 'abc' },
+    { chunks: ['\x1b]4;1;rgb:', 'ff/00/00\x1b', '\\abc\r'], name: 'abc' },
+    { chunks: ['\x1bP1$r0m\x1b\\abc\r'], name: 'abc' },
+    { chunks: ['\x1bP1$r0m\x1b', '\\abc\r'], name: 'abc' },
+    { chunks: ['\x1bb', 'rest\r'], name: 'rest' },
+    { chunks: ['\x1b', 'b', 'rest\r'], name: 'rest' },
+    { chunks: ['ab\x03new\r'], name: 'new' },
+    { chunks: ['ab', 'cd\x03new\r'], name: 'new' }
   ])('filters controls only from the label "$name"', async ({ chunks, name }) => {
     const { manager, steps } = setup(agent('gemini', 'output'), () => {})
     const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24 })
