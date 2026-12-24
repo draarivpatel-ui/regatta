@@ -1,6 +1,5 @@
 // Shared formatting for the Skipper heat views.
 
-
 import { AGENTS } from '@shared/agents'
 import type { HeatState, LaneState } from '@shared/heats'
 
@@ -33,24 +32,26 @@ export function formatElapsed(ms: number): string {
 }
 
 
-/** Elapsed time for one lane, live while it runs. */
-export function laneElapsed(startedAt: number | null, endedAt: number | null, now: number): string {
-  if (startedAt === null) return 'queued'
-  return formatElapsed((endedAt ?? now) - startedAt)
+/** Elapsed since a lane started, or "—" before it starts. */
+export function laneElapsed(lane: Pick<LaneState, 'startedAt' | 'durationMs'>, now: number): string {
+  if (lane.startedAt === null) return '—'
+  return formatElapsed(lane.durationMs ?? now - lane.startedAt)
 }
 
 
 function longestLaneMs(heat: HeatState, now: number): number {
-  const ends = heat.lanes.map((l) => {
-    if (l.durationMs !== null) return l.durationMs
-    if (l.startedAt !== null) return (l.endedAt ?? now) - l.startedAt
-    return 0
-  })
+  const ends = heat.lanes.map((lane) =>
+    lane.durationMs !== null && lane.durationMs !== undefined
+      ? lane.durationMs
+      : lane.startedAt !== null
+        ? now - lane.startedAt
+        : 0
+  )
   return Math.max(0, ...ends)
 }
 
 
-/** Header status text, for example "Racing, 3 lanes" style with a middle dot. */
+/** Header status line for a heat: "Racing · 3 lanes", "Decided · 2 lanes · 3 m", and so on. */
 export function heatStatusText(heat: HeatState, now: number): string {
   const n = heat.lanes.length
   switch (heat.status) {
@@ -59,17 +60,50 @@ export function heatStatusText(heat: HeatState, now: number): string {
     case 'waiting':
       return 'Waiting for your go-ahead'
     case 'racing':
-      if (heat.mode === 'handoff') return `Handing off \u00B7 ${heat.lanes.filter((lane) => lane.startedAt !== null).length} of ${n} attempts`
-      return `Racing \u00B7 ${n} ${n === 1 ? 'lane' : 'lanes'}`
+      if (heat.mode === 'handoff') return `Handing off · ${heat.lanes.filter((lane) => lane.startedAt !== null).length} of ${n} attempts`
+      return `Racing · ${n} ${n === 1 ? 'lane' : 'lanes'}`
     case 'decided':
       if (heat.mode === 'handoff') {
         const started = heat.lanes.filter((lane) => lane.startedAt !== null).length
-        return `Decided \u00B7 ${started} ${started === 1 ? 'attempt' : 'attempts'}`
+        return `Decided · ${started} ${started === 1 ? 'attempt' : 'attempts'}`
       }
-      return `Decided \u00B7 ${n} ${n === 1 ? 'lane' : 'lanes'} \u00B7 ${formatElapsed(longestLaneMs(heat, now))}`
+      return `Decided · ${n} ${n === 1 ? 'lane' : 'lanes'} · ${formatElapsed(longestLaneMs(heat, now))}`
     case 'merged':
       return 'Merged'
     case 'cancelled':
       return 'Cancelled'
     case 'error':
       return heat.error ?? 'Error'
+  }
+}
+
+
+/** Short badge label for a heat's status. */
+export function heatBadgeText(heat: HeatState): string {
+  switch (heat.status) {
+    case 'baseline':
+      return 'Baseline'
+    case 'waiting':
+      return 'Waiting'
+    case 'racing':
+      return 'Racing'
+    case 'decided':
+      return 'Decided'
+    case 'merged':
+      return 'Merged'
+    case 'cancelled':
+      return 'Cancelled'
+    case 'error':
+      return 'Error'
+  }
+}
+
+
+/** Baseline line naming the base commit and how its tests did. */
+export function baselineLine(heat: HeatState): string {
+  if (!heat.base) return 'No base commit yet'
+  const short = heat.base.slice(0, 7)
+  if (heat.baseline.length === 0) return `Baseline on ${short}: no checks yet`
+  const parts = heat.baseline.map((check) => `${check.name} ${check.status}`).join(', ')
+  return `Baseline on ${short}: ${parts}`
+}
