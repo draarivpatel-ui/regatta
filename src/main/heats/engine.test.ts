@@ -1050,9 +1050,13 @@ describe('emitting', () => {
       appendFileSync(join(cwd, 'src', 'app.js'), '// work in progress\n')
       writeFileSync(join(cwd, 'NEW.txt'), 'new\n')
     }
+    // The engine measures a running lane's live diff every DIFF_MS (2000ms) and emits at most
+    // every EMIT_MS (250ms). The lane must stay running across several of those samples so that, on
+    // a busy machine, at least one measurement and its emission land while the lane is still
+    // running; a lane that ends just after one sample turns that timing race flaky.
     const harness = makeHarness(['claude', 'codex'], {
-      claude: { ...SCENARIOS['good']!, delayMs: 3300, early },
-      codex: { ...SCENARIOS['good']!, delayMs: 3300, early }
+      claude: { ...SCENARIOS['good']!, delayMs: 9000, early },
+      codex: { ...SCENARIOS['good']!, delayMs: 9000, early }
     })
     const id = await decideHeat(harness, ['claude', 'codex'])
     const live = harness.emitted.filter(
