@@ -20,9 +20,9 @@ You need `node_modules` installed first (`npm install`), which also downloads th
 Everything lands in `dist/` (gitignored):
 
 - `dist/mac-arm64/Regatta.app`: the app bundle for Apple silicon.
-- `dist/Regatta-0.1.1-arm64.dmg`: the disk image to hand to someone. It has the app and an
+- `dist/Regatta-0.1.2-arm64.dmg`: the disk image to hand to someone. It has the app and an
   Applications link.
-- `dist/Regatta-0.1.1-arm64.zip`: the same app zipped, for drag and drop or an updater.
+- `dist/Regatta-0.1.2-arm64.zip`: the same app zipped, for drag and drop or an updater.
 
 The app is the same code that `npm run start` runs. The only packaging differences are:
 
@@ -86,6 +86,6 @@ after `npm run dist`:
 REGATTA_PACKAGED_APP=dist/mac-arm64/Regatta.app env -u ELECTRON_RUN_AS_NODE node scripts/e2e/run.mjs packaged
 ```
 
-It checks: the window opens on the home screen, `app:info` reports version 0.1.1, the main process
+It checks: the window opens on the home screen, `app:info` reports version 0.1.2, the main process
 finds `process.resourcesPath/video/regatta-video.js`, a Terminal pane starts and prints output
 (proving node-pty loads from the unpacked binary), and Settings > About opens.
