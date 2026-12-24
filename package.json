@@ -1,6 +1,6 @@
 {
   "name": "regatta",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Run many coding agents side by side in one desktop window.",
   "license": "MIT",
