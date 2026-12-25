@@ -100,7 +100,7 @@ export class ScheduleEngine {
     const found = this.schedules.find((s) => s.id === id)
     if (!found) throw new Error('That schedule is no longer here.')
     if (this.running.has(id)) return this.list()
-    await this.execute(found, false)
+    await this.execute(found, 'manual')
     return this.list()
   }
 
@@ -127,11 +127,11 @@ export class ScheduleEngine {
     const due = this.schedules.filter((s) => s.enabled && s.nextRunAt != null && s.nextRunAt <= now && !this.running.has(s.id))
     for (const schedule of due) {
       // Sequential so one slow start does not pile up; the running set skips overlaps.
-      await this.execute(schedule, caughtUp)
+      await this.execute(schedule, caughtUp ? 'catchup' : 'scheduled')
     }
   }
 
-  private async execute(schedule: Schedule, caughtUp: boolean): Promise<void> {
+  private async execute(schedule: Schedule, trigger: 'manual' | 'catchup' | 'scheduled'): Promise<void> {
     const current = this.schedules.find((s) => s.id === schedule.id)
     if (!current) return
     if (this.running.has(current.id)) return
@@ -139,25 +139,25 @@ export class ScheduleEngine {
     try {
       if (current.target.kind === 'crew') {
         const { conversationId } = await this.deps.runCrew(current.target.teammateId, current.target.prompt)
-        this.record(current.id, {
+        this.record(current.id, trigger !== 'manual', {
           at: this.clock(),
           ok: true,
-          note: caughtUp ? 'Caught up after Regatta was closed' : 'Started a conversation',
+          note: trigger === 'catchup' ? 'Caught up after Regatta was closed' : 'Started a conversation',
           conversationId,
           flowRunId: null
         })
       } else {
         const { flowRunId } = await this.deps.runFlow(current.target.flowId)
-        this.record(current.id, {
+        this.record(current.id, trigger !== 'manual', {
           at: this.clock(),
           ok: true,
-          note: caughtUp ? 'Caught up after Regatta was closed' : 'Started a flow run',
+          note: trigger === 'catchup' ? 'Caught up after Regatta was closed' : 'Started a flow run',
           conversationId: null,
           flowRunId
         })
       }
     } catch (err) {
-      this.record(current.id, {
+      this.record(current.id, trigger !== 'manual', {
         at: this.clock(),
         ok: false,
         note: messageOf(err),
@@ -169,13 +169,13 @@ export class ScheduleEngine {
     }
   }
 
-  private record(id: string, run: Schedule['runs'][number]): void {
+  private record(id: string, advance: boolean, run: Schedule['runs'][number]): void {
     const now = this.clock()
     this.schedules = this.schedules.map((s) => {
       if (s.id !== id) return s
       let nextRunAt: number | null
       try {
-        nextRunAt = s.enabled ? nextRunAfter(s.every, now) : null
+        nextRunAt = advance && s.enabled ? nextRunAfter(s.every, now) : s.nextRunAt
       } catch {
         nextRunAt = s.nextRunAt
       }

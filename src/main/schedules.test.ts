@@ -261,7 +261,8 @@ describe('running', () => {
 
   it('runNow leaves nextRunAt alone', async () => {
     const h = harness(tempDir())
-    const created = h.engine.save(crewSchedule())
+    const created = h.engine.save(crewSchedule({ every: { kind: 'hours', hours: 1 } }))
+    h.setNow(h.now() + 30 * 60_000)
     const before = created[0]!.nextRunAt
     const after = await h.engine.runNow(created[0]!.id)
     expect(h.crewCalls).toHaveLength(1)
