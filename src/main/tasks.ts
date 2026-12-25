@@ -41,7 +41,7 @@ export interface TaskStoreDeps {
 
 export class TaskStore {
   private tasks: Task[] = []
-  private readonly starting = new Set<string>()
+  private readonly starting = new Map<string, Task>()
   private readonly sessionHeats = new Set<string>()
   private readonly seenInHeats = new Set<string>()
 
@@ -155,13 +155,8 @@ export class TaskStore {
     const lead = this.leadOf(found)
     const order = [lead, ...found.backups]
     const prompt = this.promptFor(found)
-    const previous = {
-      status: found.status,
-      heatId: found.heatId,
-      note: found.note,
-      updatedAt: found.updatedAt
-    }
-    this.starting.add(id)
+    // Other tasks can save while the heat starts. Keep the original task on disk until it succeeds.
+    this.starting.set(id, found)
     const startedAt = this.clock()
     this.tasks = this.tasks.map((task) =>
       task.id === id ? { ...task, status: 'running', note: '', updatedAt: startedAt } : task
@@ -180,6 +175,7 @@ export class TaskStore {
         askBeforeNext: false,
         allowCommands: false
       })
+      this.starting.delete(id)
       this.sessionHeats.add(heat.id)
       const now = this.clock()
       this.tasks = this.tasks.map((task) =>
@@ -189,11 +185,11 @@ export class TaskStore {
       return this.list()
     } catch (err) {
       this.tasks = this.tasks.map((task) =>
-        task.id === id ? { ...task, ...previous } : task
+        task.id === id ? found : task
       )
-      throw err
-    } finally {
       this.starting.delete(id)
+      this.deps.emit(this.list())
+      throw err
     }
   }
 
@@ -293,7 +289,7 @@ export class TaskStore {
   }
 
   private persist(): void {
-    saveToDisk(this.deps.dataDir, this.tasks)
+    saveToDisk(this.deps.dataDir, this.tasks.map((task) => this.starting.get(task.id) ?? task))
     this.deps.emit(this.list())
   }
 

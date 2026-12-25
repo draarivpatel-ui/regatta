@@ -490,6 +490,21 @@ describe('TaskStore run', () => {
     await expect(store.run('nope-nope')).rejects.toThrow(/no longer here/)
   })
 
+  it('keeps a review note on disk when another task saves during a refused start', async () => {
+    const dir = tempDir()
+    const h = harness(dir)
+    const task = h.store.create(input({ note: 'Check the empty cart.' }), 'you')[0]!
+    h.failStartWith(new Error('No git repository'))
+    const pending = h.store.run(task.id)
+    const other = h.store.create(input({ title: 'Another task' }), 'mcp')[0]!
+    await expect(pending).rejects.toThrow(/git repository/)
+
+    const reopened = harness(dir).store
+    expect(reopened.get(other.id)).toEqual(other)
+    expect(reopened.get(task.id)).toEqual(task)
+    expect(h.emitted.at(-1)).toEqual([other, task])
+  })
+
   it('leaves a task in To do when the heat refuses to start', async () => {
     const { store, failStartWith } = harness(tempDir())
     const task = store.create(input(), 'you')[0]!
