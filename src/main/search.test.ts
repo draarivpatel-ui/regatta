@@ -214,3 +214,7 @@ describe('runSearch: rg', () => {
     })
   })
 })
+
+it('reports an invalid pattern even in an empty folder without git or rg', async () => {
+  await expect(runSearch(makeRoot(), { text: '[', regex: true }, noRgEnv)).rejects.toThrow(/regular expression/i)
+})

@@ -140,14 +140,8 @@ function parseGitGrepOutput(out: string): SearchMatch[] {
 }
 
 /** Column of the first match of query in line, or null when the line does not match. */
-function firstMatchColumn(line: string, query: SearchQuery): number | null {
-  if (query.regex) {
-    let re: RegExp
-    try {
-      re = new RegExp(query.text, query.caseSensitive ? '' : 'i')
-    } catch {
-      return null
-    }
+function firstMatchColumn(line: string, query: SearchQuery, re: RegExp | null): number | null {
+  if (re) {
     const m = re.exec(line)
     return m ? m.index + 1 : null
   }
@@ -193,6 +187,8 @@ function walk(root: string, visit: (path: string) => void): void {
 function searchNode(root: string, query: SearchQuery): SearchResult {
   const limit = query.limit ?? DEFAULT_LIMIT
   const matches: SearchMatch[] = []
+  // Compile before walking so a bad pattern reaches Find even in an empty folder.
+  const re = query.regex ? new RegExp(query.text, query.caseSensitive ? '' : 'i') : null
   let truncated = false
   walk(root, (full) => {
     if (truncated) return
@@ -206,7 +202,7 @@ function searchNode(root: string, query: SearchQuery): SearchResult {
     const path = posix(relative(root, full))
     const lines = text.split(/\r?\n/)
     for (let i = 0; i < lines.length; i++) {
-      const column = firstMatchColumn(lines[i] ?? '', query)
+      const column = firstMatchColumn(lines[i] ?? '', query, re)
       if (column == null) continue
       matches.push({ path, line: i + 1, column, text: (lines[i] ?? '').slice(0, MAX_COLUMNS) })
       if (matches.length > limit) {
