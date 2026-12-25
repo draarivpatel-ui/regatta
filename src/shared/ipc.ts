@@ -144,7 +144,7 @@ export interface InvokeChannels {
   'services:check': () => ServiceStatus[]
   'storage:scan': () => StorageReport
   /** Moves the chosen leftover worktrees to Regatta's trash while nothing is running inside them; any other is kept with its reason. */
-  'storage:removeWorktrees': (paths: string[]) => StorageReport
+  'storage:removeWorktrees': (paths: string[]) => StorageReport & { moved: string[] }
   /** Permanently deletes entries in Regatta's trash and their branches, skipping any in use. */
   'storage:emptyTrash': () => EmptyTrashResult
   /** Shows a folder from the last scan in Finder. */

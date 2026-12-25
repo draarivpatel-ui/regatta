@@ -1,5 +1,6 @@
 // Small formatters for the Storage section.
 
+import type { StorageReport } from '@shared/types'
 import { formatBytes } from '../../../lib/bytes'
 
 /** "1.2 GB", "84 MB", or "not measured" when a folder could not be read. */
@@ -74,4 +75,14 @@ export function removalResult(moved: number, kept: number): string {
   if (kept === 0) return head
   const tail = kept === 1 ? '1 was kept, its reason is shown above.' : `${kept} were kept, their reasons are shown above.`
   return `${head} ${tail}`
+}
+
+// A pane can claim a worktree mid-removal, taking it off the leftovers list without moving it.
+export function removalSummary(paths: string[], next: StorageReport & { moved: string[] }): string {
+  const moved = new Set(next.moved)
+  const listed = new Set(next.leftovers.filter((l) => l.reason).map((l) => l.path))
+  const kept = paths.filter((p) => !moved.has(p) && listed.has(p)).length
+  const skipped = paths.length - moved.size - kept
+  const result = removalResult(moved.size, kept)
+  return skipped ? `${result} ${skipped} ${skipped === 1 ? 'was' : 'were'} skipped.` : result
 }

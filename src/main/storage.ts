@@ -492,7 +492,7 @@ function keptReason(reason: string | null, real: string): string {
  * Moves one chosen leftover worktree to Regatta's trash through trashOwnedWorktree (removeOwnedWorktree),
  * or keeps it and notes why in `kept`.
  */
-async function removeOne(deps: StorageDeps, requested: string, base: string | null, kept: Map<string, string>): Promise<void> {
+async function removeOne(deps: StorageDeps, requested: string, base: string | null, kept: Map<string, string>, moved: string[]): Promise<void> {
   const real = await safeRealpath(requested)
   if (real === null) return skipped(requested, 'no such folder')
   // Strictly inside: worktreesDir itself is never a candidate.
@@ -524,6 +524,7 @@ async function removeOne(deps: StorageDeps, requested: string, base: string | nu
         identity: worktreeIdentity(real),
         dir: base
       })
+      if (result.status === 'trashed') moved.push(requested)
       if (result.status === 'kept' || result.status === 'foreign') kept.set(real, keptReason(result.reason, real))
     })
   } catch (err) {
@@ -531,7 +532,8 @@ async function removeOne(deps: StorageDeps, requested: string, base: string | nu
   }
 }
 
-export async function removeWorktrees(deps: StorageDeps, paths: string[]): Promise<StorageReport> {
+export async function removeWorktrees(deps: StorageDeps, paths: string[]): Promise<StorageReport & { moved: string[] }> {
+  const moved: string[] = []
   const kept = new Map<string, string>()
   const base = await safeRealpath(deps.worktreesDir)
   const asked = new Set<string>()
@@ -539,12 +541,12 @@ export async function removeWorktrees(deps: StorageDeps, paths: string[]): Promi
     if (typeof requested !== 'string' || requested.length === 0 || asked.has(requested)) continue
     asked.add(requested)
     try {
-      await removeOne(deps, requested, base, kept)
+      await removeOne(deps, requested, base, kept, moved)
     } catch (err) {
       skipped(requested, err instanceof Error ? firstLine(err.message) : String(err))
     }
   }
-  return report(deps, kept)
+  return { ...await report(deps, kept), moved }
 }
 
 export async function emptyStorageTrash(deps: StorageDeps): Promise<EmptyTrashResult> {
