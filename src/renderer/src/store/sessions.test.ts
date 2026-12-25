@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import type { EventChannels } from '@shared/ipc'
+import type { SessionInfo } from '@shared/types'
 import { AGENTS } from '@shared/agents'
 import { SessionManager } from '../../../main/sessions'
 
@@ -68,5 +69,42 @@ it('replays output once when live batches straddle the window snapshot', async (
     manager.disposeAll()
     vi.unstubAllGlobals()
     vi.useRealTimers()
+  }
+})
+
+it('keeps panes that open or close while the window loads', async () => {
+  vi.resetModules()
+  output.length = 0
+  const listeners = new Map<string, (payload: never) => void>()
+  const emit = (channel: string, payload: unknown): void => listeners.get(channel)?.(payload as never)
+  const pane = (id: string): SessionInfo => ({ id }) as SessionInfo
+  vi.stubGlobal('document', { createElement: () => ({ dataset: {}, remove() {} }) })
+  vi.stubGlobal('window', { regatta: {
+    on: listeners.set.bind(listeners),
+    invoke: async (channel: string, id: string) => {
+      if (channel === 'session:list') {
+        // Closed after the list was made, but told before the list arrives.
+        queueMicrotask(() => emit('session:removed', { id: 'early' }))
+        return [pane('kept'), pane('early'), pane('late')]
+      }
+      if (channel === 'session:snapshot') {
+        if (id === 'kept') {
+          emit('session:created', pane('new'))
+          emit('session:data', { id: 'new', data: 'new ', end: 4 })
+          emit('session:removed', { id: 'late' })
+        }
+        return { data: `${id} `, end: id.length + 1 }
+      }
+      return []
+    }
+  } })
+  try {
+    const { useSessions } = await import('./sessions')
+    await useSessions.getState().init()
+    const { order, sessions, focusedId, ready } = useSessions.getState()
+    expect({ order, ids: Object.keys(sessions), focusedId, ready }).toEqual({ order: ['kept', 'new'], ids: ['kept', 'new'], focusedId: 'new', ready: true })
+    expect(output).toEqual(['kept ', 'new '])
+  } finally {
+    vi.unstubAllGlobals()
   }
 })
