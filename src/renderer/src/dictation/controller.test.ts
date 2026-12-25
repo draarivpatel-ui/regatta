@@ -2,6 +2,7 @@
 // fake timers: one that never answers (so the 5 second limit fires and the pill offers a Retry) and
 // one that answers too late to be used (so the recording is released, not left running).
 
+import type { SessionInfo } from '@shared/types'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The behavior of the fake microphone for the test in progress, swapped per case.
@@ -151,6 +152,24 @@ describe('the microphone-open time limit', () => {
 })
 
 describe('dictation target', () => {
+  const first = { id: 'first', agent: 'codex', exitCode: null } as SessionInfo
+
+  it('offers the transcript for copying when the pane closes during transcription', async () => {
+    const mic = makeLateMic({ value: false })
+    const { controller, win, bridge, useDictation } = await world(async () => 'Keep these words')
+    const { useSessions } = await import('../store/sessions')
+    win.AudioContext = mic.audioContext
+    mic.resolve()
+    useSessions.setState({ focusedId: 'first', sessions: { first } })
+    controller.toggleDictation()
+    await vi.advanceTimersByTimeAsync(0)
+    controller.toggleDictation()
+    useSessions.setState({ focusedId: null, sessions: {} })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(bridge.send).not.toHaveBeenCalled()
+    expect(useDictation.getState().keptText).toBe('Keep these words')
+  }, 20000)
+
   it('keeps a pending transcript in its original pane when the shortcut is used again', async () => {
     let finish!: (text: string) => void
     const transcript = new Promise<string>((resolve) => { finish = resolve })
@@ -159,7 +178,7 @@ describe('dictation target', () => {
     const { useSessions } = await import('../store/sessions')
     win.AudioContext = mic.audioContext
     mic.resolve()
-    useSessions.setState({ focusedId: 'first' })
+    useSessions.setState({ focusedId: 'first', sessions: { first } })
     controller.toggleDictation()
     await vi.advanceTimersByTimeAsync(0)
     controller.toggleDictation()

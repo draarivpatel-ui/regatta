@@ -236,13 +236,13 @@ function deliver(text: string): void {
   const held = target
   target = null
   const ui = useDictation.getState()
+  const session = held?.kind === 'pane' ? useSessions.getState().sessions[held.id] : undefined
   if (held && held.kind === 'box' && held.el.isConnected) {
     insertIntoBox(held.el, text)
     ui.set({ phase: 'added', message: 'Added to your message', keptText: null, level: 0 })
-  } else if (held && held.kind === 'pane') {
-    const session = useSessions.getState().sessions[held.id]
-    bridge.send('session:write', held.id, text.replace(/\n/g, ' '))
-    ui.set({ phase: 'added', message: `Added to ${session ? AGENTS[session.agent].name : 'the terminal'}`, keptText: null, level: 0 })
+  } else if (session && session.exitCode === null) {
+    bridge.send('session:write', session.id, text.replace(/\n/g, ' '))
+    ui.set({ phase: 'added', message: `Added to ${AGENTS[session.agent].name}`, keptText: null, level: 0 })
   } else {
     ui.set({ phase: 'added', message: 'Here is what you said', keptText: text, level: 0 })
   }
