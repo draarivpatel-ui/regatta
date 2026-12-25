@@ -391,7 +391,19 @@ export class FlowEngine {
     registered()
     // Saved even if the app has just started to quit: the worktree exists, and its record must too.
     runtime.lastEmit = performance.now()
-    this.saveRun(run)
+    try {
+      this.saveRun(run)
+    } catch (err) {
+      // No pipeline will start. Keep any checkout visible so Discard can still retire it.
+      run.status = 'failed'
+      run.endedAt = Date.now()
+      for (const step of run.steps) step.status = 'skipped'
+      this.addIssue(run, `The run could not start because its history could not be saved: ${messageOf(err)}`)
+      this.runtimes.delete(id)
+      runtime.settleFinished()
+      this.emitRun(run)
+      throw err
+    }
     this.emitRun(run)
 
     // The pipeline starts on a later tick so the run this returns still has every step pending.

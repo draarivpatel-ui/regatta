@@ -188,6 +188,24 @@ describe('saved flows', () => {
 })
 
 describe('a run', () => {
+  it.each([false, true])('does not leave a live run when the first history write fails (isolated %s)', async (isolate) => {
+    const { engine, dataDir, runs, emitted } = writerHarness()
+    const flow = engine.save(makeFlow({ isolate }))
+    const blocked = join(dataDir, 'flow-runs')
+    writeFileSync(blocked, 'not a directory')
+    await expect(engine.run(flow.id)).rejects.toThrow(/flow-runs/)
+    expect(runs).toHaveLength(0)
+    expect(engine.runs()[0]).toMatchObject({ status: 'failed', endedAt: expect.any(Number) })
+    expect(emitted.at(-1)?.status).toBe('failed')
+    rmSync(blocked)
+    if (isolate) {
+      const failed = engine.runs()[0]!
+      expect(engine.busyPaths()).toContain(failed.worktree)
+      await engine.discard(failed.id)
+    }
+    expect(() => engine.remove(flow.id)).not.toThrow()
+  }, 30000)
+
   it('waits at the approval step and finishes once approved', async () => {
     const harness = writerHarness()
     const flow = harness.engine.save(makeFlow())
