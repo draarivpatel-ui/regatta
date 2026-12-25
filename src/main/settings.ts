@@ -29,9 +29,10 @@ export class SettingsStore {
     }
   }
 
-  private save(): void {
+  private save(next: StoredSettings): void {
     mkdirSync(dirname(this.file), { recursive: true })
-    writeFileAtomic(this.file, JSON.stringify(this.data, null, 2))
+    writeFileAtomic(this.file, JSON.stringify(next, null, 2))
+    this.data = next
   }
 
   workspace(fallbackRoot: string): WorkspaceInfo {
@@ -44,14 +45,12 @@ export class SettingsStore {
   }
 
   setPrefs(patch: Partial<Prefs>): Prefs {
-    this.data.prefs = { ...this.data.prefs, ...patch }
-    this.save()
+    this.save({ ...this.data, prefs: { ...this.data.prefs, ...patch } })
     return this.data.prefs
   }
 
   setWorkspace(root: string): void {
-    this.data.workspaceRoot = root
-    this.data.recent = [root, ...this.data.recent.filter((r) => r !== root)].slice(0, 8)
-    this.save()
+    const recent = [root, ...this.data.recent.filter((r) => r !== root)].slice(0, 8)
+    this.save({ ...this.data, workspaceRoot: root, recent })
   }
 }

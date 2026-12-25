@@ -161,3 +161,17 @@ describe('a normal save', () => {
     expect(JSON.parse(readFileSync(elsewhere, 'utf8')).title).toBe('Third')
   })
 })
+
+it('keeps the active project and preferences when saving settings fails', () => {
+  const settings = new SettingsStore(dir)
+  settings.setWorkspace(dir)
+  const next = join(dir, 'next')
+  mkdirSync(next)
+  disk.full = true
+  expect(() => settings.setWorkspace(next)).toThrow(/ENOSPC/)
+  expect(() => settings.setPrefs({ quietAfterSec: 20 })).toThrow(/ENOSPC/)
+  disk.full = false
+  expect(settings.workspace('/fallback')).toEqual(new SettingsStore(dir).workspace('/fallback'))
+  settings.setPrefs({ notifications: false })
+  expect(new SettingsStore(dir).prefs().quietAfterSec).toBe(8)
+})
