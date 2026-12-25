@@ -1,0 +1,110 @@
+import { expect, it, vi } from 'vitest'
+import type { EventChannels } from '@shared/ipc'
+import type { SessionInfo } from '@shared/types'
+import { AGENTS } from '@shared/agents'
+import { SessionManager } from '../../../main/sessions'
+
+let print: (data: string) => void
+vi.mock('@lydell/node-pty', () => ({
+  spawn: () => ({
+    pid: 123,
+    onData: (fn: typeof print) => { print = fn },
+    onExit() {},
+    kill() {}
+  })
+}))
+
+const output: string[] = []
+vi.mock('@xterm/xterm', () => ({
+  Terminal: class {
+    loadAddon() {}
+    onData() {}
+    dispose() {}
+    write(data: string) { output.push(data) }
+  }
+}))
+vi.mock('@xterm/addon-fit', () => ({ FitAddon: class {} }))
+
+it('replays output once when live batches straddle the window snapshot', async () => {
+  vi.useFakeTimers()
+  const listeners = new Map<string, (payload: EventChannels[keyof EventChannels]) => void>()
+  const manager = new SessionManager({
+    env: () => ({}),
+    agents: () => [{ ...AGENTS.shell, installed: true, path: '/bin/sh', version: null }],
+    hooks: {} as never,
+    workspaceRoot: () => '/tmp',
+    emit: (channel, payload) => listeners.get(channel)?.(payload),
+    quietAfterSec: () => 60,
+    createWorktree: async () => { throw new Error('unused') }
+  })
+  try {
+    const { id } = await manager.create({ agent: 'shell', cols: 80, rows: 24 })
+    print('history ')
+    vi.advanceTimersByTime(10)
+    vi.stubGlobal('document', { createElement: () => ({ dataset: {}, remove() {} }) })
+    vi.stubGlobal('window', { regatta: {
+      on: listeners.set.bind(listeners),
+      invoke: async (channel: string) => {
+        if (channel === 'session:list') {
+          print('live ')
+          vi.advanceTimersByTime(10)
+          print('pending ')
+          return manager.list()
+        }
+        if (channel === 'session:snapshot') {
+          const snapshot = manager.snapshot(id)
+          print('next ')
+          vi.advanceTimersByTime(10)
+          return snapshot
+        }
+        return []
+      }
+    } })
+    const { useSessions } = await import('./sessions')
+    await useSessions.getState().init()
+    print('next ')
+    vi.advanceTimersByTime(10)
+    expect(output.join('')).toBe('history live pending next next ')
+  } finally {
+    manager.disposeAll()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})
+
+it('keeps panes that open or close while the window loads', async () => {
+  vi.resetModules()
+  output.length = 0
+  const listeners = new Map<string, (payload: never) => void>()
+  const emit = (channel: string, payload: unknown): void => listeners.get(channel)?.(payload as never)
+  const pane = (id: string): SessionInfo => ({ id }) as SessionInfo
+  vi.stubGlobal('document', { createElement: () => ({ dataset: {}, remove() {} }) })
+  vi.stubGlobal('window', { regatta: {
+    on: listeners.set.bind(listeners),
+    invoke: async (channel: string, id: string) => {
+      if (channel === 'session:list') {
+        // Closed after the list was made, but told before the list arrives.
+        queueMicrotask(() => emit('session:removed', { id: 'early' }))
+        return [pane('kept'), pane('early'), pane('late')]
+      }
+      if (channel === 'session:snapshot') {
+        if (id === 'kept') {
+          emit('session:created', pane('new'))
+          emit('session:data', { id: 'new', data: 'new ', end: 4 })
+          emit('session:removed', { id: 'late' })
+        }
+        return { data: `${id} `, end: id.length + 1 }
+      }
+      return []
+    }
+  } })
+  try {
+    const { useSessions } = await import('./sessions')
+    await useSessions.getState().init()
+    const { order, sessions, focusedId, ready } = useSessions.getState()
+    expect({ order, ids: Object.keys(sessions), focusedId, ready }).toEqual({ order: ['kept', 'new'], ids: ['kept', 'new'], focusedId: 'new', ready: true })
+    expect(output).toEqual(['kept ', 'new '])
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

@@ -209,7 +209,7 @@ else app.whenReady().then(async () => {
     workspaceRoot: root,
     emit,
     quietAfterSec: () => settings.prefs().quietAfterSec,
-    createWorktree: (name) => createWorktree(root(), name),
+    createWorktree: (name, project) => createWorktree(project, name),
     steps: {
       // The step start is awaited by the session before it delivers submitted input, so it must settle
       // either way. Failures are logged and kept as failed steps in the history by the checkpoint store.
@@ -639,7 +639,7 @@ else app.whenReady().then(async () => {
       workspace: () => settings.workspace(defaultRoot),
       gitStatus: () => gitStatus(root()),
       sessions: () => s.list(),
-      output: (id) => s.snapshot(id),
+      output: (id) => s.snapshot(id).data,
       crew: () => chat.teammates(),
       search: (query) => runSearch(root(), query, shellEnv),
       heats: () => heats.list()

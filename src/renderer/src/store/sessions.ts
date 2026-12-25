@@ -1,3 +1,4 @@
+import type { EventChannels } from '@shared/ipc'
 import { create } from 'zustand'
 import type { AgentKind, DetectedAgent, SessionInfo, WorkspaceInfo } from '@shared/types'
 import { bridge } from '../lib/bridge'
@@ -23,6 +24,8 @@ interface SessionsState {
 }
 
 let subscribed = false
+let pending: EventChannels['session:data'][] | null = []
+const removed = new Set<string>()
 
 export const useSessions = create<SessionsState>((set, get) => ({
   sessions: {},
@@ -36,6 +39,11 @@ export const useSessions = create<SessionsState>((set, get) => ({
   init: async () => {
     if (!subscribed) {
       subscribed = true
+      // Hold live output until every pane has its history, including panes created during reload.
+      bridge.on('session:data', (batch) => {
+        if (pending) pending.push(batch)
+        else writeToTerminal(batch.id, batch)
+      })
       bridge.on('session:created', (info) => {
         ensureTerminal(info.id)
         set((s) => ({
@@ -51,6 +59,9 @@ export const useSessions = create<SessionsState>((set, get) => ({
         set((s) => (s.sessions[id] ? { sessions: { ...s.sessions, [id]: { ...s.sessions[id]!, exitCode } } } : s))
       )
       bridge.on('session:removed', ({ id }) => {
+        // Held output would bring the terminal of a closed pane back.
+        pending = pending?.filter((batch) => batch.id !== id) ?? null
+        removed.add(id)
         disposeTerminal(id)
         set((s) => {
           const sessions = { ...s.sessions }
@@ -69,24 +80,36 @@ export const useSessions = create<SessionsState>((set, get) => ({
         set({ focusedId: id })
       })
     }
-    const [agents, workspace, existing] = await Promise.all([
-      bridge.invoke('agents:list'),
-      bridge.invoke('workspace:get'),
-      bridge.invoke('session:list')
-    ])
-    // After a window reload, replay what each live session already printed.
-    for (const info of existing) {
-      ensureTerminal(info.id)
-      writeToTerminal(info.id, await bridge.invoke('session:snapshot', info.id))
+    try {
+      const [agents, workspace, existing] = await Promise.all([
+        bridge.invoke('agents:list'),
+        bridge.invoke('workspace:get'),
+        bridge.invoke('session:list')
+      ])
+      // Panes can come and go while the list is on its way, and what the events say is newer.
+      set((s) => {
+        const listed = existing.filter((info) => !removed.has(info.id))
+        const order = [...new Set([...listed.map((info) => info.id), ...s.order])]
+        return {
+          agents,
+          workspace,
+          sessions: { ...Object.fromEntries(listed.map((info) => [info.id, info])), ...s.sessions },
+          order,
+          focusedId: s.focusedId ?? order[order.length - 1] ?? null
+        }
+      })
+      // After a window reload, replay what each live session already printed.
+      for (const { id } of existing) {
+        const snapshot = await bridge.invoke('session:snapshot', id)
+        if (!removed.has(id)) writeToTerminal(id, snapshot)
+      }
+      set({ ready: true })
+    } finally {
+      // Also when a request failed, or no pane would show output again.
+      const held = pending ?? []
+      pending = null
+      for (const batch of held) writeToTerminal(batch.id, batch)
     }
-    set({
-      agents,
-      workspace,
-      sessions: Object.fromEntries(existing.map((i) => [i.id, i])),
-      order: existing.map((i) => i.id),
-      focusedId: existing[existing.length - 1]?.id ?? null,
-      ready: true
-    })
   },
 
   createSession: async (agent, cwd) => {

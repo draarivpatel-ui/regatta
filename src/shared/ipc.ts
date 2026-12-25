@@ -58,7 +58,7 @@ export interface InvokeChannels {
   'agents:rescan': () => DetectedAgent[]
   'session:create': (opts: CreateSessionOptions) => SessionInfo
   'session:list': () => SessionInfo[]
-  'session:snapshot': (id: string) => string
+  'session:snapshot': (id: string) => { data: string; end: number }
   'session:kill': (id: string) => void
   'session:remove': (id: string) => void
   'session:restart': (id: string) => SessionInfo
@@ -285,7 +285,7 @@ export type AppCommand =
 export interface EventChannels {
   'app:command': { command: AppCommand }
   'session:created': SessionInfo
-  'session:data': { id: string; data: string }
+  'session:data': { id: string; data: string; end: number }
   'session:status': { id: string; status: SessionStatus }
   'session:exit': { id: string; exitCode: number | null }
   'session:removed': { id: string }

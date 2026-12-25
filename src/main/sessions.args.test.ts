@@ -1,6 +1,11 @@
 // Tests for the command line a pane starts an agent with: extra arguments (agent tools) come last,
 // after the hook settings and the Codex notify arguments.
 
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createWorktree } from './git'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DetectedAgent } from '../shared/types'
 
@@ -83,3 +88,36 @@ it('does not restore a pane that failed to start when the window reloads', async
   await expect(manager.create({ agent: 'claude', cols: 80, rows: 24 })).rejects.toThrow(/Failed to spawn/)
   expect(manager.list()).toEqual([])
 })
+
+it('keeps an isolated crew in the original project if the workspace switches during checkout', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rg-crew-'))
+  vi.stubEnv('REGATTA_WORKTREES_DIR', join(dir, 'worktrees'))
+  try {
+    const repo = (name: string): string => {
+      const cwd = join(dir, name)
+      execFileSync('git', ['init', '-q', cwd])
+      writeFileSync(join(cwd, 'project'), name)
+      execFileSync('git', ['add', 'project'], { cwd })
+      execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.org', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'init'], { cwd })
+      return cwd
+    }
+    let active = repo('first')
+    const other = repo('second')
+    const manager = new SessionManager({
+      env: () => ({}),
+      agents: () => [agent('codex', 'output')],
+      hooks: {} as never,
+      workspaceRoot: () => active,
+      emit: () => {},
+      quietAfterSec: () => 60,
+      createWorktree: (name, root = active) => createWorktree(root, name)
+    })
+    managers.push(manager)
+    const crew = manager.launchSet({ agents: [{ kind: 'codex', count: 2 }], isolate: true, cols: 80, rows: 24 })
+    active = other
+    expect((await crew).map((pane) => readFileSync(join(pane.cwd, 'project'), 'utf8'))).toEqual(['first', 'first'])
+  } finally {
+    vi.unstubAllEnvs()
+    rmSync(dir, { recursive: true, force: true })
+  }
+}, 30000)

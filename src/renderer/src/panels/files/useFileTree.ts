@@ -95,7 +95,8 @@ export function useFileTree(): FileTree {
       const list = await fetchDir(dir)
       if (cancelled) return
       if (!list) return
-      if (cache.current.get(dir) !== list) pending[dir] = list
+      // fetchDir caches before returning, even when the tree has never shown this folder.
+      pending[dir] = list
       if (visited % 64 === 0) flush()
       for (const entry of list) if (entry.kind === 'dir') await visit(entry.path)
     }
@@ -118,7 +119,8 @@ export function useFileTree(): FileTree {
         return
       }
       setOpen((prev) => ({ ...prev, [path]: true }))
-      if (cache.current.has(path)) return
+      const cached = cache.current.get(path)
+      if (cached) return publish({ [path]: cached })
       setLoading((prev) => ({ ...prev, [path]: true }))
       void fetchDir(path).then((list) => {
         setLoading((prev) => {
