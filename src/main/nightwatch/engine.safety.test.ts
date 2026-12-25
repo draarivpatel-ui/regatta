@@ -905,6 +905,8 @@ describe('branches the night made', () => {
     expect(branches(harness.repo)).toEqual([run.branch])
     expect(existsSync(run.worktree!)).toBe(false)
     expect(runOf(harness).note).toContain("Moved its worktree to Regatta's trash")
+    expect((await emptyTrash(harness.worktrees)).outcomes[0]?.status).toBe('deleted')
+    expect(sh(['rev-parse', run.branch!], harness.repo).trim()).toBe(theirs)
   }, 90000)
 
   it('parks the tested commit before it retires a discarded run, so even a commit of the user inside it survives emptyTrash and garbage collection', async () => {

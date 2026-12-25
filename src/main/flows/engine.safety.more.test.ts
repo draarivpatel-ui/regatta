@@ -198,6 +198,8 @@ describe('what a run keeps instead of removing', () => {
       expect(regattaBranches(h.repo)).toEqual([run.branch])
       expect(existsSync(run.worktree!)).toBe(false)
       expect(notesOf(h, run.id)).toContain(run.branch)
+      expect((await emptyTrash(h.worktrees)).outcomes[0]?.status).toBe('deleted')
+      expect(sh(['rev-parse', run.branch!], h.repo).trim()).toBe(theirs)
       expect(runOf(h, run.id).worktree).toBeNull()
     }
   }, LONG)
