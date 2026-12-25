@@ -33,6 +33,7 @@ interface Entry {
   term: Terminal
   fit: FitAddon
   host: HTMLDivElement
+  end: number
   opened: boolean
   cols: number
   rows: number
@@ -59,7 +60,7 @@ function create(id: string): Entry {
   host.className = 'term-host'
   host.dataset['session'] = id
   term.onData((data) => bridge.send('session:write', id, data))
-  const entry: Entry = { term, fit, host, opened: false, cols: 0, rows: 0 }
+  const entry: Entry = { term, fit, host, end: 0, opened: false, cols: 0, rows: 0 }
   entries.set(id, entry)
   return entry
 }
@@ -68,8 +69,12 @@ export function ensureTerminal(id: string): Entry {
   return entries.get(id) ?? create(id)
 }
 
-export function writeToTerminal(id: string, data: string): void {
-  ensureTerminal(id).term.write(data)
+// A live batch can start before the snapshot ends. Only write its unseen suffix.
+export function writeToTerminal(id: string, { data, end }: { data: string; end: number }): void {
+  const entry = ensureTerminal(id)
+  if (end <= entry.end) return
+  entry.term.write(data.slice(Math.max(0, entry.end - (end - data.length))))
+  entry.end = end
 }
 
 export function attachTerminal(id: string, container: HTMLElement): void {
@@ -145,9 +150,6 @@ export function setTerminalFontSize(size: number): void {
     fitTerminal(id)
   }
 }
-
-// All pty output flows straight into the matching terminal, without touching React.
-bridge.on('session:data', ({ id, data }) => writeToTerminal(id, data))
 
 // Lets e2e tests read what a pane shows.
 ;(window as unknown as { __regattaText: typeof terminalText }).__regattaText = terminalText

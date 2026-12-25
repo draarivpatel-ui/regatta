@@ -1,3 +1,4 @@
+import type { EventChannels } from '@shared/ipc'
 import { create } from 'zustand'
 import type { AgentKind, DetectedAgent, SessionInfo, WorkspaceInfo } from '@shared/types'
 import { bridge } from '../lib/bridge'
@@ -23,6 +24,7 @@ interface SessionsState {
 }
 
 let subscribed = false
+let pending: EventChannels['session:data'][] | null = []
 
 export const useSessions = create<SessionsState>((set, get) => ({
   sessions: {},
@@ -36,6 +38,11 @@ export const useSessions = create<SessionsState>((set, get) => ({
   init: async () => {
     if (!subscribed) {
       subscribed = true
+      // Hold live output until every pane has its history, including panes created during reload.
+      bridge.on('session:data', (batch) => {
+        if (pending) pending.push(batch)
+        else writeToTerminal(batch.id, batch)
+      })
       bridge.on('session:created', (info) => {
         ensureTerminal(info.id)
         set((s) => ({
@@ -79,6 +86,8 @@ export const useSessions = create<SessionsState>((set, get) => ({
       ensureTerminal(info.id)
       writeToTerminal(info.id, await bridge.invoke('session:snapshot', info.id))
     }
+    for (const batch of pending ?? []) writeToTerminal(batch.id, batch)
+    pending = null
     set({
       agents,
       workspace,

@@ -49,6 +49,8 @@ interface Session {
   screen: HeadlessTerminal
   chunks: string[]
   chunkBytes: number
+  /** Total UTF-16 units received, including discarded history and the pending batch. */
+  outputEnd: number
   pending: string
   flushTimer: NodeJS.Timeout | null
   screenTimer: NodeJS.Timeout | null
@@ -196,6 +198,7 @@ export class SessionManager {
       screen: new HeadlessTerminal({ cols: opts.cols, rows: opts.rows, scrollback: 0, allowProposedApi: true }),
       chunks: [],
       chunkBytes: 0,
+      outputEnd: 0,
       pending: '',
       flushTimer: null,
       screenTimer: null,
@@ -260,6 +263,7 @@ export class SessionManager {
     this.applyStatus(session, session.tracker.onOutput(data))
     session.chunks.push(data)
     session.chunkBytes += data.length
+    session.outputEnd += data.length
     while (session.chunkBytes > SNAPSHOT_LIMIT && session.chunks.length > 1) {
       session.chunkBytes -= session.chunks.shift()!.length
     }
@@ -350,7 +354,7 @@ export class SessionManager {
     if (!session.pending) return
     const data = session.pending
     session.pending = ''
-    this.deps.emit('session:data', { id: session.info.id, data })
+    this.deps.emit('session:data', { id: session.info.id, data, end: session.outputEnd })
   }
 
   private applyStatus(session: Session, status: SessionStatus | null): void {
@@ -528,8 +532,9 @@ export class SessionManager {
     }
   }
 
-  snapshot(id: string): string {
-    return this.sessions.get(id)?.chunks.join('') ?? ''
+  snapshot(id: string): { data: string; end: number } {
+    const session = this.sessions.get(id)
+    return { data: session?.chunks.join('') ?? '', end: session?.outputEnd ?? 0 }
   }
 
   /** Types `text` into each session, then presses Enter a moment later (so TUIs see a submit, not a paste). */
