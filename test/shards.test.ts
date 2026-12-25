@@ -12,7 +12,7 @@ describe('shardOf', () => {
   })
 
   it('keeps the machines within a tenth of each other', () => {
-    const seconds = [1, 2, 3].map((i) => shardOf(files, i, 3).reduce((sum, file) => sum + (SECONDS[file] ?? 2), 0))
+    const seconds = [1, 2, 3, 4].map((i) => shardOf(files, i, 4).reduce((sum, file) => sum + (SECONDS[file] ?? 2), 0))
     expect(Math.max(...seconds)).toBeLessThan(Math.min(...seconds) * 1.1)
   })
 

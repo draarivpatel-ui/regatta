@@ -41,7 +41,7 @@ jobs:
   # Most of the time goes to tests that start real git processes, one after the other. test/shards.mts deals the
   # files out so that the machines finish at about the same time.
   unit:
-    name: unit tests ${{ matrix.part }}/3
+    name: unit tests ${{ matrix.part }}/4
     runs-on: macos-latest
     timeout-minutes: 30
     permissions:
@@ -49,7 +49,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,7 +63,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Unit tests, part ${{ matrix.part }}
-        run: npm test -- --shard=${{ matrix.part }}/3
+        run: npm test -- --shard=${{ matrix.part }}/4
 
   # One name to look at, and to require, however many jobs there are.
   test:
