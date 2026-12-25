@@ -3597,7 +3597,7 @@ export async function mergeIntoCurrentBranch(
   await checkMergeTarget(root, captured)
   opts.beforeLaunch?.()
   try {
-    await git(['merge', '--ff-only', '--no-overwrite-ignore', target], root, { allowHooks: true })
+    await git(['merge', '--ff-only', '--no-squash', '--no-overwrite-ignore', target], root, { allowHooks: true })
   } catch (err) {
     throw await explainRefusal(root, target, captured, err)
   }

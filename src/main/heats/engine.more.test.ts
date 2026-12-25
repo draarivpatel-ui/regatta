@@ -364,6 +364,15 @@ describe('merging only the tested commit', () => {
     expect(other.tip).toBe(base(harness, id))
   }, 60000)
 
+  it('fast-forwards even when the target branch has a squash preference', async () => {
+    const { harness, id, lane } = await winnerHeat()
+    sh(['config', 'branch.main.mergeOptions', '--squash'], harness.repo)
+    const result = await harness.engine.merge(id, lane.id)
+    expect(result.merged).toBe(true)
+    expect(head(harness.repo)).toBe(lane.tip)
+    expect(sh(['status', '--porcelain'], harness.repo)).toBe('')
+  }, 60000)
+
   it('finishes the merge when a tag shares the destination branch name', async () => {
     const { harness, id, lane } = await winnerHeat()
     sh(['tag', 'main'], harness.repo)
