@@ -57,6 +57,7 @@ export class ScheduleEngine {
     }
 
     const existing = schedule.id ? this.schedules.find((s) => s.id === schedule.id) : undefined
+    let updated: Schedule[]
     if (existing) {
       const everyChanged = JSON.stringify(existing.every) !== JSON.stringify(every)
       const wasOn = existing.enabled
@@ -72,7 +73,7 @@ export class ScheduleEngine {
         enabled: on,
         nextRunAt
       }
-      this.schedules = this.schedules.map((s) => (s.id === existing.id ? next : s))
+      updated = this.schedules.map((s) => (s.id === existing.id ? next : s))
     } else {
       const next: Schedule = {
         id: shortId(),
@@ -84,15 +85,14 @@ export class ScheduleEngine {
         nextRunAt: schedule.enabled ? nextRunAfter(every, now) : null,
         runs: []
       }
-      this.schedules = [...this.schedules, next]
+      updated = [...this.schedules, next]
     }
-    this.persist()
+    this.commitEdit(updated)
     return this.list()
   }
 
   remove(id: string): Schedule[] {
-    this.schedules = this.schedules.filter((s) => s.id !== id)
-    this.persist()
+    this.commitEdit(this.schedules.filter((s) => s.id !== id))
     return this.list()
   }
 
@@ -187,11 +187,21 @@ export class ScheduleEngine {
       }
       return { ...s, runs: [run, ...s.runs].slice(0, MAX_RUNS), nextRunAt }
     })
-    this.persist()
+    try {
+      saveToDisk(this.deps.dataDir, this.schedules)
+    } catch {
+      // The run already started. Keep its new due time in memory to avoid another start.
+    }
+    this.deps.emit(this.list())
   }
 
-  private persist(): void {
-    saveToDisk(this.deps.dataDir, this.schedules)
+  private commitEdit(updated: Schedule[]): void {
+    try {
+      saveToDisk(this.deps.dataDir, updated)
+    } catch {
+      throw new Error('Could not save schedules. The previous schedules are still in effect.')
+    }
+    this.schedules = updated
     this.deps.emit(this.list())
   }
 
@@ -218,15 +228,11 @@ function loadFromDisk(dataDir: string): Schedule[] {
 }
 
 function saveToDisk(dataDir: string, schedules: Schedule[]): void {
-  try {
-    mkdirSync(dataDir, { recursive: true })
-    const file = join(dataDir, 'schedules.json')
-    const tmp = join(dataDir, `schedules.json.tmp-${process.pid}`)
-    writeFileSync(tmp, JSON.stringify(schedules, null, 2), 'utf8')
-    renameSync(tmp, file)
-  } catch {
-    // The schedules still work while the app is open.
-  }
+  mkdirSync(dataDir, { recursive: true })
+  const file = join(dataDir, 'schedules.json')
+  const tmp = join(dataDir, `schedules.json.tmp-${process.pid}`)
+  writeFileSync(tmp, JSON.stringify(schedules, null, 2), 'utf8')
+  renameSync(tmp, file)
 }
 
 function sanitize(raw: unknown): Schedule | null {

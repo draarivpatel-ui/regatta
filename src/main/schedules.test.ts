@@ -397,6 +397,20 @@ describe('running', () => {
 })
 
 describe('persistence', () => {
+  it('reports a failed disable or deletion and keeps showing what will run after restart', () => {
+    const dir = tempDir()
+    const { engine } = harness(dir)
+    const saved = engine.save(crewSchedule())
+    const id = saved[0]!.id
+    mkdirSync(join(dir, `schedules.json.tmp-${process.pid}`))
+
+    expect(() => engine.save(crewSchedule({ id, enabled: false }))).toThrow()
+    expect(engine.list()).toEqual(saved)
+    expect(() => engine.remove(id)).toThrow()
+    expect(engine.list()).toEqual(saved)
+    expect(harness(dir).engine.list()).toEqual(saved)
+  })
+
   it('reloads from disk and writes atomically', async () => {
     const dataDir = tempDir()
     const first = harness(dataDir)
