@@ -5,7 +5,6 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, sy
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { noteCommand } from '../../renderer/src/modes/flows/logic'
-
 import { FlowEngine } from './engine'
 import { emptyTrash, listTrash } from '../heats/git-ops'
 import { withRepoLock } from '../heats/repo-lock'
