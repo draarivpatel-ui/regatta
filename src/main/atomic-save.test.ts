@@ -201,3 +201,15 @@ it('reports an unsaved board note and keeps the previous board', async () => {
   expect(deps.emit).not.toHaveBeenCalled()
   expect(new BoardStore(deps).list()).toEqual(before)
 })
+
+it('keeps saved MCP servers when the Claude config cannot be regenerated at startup', async () => {
+  const { AgentToolStore } = await import('./agent-tools')
+  const deps = { dataDir: dir, env: () => ({}), root: () => dir, version: 'test', emit: vi.fn() }
+  const draft = { name: 'first', command: process.execPath, args: [], env: {}, agents: [] }
+  new AgentToolStore(deps).save(draft)
+  disk.full = true
+  const reopened = new AgentToolStore(deps)
+  disk.full = false
+  reopened.save({ ...draft, name: 'second' })
+  expect(new AgentToolStore(deps).list().map((s) => s.name)).toEqual(['first', 'second'])
+})
