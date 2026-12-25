@@ -97,6 +97,7 @@ function readConversation(file: string, fallbackId: string): Conversation | null
     cwd: filled(object['cwd']) ?? '',
     access: object['access'] === 'write' ? 'write' : 'read',
     cliSessionId: filled(object['cliSessionId']),
+    sessionAccount: filled(object['sessionAccount']),
     teammateId: filled(object['teammateId']),
     account: filled(object['account']),
     reasoning: REASONING_LEVELS[agent].find((level) => level === object['reasoning']) ?? '',

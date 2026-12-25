@@ -33,6 +33,11 @@ const CLAUDE_CONFIG_FILE = '.claude.json'
 const CODEX_AUTH_DIR = '.codex'
 const CODEX_AUTH_FILE = 'auth.json'
 
+function savedId(cli: StoredAccount['cli'], folder: string): string {
+  // An underscore cannot occur in a generated folder name. Keep :system for the computer.
+  return `${cli}:${folder === 'system' ? 'saved_system' : folder}`
+}
+
 export class AccountStore {
   private readonly dataDir: string
   private readonly accountsRoot: string
@@ -53,6 +58,10 @@ export class AccountStore {
     try {
       const content = readFileSync(file, 'utf8')
       this.data = JSON.parse(content) as StoredData
+      // Older versions gave both entries the same id. Leave existing computer defaults alone.
+      for (const account of this.data.accounts) {
+        if (account.id === `${account.cli}${SYSTEM_ID_SUFFIX}`) account.id = savedId(account.cli, account.folder)
+      }
     } catch {
       this.data = { defaults: {}, accounts: [] }
     }
@@ -193,7 +202,7 @@ export class AccountStore {
     if (name.length < 1 || name.length > 40) throw new Error('Name must be 1 to 40 characters.')
     this.ensureUniqueName(cli, name)
     const folder = this.sanitizeFolder(cli, name)
-    const id = `${cli}:${folder}`
+    const id = savedId(cli, folder)
     const fullDir = join(this.root(), cli, folder)
     await mkdir(fullDir, { recursive: true, mode: 0o700 })
     const acc: StoredAccount = { id, cli, name, folder }

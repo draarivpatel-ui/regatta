@@ -613,7 +613,6 @@ export class SpotFixEngine {
             checkRound.checks = mapped
             if (lastAgentRound) lastAgentRound.checks = mapped
           }
-          fix.status = back
         } finally {
           if (runtime.checks === controller) runtime.checks = undefined
           checkRound.endedAt = Date.now()
@@ -635,7 +634,8 @@ export class SpotFixEngine {
     this.active.add(task)
     void task.finally(() => this.active.delete(task)).catch(() => undefined)
     await task
-    if (controller.signal.aborted) fix.status = back
+    // Keep the folder busy until the checkpoint includes any edits made by the checks.
+    fix.status = back
     this.flush(fix)
     return clone(fix)
   }

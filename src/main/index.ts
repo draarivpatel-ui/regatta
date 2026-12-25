@@ -258,6 +258,7 @@ else app.whenReady().then(async () => {
   const chat = new ChatEngine({
     skills: () => skills.list(),
     accountEnv: (agent, account) => accounts.envFor(agent, account),
+    resolveAccount: (agent, account) => accounts.resolve(agent, account),
     extraArgs: (agent) => agentTools.argsFor(agent),
     dataDir: app.getPath('userData'),
     root,

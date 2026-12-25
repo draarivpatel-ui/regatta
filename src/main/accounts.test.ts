@@ -85,6 +85,30 @@ describe('AccountStore', () => {
     await expect(store.add('claude', 'Your computer sign-in')).rejects.toThrow('reserved')
   })
 
+  it('keeps a saved account named System separate from the computer sign-in', async () => {
+    const { store } = createStore()
+    const saved = await store.add('claude', 'System')
+    expect(store.envFor('claude', saved.id)).toEqual({ CLAUDE_CONFIG_DIR: saved.dir })
+    expect(store.envFor('claude', 'claude:system')).toEqual({})
+    expect((await store.list()).filter((a) => a.cli === 'claude' && a.isDefault)).toHaveLength(1)
+    await store.remove(saved.id)
+    expect((await store.list()).filter((a) => a.cli === 'claude').map((a) => a.id)).toEqual(['claude:system'])
+  })
+
+  it('recovers a saved System account without redirecting the existing computer default', async () => {
+    await writeFile(join(TEST_DATA, 'accounts.json'), JSON.stringify({
+      defaults: { codex: 'codex:system' },
+      accounts: [{ id: 'codex:system', cli: 'codex', name: 'System', folder: 'system' }]
+    }))
+    const { store } = createStore()
+    const saved = (await store.list()).find((a) => a.name === 'System')!
+    expect(saved.id).not.toBe('codex:system')
+    expect(store.envFor('codex', null)).toEqual({})
+    expect(store.envFor('codex', saved.id)).toEqual({ CODEX_HOME: join(TEST_ACCOUNTS, 'codex', 'system') })
+    await store.setDefault('codex', saved.id)
+    expect(createStore().store.resolve('codex', null)).toBe(saved.id)
+  })
+
   it('folder clashes get -2, -3 suffix within same CLI', async () => {
     const { store } = createStore()
     await store.add('claude', 'Work')

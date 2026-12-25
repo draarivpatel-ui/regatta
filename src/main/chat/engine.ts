@@ -33,6 +33,8 @@ export interface ChatEngineDeps {
   skills?: () => Skill[]
   /** Environment that selects a sign-in for the conversation's CLI (accounts package). */
   accountEnv?: (agent: ChatAgent, account: string | null) => Record<string, string>
+  /** The sign-in a stored choice stands for: null means the default one, which is also in the list by name. */
+  resolveAccount?: (agent: ChatAgent, account: string | null) => string | null
   /** Extra command line arguments for an agent's turns (for example tools from an MCP server). */
   extraArgs?: (agent: AgentKind) => string[]
 }
@@ -165,6 +167,12 @@ export class ChatEngine {
       throw new Error(REFUSED_REQUEST_ERROR)
     }
     conversation.pending = null
+    if (this.sessionIsForeign(conversation)) {
+      // The plan came from another sign-in, so it has to be made again before it can be allowed.
+      this.persist(conversation)
+      this.deps.emit(clone(conversation))
+      throw new Error(REFUSED_REQUEST_ERROR)
+    }
     await this.runTurn(conversation, pending.request, 'write')
   }
 
@@ -193,28 +201,34 @@ export class ChatEngine {
 
   update(id: string, patch: { title?: string; model?: string; agent?: Conversation['agent']; access?: Access; account?: string | null; reasoning?: Reasoning }): Conversation {
     const conversation = this.must(id)
+    const agent = patch.agent ?? conversation.agent
+    if (!CHAT_AGENTS.includes(agent)) throw new Error(`${agent} cannot chat yet.`)
+    const signIn = (account: string | null): string | null => this.deps.resolveAccount?.(agent, account) ?? account
+    // The session belongs to the sign-in that opened it, which need not be what the default means now.
+    const current = conversation.sessionAccount ?? signIn(conversation.account ?? null)
+    const changingAccount = patch.account !== undefined && signIn(patch.account) !== current
+    const changingSession = agent !== conversation.agent || changingAccount
+    if (changingSession && conversation.status === 'running') throw new Error('Wait for the current reply or stop it.')
+    if (patch.reasoning !== undefined && !REASONING_LEVELS[agent].includes(patch.reasoning)) {
+      throw new Error(`${patch.reasoning} is not offered by ${agent}.`)
+    }
+
+    // Only the agent and sign-in that opened the session can continue it or act on its plan.
+    if (changingSession) {
+      conversation.cliSessionId = null
+      conversation.pending = null
+    }
     if (patch.title !== undefined) conversation.title = patch.title.trim() || DEFAULT_TITLE
     if (patch.model !== undefined) conversation.model = patch.model.trim()
-    if (patch.agent !== undefined) {
-      if (!CHAT_AGENTS.includes(patch.agent)) throw new Error(`${patch.agent} cannot chat yet.`)
-      if (patch.agent !== conversation.agent) {
-        if (conversation.status === 'running') throw new Error('Wait for the current reply or stop it.')
-        // The old CLI's session, model and sign-in mean nothing to another CLI: its next turn starts fresh.
-        conversation.cliSessionId = null
-        conversation.model = patch.model?.trim() ?? ''
-        conversation.account = null
-      }
-      conversation.agent = patch.agent
-      const allowed = REASONING_LEVELS[conversation.agent]
-      if (!allowed.includes(conversation.reasoning ?? '')) conversation.reasoning = ''
+    if (agent !== conversation.agent) {
+      conversation.agent = agent
+      conversation.model = patch.model?.trim() ?? ''
+      conversation.account = null
+      if (!REASONING_LEVELS[agent].includes(conversation.reasoning ?? '')) conversation.reasoning = ''
     }
     if (patch.access !== undefined) conversation.access = patch.access
     if (patch.account !== undefined) conversation.account = patch.account
-    if (patch.reasoning !== undefined) {
-      const allowed = REASONING_LEVELS[conversation.agent]
-      if (!allowed.includes(patch.reasoning)) throw new Error(`${patch.reasoning} is not offered by ${conversation.agent}.`)
-      conversation.reasoning = patch.reasoning
-    }
+    if (patch.reasoning !== undefined) conversation.reasoning = patch.reasoning
     this.persist(conversation)
     this.deps.emit(clone(conversation))
     return clone(conversation)
@@ -254,12 +268,27 @@ export class ChatEngine {
     this.emitTeammates()
   }
 
+  /** The sign-in the next turn runs with. */
+  private signInOf(conversation: Conversation): string | null {
+    const account = conversation.account ?? null
+    return this.deps.resolveAccount?.(conversation.agent, account) ?? account
+  }
+
+  /** True when the CLI session was opened by another sign-in than the next turn uses. */
+  private sessionIsForeign(conversation: Conversation): boolean {
+    return !!conversation.sessionAccount && conversation.sessionAccount !== this.signInOf(conversation)
+  }
+
   // The turn: one CLI run, then the conversation is saved.
 
   private async runTurn(conversation: Conversation, request: string, access: Access): Promise<void> {
     if (this.quitting) throw new Error(QUITTING_ERROR)
     const detected = this.agentFor(conversation.agent)
     const teammate = conversation.teammateId ? this.crew.find((t) => t.id === conversation.teammateId) : undefined
+    // The default sign-in can change, or a saved one be removed, between two turns. A session stays with the sign-in
+    // that opened it, so a turn under another one starts a new session.
+    if (this.sessionIsForeign(conversation)) conversation.cliSessionId = null
+    conversation.sessionAccount = this.signInOf(conversation)
     const args = [
       ...detected.args,
       ...(this.deps.extraArgs?.(conversation.agent) ?? []),

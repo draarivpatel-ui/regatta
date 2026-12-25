@@ -24,7 +24,7 @@ function testAgent(overrides: Partial<DetectedAgent> = {}): DetectedAgent {
   return { ...AGENTS.fake, installed: true, path: process.execPath, args: [FAKE_AGENT], version: 'test', ...overrides }
 }
 
-function harness(options: { dataDir?: string; root?: string; agents?: DetectedAgent[]; env?: Record<string, string> } = {}): Harness {
+function harness(options: { dataDir?: string; root?: string; agents?: DetectedAgent[]; env?: Record<string, string>; resolveAccount?: (agent: string, account: string | null) => string | null } = {}): Harness {
   const dataDir = options.dataDir ?? mkdtempSync(join(tmpdir(), 'regatta-chat-data-'))
   const root = options.root ?? mkdtempSync(join(tmpdir(), 'regatta-chat-work-'))
   const events: Conversation[] = []
@@ -34,6 +34,7 @@ function harness(options: { dataDir?: string; root?: string; agents?: DetectedAg
     dataDir,
     root: () => root,
     env: () => options.env ?? {},
+    resolveAccount: options.resolveAccount,
     agents: () => options.agents ?? [testAgent()],
     emit: (conversation) => events.push(conversation),
     emitRemoved: (id) => removed.push(id),
@@ -802,6 +803,112 @@ describe('crew members', () => {
 })
 
 describe('changing a conversation', () => {
+  it('only resumes a session and keeps its write request under the same sign-in', async () => {
+    const h = harness({ agents: [testAgent({ kind: 'claude', args: [claudeStub()] })] })
+    const { id } = h.engine.create({ agent: 'claude' })
+    h.engine.update(id, { account: 'claude:work' })
+    await h.engine.send(id, 'show the plan')
+    const same = h.engine.update(id, { account: 'claude:work' })
+    expect(same.cliSessionId).toBe('sess-claude')
+    expect(same.pending?.id).toBeTruthy()
+
+    const changed = h.engine.update(id, { account: 'claude:personal' })
+    expect(changed.cliSessionId).toBeNull()
+    expect(changed.pending).toBeNull()
+    expect(byId(secondEngine(h), id).cliSessionId).toBeNull()
+    await expect(h.engine.approve(id, same.pending!.id!)).rejects.toThrow(/request changed/)
+  })
+
+  it('keeps the session when the default sign-in is picked by its own name', async () => {
+    const h = harness({
+      agents: [testAgent({ kind: 'claude', args: [claudeStub()] })],
+      resolveAccount: (_agent, account) => account ?? 'claude:system'
+    })
+    const { id } = h.engine.create({ agent: 'claude' })
+    await h.engine.send(id, 'show the plan')
+    const named = h.engine.update(id, { account: 'claude:system' })
+    expect(named.account).toBe('claude:system')
+    expect(named.cliSessionId).toBe('sess-claude')
+    expect(named.pending?.id).toBeTruthy()
+    expect(h.engine.update(id, { account: null }).cliSessionId).toBe('sess-claude')
+    expect(h.engine.update(id, { account: 'claude:work' }).cliSessionId).toBeNull()
+  })
+
+  it('starts a new session when the default sign-in changed since the last turn', async () => {
+    let standard = 'claude:system'
+    const seen = join(mkdtempSync(join(tmpdir(), 'regatta-chat-seen-')), 'args.txt')
+    const script = stubScript('claude-args', [
+      "import { appendFileSync } from 'node:fs'",
+      `appendFileSync(${JSON.stringify(seen)}, JSON.stringify(process.argv.slice(2).includes('sess-1')) + '\\n')`,
+      jsonLine({ type: 'system', subtype: 'init', session_id: 'sess-1' }),
+      jsonLine({ type: 'result', result: 'done', session_id: 'sess-1' })
+    ])
+    const options = {
+      agents: [testAgent({ kind: 'claude', args: [script] })],
+      resolveAccount: (_agent: string, account: string | null) => account ?? standard
+    }
+    const h = harness(options)
+    const { id } = h.engine.create({ agent: 'claude' })
+    await h.engine.send(id, 'one')
+    await h.engine.send(id, 'two')
+    // The app was closed in between, so the sign-in of the session has to be on disk.
+    const later = harness({ ...options, dataDir: h.dataDir, root: h.root })
+    standard = 'claude:work'
+    await later.engine.send(id, 'three')
+    await later.engine.send(id, 'four')
+    expect(readFileSync(seen, 'utf8').trim().split('\n')).toEqual(['false', 'true', 'false', 'true'])
+  })
+
+  it('drops a waiting write request when the default sign-in changed', async () => {
+    let standard = 'claude:system'
+    const h = harness({
+      agents: [testAgent({ kind: 'claude', args: [claudeStub()] })],
+      resolveAccount: (_agent, account) => account ?? standard
+    })
+    const { id } = h.engine.create({ agent: 'claude' })
+    await h.engine.send(id, 'show the plan')
+    const request = byId(h, id).pending!.id!
+    standard = 'claude:work'
+    await expect(h.engine.approve(id, request)).rejects.toThrow(/request changed/)
+    expect(byId(h, id).pending).toBeNull()
+    expect(byId(h, id).status).toBe('idle')
+  })
+
+  it('keeps the session when the sign-in that opened it is picked after the default changed', async () => {
+    let standard = 'claude:system'
+    const h = harness({
+      agents: [testAgent({ kind: 'claude', args: [claudeStub()] })],
+      resolveAccount: (_agent, account) => account ?? standard
+    })
+    const { id } = h.engine.create({ agent: 'claude' })
+    await h.engine.send(id, 'show the plan')
+    standard = 'claude:work'
+    const back = h.engine.update(id, { account: 'claude:system' })
+    expect(back.cliSessionId).toBe('sess-claude')
+    expect(back.pending?.id).toBeTruthy()
+    expect(h.engine.update(id, { account: null }).cliSessionId).toBeNull()
+  })
+
+  it('does not carry a write request over to a different agent', async () => {
+    const h = harness()
+    const { id } = h.engine.create({ agent: 'fake' })
+    await h.engine.send(id, 'edit the readme')
+    expect(byId(h, id).pending).toBeTruthy()
+    expect(h.engine.update(id, { agent: 'codex' }).pending).toBeNull()
+  })
+
+  it('refuses to switch sign-ins while the old one is still replying', async () => {
+    const h = harness({ agents: [testAgent({ kind: 'claude', args: [claudeStub()] })] })
+    const { id } = h.engine.create({ agent: 'claude' })
+    const reply = h.engine.send(id, 'hello')
+    try {
+      expect(() => h.engine.update(id, { account: 'claude:work' })).toThrow(/current reply/)
+    } finally {
+      await reply
+    }
+    expect(byId(h, id).account ?? null).toBeNull()
+  })
+
   it('takes a new title, model, agent and access', () => {
     const h = harness()
     const conversation = h.engine.create({ agent: 'fake' })
