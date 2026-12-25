@@ -579,6 +579,7 @@ export class FlowEngine {
           })
           if (this.quitting) return
           if (runtime.cancelled) return this.endStopped(runtime)
+          run.status = 'running'
           stepRun.status = 'done'
           stepRun.output = 'Approved'
           stepRun.endedAt = Date.now()

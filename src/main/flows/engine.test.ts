@@ -198,6 +198,20 @@ describe('a run', () => {
     expect(harness.emitted.at(-1)?.status).toBe('done')
   })
 
+  it('shows the run as working again after approval while the next agent runs', async () => {
+    const h = makeHarness(['claude'], { claude: SCENARIOS['slow']! })
+    const flow = h.engine.save(makeFlow({ steps: [approvalStep, agentStep('next', 'Implement')] }))
+    const { id } = await h.engine.run(flow.id)
+    await waitFor('approval', () => runOf(h, id).status === 'waiting')
+    h.engine.approve(id)
+    await waitFor('agent', () => h.runs.length === 1)
+    const working = runOf(h, id)
+    h.engine.stop(id)
+    await waitFor('stop', () => runOf(h, id).status === 'stopped')
+    expect(working.steps.map((step) => step.status)).toEqual(['done', 'running'])
+    expect(working.status).toBe('running')
+  })
+
   it('runs the agent headless in the run folder without commands', async () => {
     const harness = writerHarness()
     const flow = harness.engine.save(makeFlow())
