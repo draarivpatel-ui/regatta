@@ -188,3 +188,16 @@ it('does not carry a failed skill deletion into the next successful save', async
   expect(new SkillStore(deps).list().map((s) => s.name)).toEqual(['Release', 'Review'])
   expect(readdirSync(dir)).toEqual(['skills.json'])
 })
+
+it('reports an unsaved board note and keeps the previous board', async () => {
+  const { BoardStore } = await import('./board')
+  const deps = { dataDir: dir, emit: vi.fn() }
+  const board = new BoardStore(deps)
+  const before = board.sendBack('card', 'Keep this note')
+  deps.emit.mockClear()
+  disk.full = true
+  expect(() => board.sendBack('card', 'Replacement')).toThrow(/ENOSPC/)
+  expect(board.list()).toEqual(before)
+  expect(deps.emit).not.toHaveBeenCalled()
+  expect(new BoardStore(deps).list()).toEqual(before)
+})

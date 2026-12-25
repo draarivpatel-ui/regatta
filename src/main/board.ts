@@ -1,7 +1,7 @@
 // Board store (main): the two things the board keeps of its own, archived ids and send-back notes,
 // saved in <dataDir>/board.json. Everything else on the board is derived from the engines' state.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BoardData } from '../shared/board'
 
@@ -28,16 +28,14 @@ export class BoardStore {
   archive(id: string): BoardData {
     if (!id) return this.list()
     if (this.data.archived.includes(id)) return this.list()
-    this.data = { ...this.data, archived: [...this.data.archived, id] }
-    this.persist()
+    this.persist({ ...this.data, archived: [...this.data.archived, id] })
     return this.list()
   }
 
   /** Puts an archived card back on the board. */
   unarchive(id: string): BoardData {
     if (!this.data.archived.includes(id)) return this.list()
-    this.data = { ...this.data, archived: this.data.archived.filter((x) => x !== id) }
-    this.persist()
+    this.persist({ ...this.data, archived: this.data.archived.filter((x) => x !== id) })
     return this.list()
   }
 
@@ -48,13 +46,13 @@ export class BoardStore {
     const notes = { ...this.data.notes }
     if (!trimmed) delete notes[id]
     else notes[id] = trimmed
-    this.data = { ...this.data, notes }
-    this.persist()
+    this.persist({ ...this.data, notes })
     return this.list()
   }
 
-  private persist(): void {
-    saveToDisk(this.deps.dataDir, this.data)
+  private persist(next: BoardData): void {
+    saveToDisk(this.deps.dataDir, next)
+    this.data = next
     this.deps.emit(this.list())
   }
 }
@@ -70,14 +68,15 @@ function loadFromDisk(dataDir: string): BoardData {
 }
 
 function saveToDisk(dataDir: string, data: BoardData): void {
+  mkdirSync(dataDir, { recursive: true })
+  const file = join(dataDir, 'board.json')
+  const tmp = join(dataDir, `board.json.tmp-${process.pid}`)
   try {
-    mkdirSync(dataDir, { recursive: true })
-    const file = join(dataDir, 'board.json')
-    const tmp = join(dataDir, `board.json.tmp-${process.pid}`)
     writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8')
     renameSync(tmp, file)
-  } catch {
-    // The board still works while the app is open.
+  } catch (err) {
+    rmSync(tmp, { force: true })
+    throw err
   }
 }
 
