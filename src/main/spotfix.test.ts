@@ -103,6 +103,7 @@ interface HarnessOptions {
   run?: (opts: RunOptions) => RunHandle
   /** Overrides individual checkpoint-store methods while the real store still backs the rest. */
   checkpoints?: Partial<SpotFixDeps['checkpoints']>
+  beforeEnd?: (sessionId: string) => Promise<void>
 }
 
 interface Harness {
@@ -145,6 +146,7 @@ function makeHarness(options: HarnessOptions = {}): Harness {
     start: (sessionId, agentKind, cwd, label) => checkpoints.stepStart(sessionId, agentKind, cwd, label),
     end: async (sessionId) => {
       counters.end += 1
+      if (options.beforeEnd) await options.beforeEnd(sessionId)
       await checkpoints.stepEnd(sessionId)
     },
     list: (sessionId) => checkpoints.list(sessionId),
@@ -781,6 +783,37 @@ describe('SpotFixEngine undo', () => {
 // Finding 5 (round 2): checks belong to the record's folder, refuse the same work the rounds refuse,
 // and can be stopped mid pass without the app quitting out from under them.
 describe('SpotFixEngine checks', () => {
+  it('keeps the folder busy until check edits are recorded for Undo', async () => {
+    let release!: () => void
+    const closing = new Promise<void>((resolve) => { release = resolve })
+    const { engine, counters } = makeHarness({
+      beforeEnd: async (id) => {
+        if (id.includes('-checks-')) await closing
+      },
+      runChecks: async (_, cwd) => {
+        writeFileSync(join(cwd, 'a.txt'), 'formatted\n')
+        return []
+      }
+    })
+    const { id } = await engine.start(request())
+    await settle(engine, id)
+    const pass = engine.runChecks(id)
+    try {
+      expect(await waitUntil(() => counters.end === 2)).toBe(true)
+      expect(statusOf(engine, id)).toBe('checking')
+      expect(() => engine.remove(id)).toThrow('Stop the Spot fix')
+      await expectReject(engine.start(request()), 'already running')
+    } finally {
+      release()
+      await pass
+    }
+    const done = engine.list()[0]!
+    expect(done.status).toBe('review')
+    const step = done.rounds.at(-1)!
+    expect(step.stepId).toBeTruthy()
+    expect(step.files.map((file) => file.path)).toEqual(['a.txt'])
+  }, 30_000)
+
   /**
    * A check runner that behaves like the real one when cancelled: nothing resolves on its own, the pass
    * ends only after the abort, and the teardown takes a moment (the processes still have to die).
