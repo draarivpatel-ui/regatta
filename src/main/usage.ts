@@ -311,18 +311,18 @@ async function readCodexFileCached(
     touchCacheEntry(path, hit)
     return { days: new Map(hit.days), readings: hit.readings.map((r) => ({ ...r })), ok: hit.ok }
   }
-  const tokenReadings: Array<{ seenAt: number; tokens: number; order: number }> = []
+  const days = new Map<string, number>()
+  let before = 0
   const readings: LimitsReading[] = []
   const read = await eachJsonLine(path, (line, mtime) => {
     const payload = record(line['payload'])
     const info = (payload ? record(payload['info']) : null) ?? record(line['info'])
     const total = info ? record(info['total_token_usage']) : null
     if (total) {
-      tokenReadings.push({
-        seenAt: epochMs(line['timestamp']) ?? mtime,
-        tokens: num(total['input_tokens']) + num(total['output_tokens']),
-        order: tokenReadings.length
-      })
+      // The file preserves counter order even when the clock moves back.
+      const tokens = num(total['input_tokens']) + num(total['output_tokens'])
+      addTokens(days, dayKey(epochMs(line['timestamp']) ?? mtime), tokens - before)
+      before = tokens
     }
 
     const rateLimits = (payload ? record(payload['rate_limits']) : null) ?? record(line['rate_limits'])
@@ -340,14 +340,6 @@ async function readCodexFileCached(
   if (!read) {
     usageFileCache.delete(path)
     return { days: new Map(), readings: [], ok: false }
-  }
-  tokenReadings.sort((a, b) => a.seenAt - b.seenAt || a.order - b.order)
-  const days = new Map<string, number>()
-  let before = 0
-  for (const reading of tokenReadings) {
-    const increase = reading.tokens - before
-    if (increase > 0) addTokens(days, dayKey(reading.seenAt), increase)
-    before = reading.tokens
   }
   storeCacheEntry(path, {
     kind: 'codex',

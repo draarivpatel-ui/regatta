@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { AGENTS } from '../../shared/agents'
 import type { Flow, FlowRun, FlowStep } from '../../shared/flows'
 import type { AgentKind, DetectedAgent } from '../../shared/types'
@@ -196,6 +196,40 @@ describe('a run', () => {
     expect(run.steps[2]?.output).toBe('Approved')
     expect(run.endedAt).not.toBeNull()
     expect(harness.emitted.at(-1)?.status).toBe('done')
+  })
+
+  it('shows the run as working again after approval while the next agent runs', async () => {
+    const h = makeHarness(['claude'], { claude: SCENARIOS['slow']! })
+    const flow = h.engine.save(makeFlow({ steps: [approvalStep, agentStep('next', 'Implement')] }))
+    const { id } = await h.engine.run(flow.id)
+    await waitFor('approval', () => runOf(h, id).status === 'waiting')
+    h.engine.approve(id)
+    await waitFor('agent', () => h.runs.length === 1)
+    const working = runOf(h, id)
+    h.engine.stop(id)
+    await waitFor('stop', () => runOf(h, id).status === 'stopped')
+    expect(working.steps.map((step) => step.status)).toEqual(['done', 'running'])
+    expect(working.status).toBe('running')
+  })
+
+  it('publishes the next approval promptly when the clock moves back', async () => {
+    const h = writerHarness()
+    const flow = h.engine.save(makeFlow({ steps: [approvalStep, { ...approvalStep, id: 'next' }] }))
+    vi.useFakeTimers()
+    try {
+      const { id } = await h.engine.run(flow.id)
+      await vi.advanceTimersByTimeAsync(300)
+      expect(h.emitted.at(-1)?.steps[0]?.status).toBe('waiting')
+      vi.setSystemTime(Date.now() - 3_600_000)
+      h.engine.approve(id)
+      await vi.advanceTimersByTimeAsync(300)
+      expect(runOf(h, id).steps[1]?.status).toBe('waiting')
+      expect(h.emitted.at(-1)?.steps[1]?.status).toBe('waiting')
+      h.engine.stop(id)
+      await vi.advanceTimersByTimeAsync(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('runs the agent headless in the run folder without commands', async () => {

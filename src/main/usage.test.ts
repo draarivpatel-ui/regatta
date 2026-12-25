@@ -181,6 +181,20 @@ describe('readUsage', () => {
     expect(codex!.tokensMonth).toBe(460)
   })
 
+  it('counts Codex increases in file order when the clock goes back', async () => {
+    const home = tempHome()
+    const reading = (at: number, input_tokens: number) => ({
+      timestamp: iso(at), payload: { info: { total_token_usage: { input_tokens } } }
+    })
+    rollout('2026-06', '15', 'rollout-clock.jsonl', [
+      reading(NOW - HOUR, 100),
+      reading(NOW - 2 * HOUR, 150),
+      reading(NOW, 200)
+    ], home)
+
+    const summary = await readUsage(deps({ home: () => home }))
+    expect(summary.agents.find((a) => a.agent === 'codex')?.tokensToday).toBe(200)
+  })
 
   it('charges Codex increases to the local day each increase was reported, across midnight', async () => {
     const home = tempHome()

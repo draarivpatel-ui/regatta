@@ -100,19 +100,19 @@ export class ScheduleEngine {
     const found = this.schedules.find((s) => s.id === id)
     if (!found) throw new Error('That schedule is no longer here.')
     if (this.running.has(id)) return this.list()
-    await this.execute(found, false)
+    await this.execute(found, 'manual')
     return this.list()
   }
 
   /** Begins checking the clock (and catches up on a run missed while the app was closed). */
   start(): void {
     if (this.timer) return
-    // A schedule whose next run passed while the app was closed runs once now.
-    void this.tick(true)
     this.timer = setInterval(() => {
       void this.tick(false)
     }, TICK_MS)
     if (typeof this.timer.unref === 'function') this.timer.unref()
+    // A schedule whose next run passed while the app was closed runs once now.
+    void this.tick(true)
   }
 
   stop(): void {
@@ -124,40 +124,43 @@ export class ScheduleEngine {
 
   private async tick(caughtUp: boolean): Promise<void> {
     const now = this.clock()
+    const timer = this.timer
     const due = this.schedules.filter((s) => s.enabled && s.nextRunAt != null && s.nextRunAt <= now && !this.running.has(s.id))
     for (const schedule of due) {
-      // Sequential so one slow start does not pile up; the running set skips overlaps.
-      await this.execute(schedule, caughtUp)
+      if (this.timer !== timer) return
+      await this.execute(schedule, caughtUp ? 'catchup' : 'scheduled')
     }
   }
 
-  private async execute(schedule: Schedule, caughtUp: boolean): Promise<void> {
+  private async execute(schedule: Schedule, trigger: 'manual' | 'catchup' | 'scheduled'): Promise<void> {
     const current = this.schedules.find((s) => s.id === schedule.id)
     if (!current) return
+    // Another tick or an edit can change what is due while an earlier start is pending.
+    if (trigger !== 'manual' && (!current.enabled || current.nextRunAt == null || current.nextRunAt > this.clock())) return
     if (this.running.has(current.id)) return
     this.running.add(current.id)
     try {
       if (current.target.kind === 'crew') {
         const { conversationId } = await this.deps.runCrew(current.target.teammateId, current.target.prompt)
-        this.record(current.id, {
+        this.record(current, trigger !== 'manual', {
           at: this.clock(),
           ok: true,
-          note: caughtUp ? 'Caught up after Regatta was closed' : 'Started a conversation',
+          note: trigger === 'catchup' ? 'Caught up after Regatta was closed' : 'Started a conversation',
           conversationId,
           flowRunId: null
         })
       } else {
         const { flowRunId } = await this.deps.runFlow(current.target.flowId)
-        this.record(current.id, {
+        this.record(current, trigger !== 'manual', {
           at: this.clock(),
           ok: true,
-          note: caughtUp ? 'Caught up after Regatta was closed' : 'Started a flow run',
+          note: trigger === 'catchup' ? 'Caught up after Regatta was closed' : 'Started a flow run',
           conversationId: null,
           flowRunId
         })
       }
     } catch (err) {
-      this.record(current.id, {
+      this.record(current, trigger !== 'manual', {
         at: this.clock(),
         ok: false,
         note: messageOf(err),
@@ -169,13 +172,16 @@ export class ScheduleEngine {
     }
   }
 
-  private record(id: string, run: Schedule['runs'][number]): void {
+  private record(started: Schedule, advance: boolean, run: Schedule['runs'][number]): void {
     const now = this.clock()
     this.schedules = this.schedules.map((s) => {
-      if (s.id !== id) return s
+      if (s.id !== started.id) return s
       let nextRunAt: number | null
       try {
-        nextRunAt = s.enabled ? nextRunAfter(s.every, now) : null
+        // Only consume the due time that started this run, not one saved during startup.
+        // Run now also consumes a time that has already passed, or the next check would start it again.
+        const consumed = s.nextRunAt === started.nextRunAt && (advance || (s.nextRunAt != null && s.nextRunAt <= now))
+        nextRunAt = s.enabled && consumed ? nextRunAfter(s.every, now) : s.nextRunAt
       } catch {
         nextRunAt = s.nextRunAt
       }
