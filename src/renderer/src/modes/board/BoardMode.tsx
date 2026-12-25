@@ -89,11 +89,14 @@ export function BoardMode(): React.JSX.Element {
   const loadBoard = useBoard((s) => s.load)
   const archive = useBoard((s) => s.archive)
   const sendBack = useBoard((s) => s.sendBack)
+  const saveError = useBoard((s) => s.error)
+  const clearError = useBoard((s) => s.clearError)
 
   const now = useNow()
   const [busyId, setBusyId] = useState<string | null>(null)
   const [noteFor, setNoteFor] = useState<BoardCard | null>(null)
   const [noteText, setNoteText] = useState('')
+  const [noteError, setNoteError] = useState<string | null>(null)
 
   useEffect(() => {
     void loadTasks()
@@ -147,6 +150,7 @@ export function BoardMode(): React.JSX.Element {
 
   const runAction = async (card: BoardCard, action: BoardAction): Promise<void> => {
     setBusyId(card.id)
+    clearError()
     try {
       if (action === 'archive') {
         await archive(card.id)
@@ -155,6 +159,7 @@ export function BoardMode(): React.JSX.Element {
       if (action === 'sendback') {
         const taskNote = card.kind === 'task' ? tasks.find((t) => t.id === card.id)?.note : undefined
         setNoteFor(card)
+        setNoteError(null)
         setNoteText(taskNote || data.notes[card.id] || '')
         return
       }
@@ -181,6 +186,12 @@ export function BoardMode(): React.JSX.Element {
           <p className="mt-0.5 text-[11.5px] text-faint">Everything in flight, in one place. Cards move by themselves; only you mark one done.</p>
         </div>
       </header>
+
+      {saveError && (
+        <p role="alert" data-testid="board-error" className="mx-6 mt-3 rounded-lg border border-st-failed/40 bg-st-failed/10 px-3 py-2 text-[12px] text-st-failed">
+          {saveError}
+        </p>
+      )}
 
       <div ref={areaRef} data-testid="board-area" data-layout={wideEnough ? 'columns' : 'list'} className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-6 py-4">
         {!prefs && <p className="text-[12px] text-faint">Loading the board...</p>}
@@ -245,6 +256,7 @@ export function BoardMode(): React.JSX.Element {
         <SendBackModal
           card={noteFor}
           initial={noteText}
+          error={noteError}
           onClose={() => setNoteFor(null)}
           onSubmit={async (note) => {
             const ok = await submitSendBack(noteFor, note, {
@@ -252,7 +264,11 @@ export function BoardMode(): React.JSX.Element {
               sendBackBoard: sendBack,
               hasBoardNote: Boolean(data.notes[noteFor.id])
             })
-            if (ok) setNoteFor(null)
+            if (ok) return setNoteFor(null)
+            // A task keeps its note in the task store, every other card in the board's own file.
+            const failed = noteFor.kind === 'task' ? useTasks.getState().error : useBoard.getState().error
+            setNoteError(failed?.startsWith('Not saved.') ? failed : `Not saved. ${failed ?? ''}`.trim())
+            if (noteFor.kind !== 'task') clearError()
           }}
         />
       )}
@@ -260,7 +276,7 @@ export function BoardMode(): React.JSX.Element {
   )
 }
 
-function SendBackModal({ card, initial, onClose, onSubmit }: { card: BoardCard; initial: string; onClose: () => void; onSubmit: (note: string) => Promise<void> }): React.JSX.Element {
+function SendBackModal({ card, initial, error, onClose, onSubmit }: { card: BoardCard; initial: string; error: string | null; onClose: () => void; onSubmit: (note: string) => Promise<void> }): React.JSX.Element {
   const [text, setText] = useState(initial)
   const [saving, setSaving] = useState(false)
   return (
@@ -300,6 +316,11 @@ function SendBackModal({ card, initial, onClose, onSubmit }: { card: BoardCard; 
           className="mt-1 w-full resize-none rounded-md border border-line bg-term px-2 py-1.5 text-[12.5px] text-fg outline-none focus:border-line-strong"
         />
       </label>
+      {error && (
+        <p role="alert" className="mt-2 text-[12px] text-st-failed">
+          {error}
+        </p>
+      )}
     </Modal>
   )
 }
