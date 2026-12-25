@@ -107,12 +107,12 @@ export class ScheduleEngine {
   /** Begins checking the clock (and catches up on a run missed while the app was closed). */
   start(): void {
     if (this.timer) return
-    // A schedule whose next run passed while the app was closed runs once now.
-    void this.tick(true)
     this.timer = setInterval(() => {
       void this.tick(false)
     }, TICK_MS)
     if (typeof this.timer.unref === 'function') this.timer.unref()
+    // A schedule whose next run passed while the app was closed runs once now.
+    void this.tick(true)
   }
 
   stop(): void {
@@ -124,9 +124,10 @@ export class ScheduleEngine {
 
   private async tick(caughtUp: boolean): Promise<void> {
     const now = this.clock()
+    const timer = this.timer
     const due = this.schedules.filter((s) => s.enabled && s.nextRunAt != null && s.nextRunAt <= now && !this.running.has(s.id))
     for (const schedule of due) {
-      // Sequential so one slow start does not pile up; the running set skips overlaps.
+      if (this.timer !== timer) return
       await this.execute(schedule, caughtUp ? 'catchup' : 'scheduled')
     }
   }
@@ -134,6 +135,8 @@ export class ScheduleEngine {
   private async execute(schedule: Schedule, trigger: 'manual' | 'catchup' | 'scheduled'): Promise<void> {
     const current = this.schedules.find((s) => s.id === schedule.id)
     if (!current) return
+    // Another tick or an edit can change what is due while an earlier start is pending.
+    if (trigger !== 'manual' && (!current.enabled || current.nextRunAt == null || current.nextRunAt > this.clock())) return
     if (this.running.has(current.id)) return
     this.running.add(current.id)
     try {

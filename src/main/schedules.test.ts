@@ -178,6 +178,40 @@ describe('next run on save', () => {
 })
 
 describe('running', () => {
+  it.each(['disabled', 'rescheduled', 'clock moved back', 'already started', 'engine stopped'])(
+    'rechecks a queued schedule after a slow start when %s',
+    async (change) => {
+      vi.useFakeTimers()
+      let now = 1_700_000_000_000
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      const runFlow = vi.fn(async () => ({ flowRunId: 'run' }))
+      const engine = track(new ScheduleEngine({
+        dataDir: tempDir(),
+        now: () => now,
+        runCrew: async () => {
+          await gate
+          return { conversationId: 'slow' }
+        },
+        runFlow,
+        emit: () => undefined
+      }))
+      const hourly = crewSchedule({ every: { kind: 'hours', hours: 1 } })
+      engine.save(hourly)
+      const queued = engine.save({ ...hourly, target: { kind: 'flow', flowId: 'next' } })[1]!
+      now += 3_600_000
+      engine.start()
+      if (change === 'disabled') engine.save({ ...queued, enabled: false })
+      if (change === 'rescheduled') engine.save({ ...queued, every: { kind: 'hours', hours: 2 } })
+      if (change === 'clock moved back') now -= 60_000
+      if (change === 'already started') await vi.advanceTimersByTimeAsync(30_000)
+      if (change === 'engine stopped') engine.stop()
+      release()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(runFlow).toHaveBeenCalledTimes(change === 'already started' ? 1 : 0)
+    }
+  )
+
   it('runs due schedules and moves nextRunAt forward', async () => {
     const start = 1_700_000_000_000
     const h = harness(tempDir(), start)
