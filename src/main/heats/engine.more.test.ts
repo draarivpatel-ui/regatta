@@ -341,6 +341,20 @@ describe('cleanup that can run twice', () => {
     expect(branches(harness.repo)).not.toContain(other.branch)
   }, 60000)
 
+  it('keeps a branch the user advanced after scoring when the trash is emptied', async () => {
+    const { harness, id, lane } = await winnerHeat()
+    writeFileSync(join(lane.worktree!, 'notes.txt'), 'my work\n')
+    sh(['add', 'notes.txt'], lane.worktree!)
+    sh([...IDENTITY, 'commit', '-m', 'my work'], lane.worktree!)
+    const mine = head(lane.worktree!)
+
+    await harness.engine.discard(id)
+    const { outcomes } = await emptyTrash(harness.worktrees)
+    expect(outcomes.map((o) => o.status)).toEqual(['deleted', 'deleted'])
+    expect(branches(harness.repo)).toEqual([lane.branch])
+    expect(sh(['rev-parse', lane.branch!], harness.repo).trim()).toBe(mine)
+  }, 60000)
+
   it('keeps a lane branch that someone moved on, and one that is checked out somewhere else', async () => {
     const { harness, id, lane } = await winnerHeat()
     const other = laneOf(heat(harness, id), 'codex')
@@ -362,6 +376,25 @@ describe('merging only the tested commit', () => {
     expect(lane.tip).toBe(sh(['rev-parse', lane.branch!], harness.repo).trim())
     const other = laneOf(heat(harness, id), 'codex')
     expect(other.tip).toBe(base(harness, id))
+  }, 60000)
+
+  it('fast-forwards even when the target branch has a squash preference', async () => {
+    const { harness, id, lane } = await winnerHeat()
+    sh(['config', 'branch.main.mergeOptions', '--squash'], harness.repo)
+    const result = await harness.engine.merge(id, lane.id)
+    expect(result.merged).toBe(true)
+    expect(head(harness.repo)).toBe(lane.tip)
+    expect(sh(['status', '--porcelain'], harness.repo)).toBe('')
+  }, 60000)
+
+  it('finishes the merge when a tag shares the destination branch name', async () => {
+    const { harness, id, lane } = await winnerHeat()
+    sh(['tag', 'main'], harness.repo)
+    const result = await harness.engine.merge(id, lane.id)
+    expect(result.merged).toBe(true)
+    expect(head(harness.repo)).toBe(lane.tip)
+    expect(sh(['rev-parse', 'refs/tags/main'], harness.repo).trim()).toBe(base(harness, id))
+    expect(heat(harness, id).status).toBe('merged')
   }, 60000)
 
   it('is not fooled by a tag with the same name as the branch', async () => {
@@ -386,6 +419,36 @@ describe('merging only the tested commit', () => {
     expect(existsSync(join(harness.repo, 'EVIL.txt'))).toBe(false)
     // The moved branch is no longer where it was left, so it is kept.
     expect(sh(['rev-parse', lane.branch!], harness.repo).trim()).toBe(evil)
+  }, 60000)
+
+  it('never commits user files in a replacement lane on the same branch', async () => {
+    const replace = (cwd: string): void => {
+      const branch = sh(['branch', '--show-current'], cwd).trim()
+      sh(['worktree', 'remove', cwd], harness.repo)
+      sh(['worktree', 'add', cwd, branch], harness.repo)
+      writeFileSync(join(cwd, 'DONE.txt'), 'my draft\n')
+    }
+    const harness = makeHarness(['claude', 'codex'], { claude: { delayMs: 10, write: replace } })
+    const id = await decideHeat(harness, ['claude', 'codex'])
+    const lane = laneOf(heat(harness, id), 'claude')
+    expect(sh(['status', '--porcelain'], lane.worktree!)).toBe('?? DONE.txt\n')
+    expect(head(lane.worktree!)).toBe(base(harness, id))
+    expect(lane.tip).toBeUndefined()
+    expect(lane.error).toContain('worktree')
+    expect(heat(harness, id).decision?.kind).toBe('none')
+  }, 60000)
+
+  it('never starts an agent in a replacement lane after setup', async () => {
+    const harness = makeHarness(['claude', 'codex'], { claude: SCENARIOS['good']! })
+    const setup = `case "$PWD" in *-claude)
+      folder="$PWD" && branch=$(git branch --show-current) && cd "${harness.repo}" &&
+      git worktree remove "$folder" && git worktree add "$folder" "$branch" &&
+      echo mine > "$folder/USER.txt";; esac`
+    const id = await decideHeat(harness, ['claude', 'codex'], { setup })
+    const lane = laneOf(heat(harness, id), 'claude')
+    expect(readFileSync(join(lane.worktree!, 'USER.txt'), 'utf8')).toBe('mine\n')
+    expect(harness.runs.map((r) => r.agent)).toEqual(['codex'])
+    expect(lane.error).toContain('worktree')
   }, 60000)
 
   it('fails a lane whose agent moved the worktree off its branch', async () => {
@@ -811,6 +874,25 @@ describe('round 9', () => {
     await waitFor('the heat to be decided', () => inner.list().find((h) => h.id === id)?.status === 'decided')
     expect(harness.runs.map((run) => run.cwd.endsWith(`${sep} app`))).toEqual([true, true])
     expect(existsSync(join(harness.runs[0]!.cwd, '..', 'app'))).toBe(false)
+    await inner.discard(id)
+  }, 90000)
+
+  it('keeps a literal backslash in the project folder name for agents and checks', async () => {
+    const harness = makeHarness(['claude', 'codex'], { claude: { delayMs: 10, write: (cwd) => {
+      writeFileSync(join(cwd, 'DONE.txt'), 'done\n')
+    } } })
+    const name = 'apps\\web'
+    const root = join(harness.repo, name)
+    mkdirSync(root)
+    writeFileSync(join(root, 'project.txt'), 'selected project\n')
+    sh(['add', '-A'], harness.repo)
+    sh([...IDENTITY, 'commit', '-m', 'add project'], harness.repo)
+    const inner = new HeatEngine({ ...harness.deps, root: () => root })
+    const checks: CheckSpec[] = [{ name: 'where', command: 'test -f project.txt && test -f DONE.txt', kind: 'required' }]
+    const { id } = await inner.start(options(['claude', 'codex'], { checks }))
+    await waitFor('the heat to be decided', () => inner.list()[0]?.status === 'decided')
+    expect(harness.runs.map((run) => basename(run.cwd))).toEqual([name, name])
+    expect(inner.list()[0]?.decision?.kind).toBe('winner')
     await inner.discard(id)
   }, 90000)
 

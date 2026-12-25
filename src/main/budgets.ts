@@ -43,18 +43,6 @@ function dayKey(ms: number): string {
   return `${day.getFullYear()}-${month}-${date}`
 }
 
-/** Day keys for the last `count` days ending today, oldest first. */
-function recentDayKeys(now: number, count: number): Set<string> {
-  const cursor = new Date(now)
-  cursor.setHours(0, 0, 0, 0)
-  const keys = new Set<string>([dayKey(cursor.getTime())])
-  for (let i = 1; i < count; i += 1) {
-    cursor.setDate(cursor.getDate() - 1)
-    keys.add(dayKey(cursor.getTime()))
-  }
-  return keys
-}
-
 function agentRank(agent: AgentKind): number {
   const idx = AGENT_ORDER.indexOf(agent)
   return idx === -1 ? AGENT_ORDER.length : idx
@@ -161,9 +149,12 @@ export class BudgetGuard {
   }
 
   private pruneLedger(): void {
-    const keep = recentDayKeys(this.now(), LEDGER_DAYS)
+    // A clock rollback can make recorded spending look like it is in the future.
+    const cutoff = new Date(this.now())
+    cutoff.setDate(cutoff.getDate() - (LEDGER_DAYS - 1))
+    const oldest = dayKey(cutoff.getTime())
     for (const day of Object.keys(this.data.ledger)) {
-      if (!keep.has(day)) delete this.data.ledger[day]
+      if (day < oldest) delete this.data.ledger[day]
     }
   }
 
@@ -181,11 +172,12 @@ export class BudgetGuard {
 
   private async getUsage(fresh = false): Promise<UsageSummary> {
     const now = this.now()
-    if (!fresh && this.cachedUsage && now - this.cachedUsage.fetchedAt < USAGE_CACHE_MS) {
+    if (!fresh && this.cachedUsage && now >= this.cachedUsage.fetchedAt &&
+        now - this.cachedUsage.fetchedAt < USAGE_CACHE_MS && dayKey(this.cachedUsage.summary.checkedAt) === dayKey(now)) {
       return this.cachedUsage.summary
     }
     const generation = this.usageGeneration
-    // A Codex preflight needs a scan that starts now, not one that may have read the rollout files
+    // A budget check needs a scan that starts now, not one that may have read the usage files
     // before another run's newest tokens were written. Ordinary callers may share the newest scan.
     if (!fresh && this.inflightUsage?.generation === generation) return this.inflightUsage.promise
     const scan = ++this.usageScans
@@ -372,7 +364,7 @@ export class BudgetGuard {
       }
 
       const done = (async (): Promise<RunResult> => {
-        const summary = await this.getUsage(agent === 'codex')
+        const summary = await this.getUsage(agent === 'codex' || this.data.daily[agent] !== undefined)
         if (agent === 'codex') this.startCodexFloor(summary)
         const budget = this.data.daily[agent]
         const baseUsed = this.usedToday(agent, summary)

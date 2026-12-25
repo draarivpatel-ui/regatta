@@ -1870,7 +1870,9 @@ export class Checkpoints {
           // A git or disk failure is not a user edit: stop before anything is changed.
           return refuse(`Nothing was changed: Regatta could not check ${f.path} (${errText(err)}).`)
         }
-        if (step.partial && entryMatches(cur, to) && !entryMatches(cur, from)) {
+        // A user can restore the original file themselves. Only count a previous write
+        // on retry if it was recorded, or a later redo could delete their file.
+        if (step.partial && rewound.has(f.path) && entryMatches(cur, to) && !entryMatches(cur, from)) {
           note(f, verb, '')
           continue
         }

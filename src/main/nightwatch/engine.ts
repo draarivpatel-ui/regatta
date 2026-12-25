@@ -1470,7 +1470,7 @@ export class NightWatch {
         kept.push(held)
         released = false
       } else {
-        const result = await this.removeWorktree(runtime, own, `night-${run.id}`)
+        const result = await this.removeWorktree(runtime, own, run.tip ?? own.base, `night-${run.id}`)
         if (result.status === 'trashed') {
           worktrees++
           copies.push(
@@ -1527,9 +1527,9 @@ export class NightWatch {
     return name
   }
 
-  private async removeWorktree(runtime: NightRuntime, own: Owned, keepAs?: string): Promise<WorktreeRemoval> {
+  private async removeWorktree(runtime: NightRuntime, own: Owned, expectedBranchTip: string, keepAs: string): Promise<WorktreeRemoval> {
     try {
-      return await trashOwnedWorktree(this.record(runtime, own, false, keepAs))
+      return await trashOwnedWorktree({ ...this.record(runtime, own, false, keepAs), expectedBranchTip })
     } catch (err) {
       return { status: 'kept', reason: `${own.worktree} was kept: ${messageOf(err)}` }
     }

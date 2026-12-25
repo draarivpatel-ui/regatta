@@ -203,6 +203,31 @@ describe('P1-4: durability settings', () => {
 })
 
 describe('P2-6: retry continues the unfinished direction', () => {
+  it('never deletes a manually restored file on redo after a partial rollback', async () => {
+    const cwd = workspace()
+    const { c, base } = make()
+    const manual = join(cwd, 'c.txt')
+    const step = await turn(c, 's1', cwd, 'edit and delete', () => {
+      writeFileSync(join(cwd, 'a.txt'), 'agent\n')
+      rmSync(manual)
+    })
+    writeFileSync(manual, 'c original\n')
+
+    // Only a.txt is eligible. Report an open writer for the first attempt.
+    await withFakeCommand('lsof', "#!/bin/sh\nprintf 'p123\\nf3\\naw\\n'\n", async () => {
+      await c.rollback(step.id)
+      expect(c.list('s1')[0]?.partial).toBe(true)
+    })
+    const restarted = make({}, base).c
+    await withFakeCommand('lsof', '#!/bin/sh\nexit 1\n', async () => {
+      expect((await restarted.rollback(step.id)).verified).toBe(true)
+      const redo = await restarted.redo(step.id)
+      expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('agent\n')
+      expect(existsSync(manual)).toBe(true)
+      expect(redo.files.find((f) => f.path === 'c.txt')?.action).toBe('kept')
+    })
+  })
+
   it('keeps "redo" as the direction of a partly finished redo, also after a restart', async () => {
     if (typeof process.getuid === 'function' && process.getuid() === 0) return
     const cwd = workspace({ 'a.txt': 'a original\n' })

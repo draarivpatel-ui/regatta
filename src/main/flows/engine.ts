@@ -389,7 +389,7 @@ export class FlowEngine {
     this.runtimes.set(id, runtime)
     registered()
     // Saved even if the app has just started to quit: the worktree exists, and its record must too.
-    runtime.lastEmit = Date.now()
+    runtime.lastEmit = performance.now()
     this.saveRun(run)
     this.emitRun(run)
 
@@ -579,6 +579,7 @@ export class FlowEngine {
           })
           if (this.quitting) return
           if (runtime.cancelled) return this.endStopped(runtime)
+          run.status = 'running'
           stepRun.status = 'done'
           stepRun.output = 'Approved'
           stepRun.endedAt = Date.now()
@@ -1047,6 +1048,7 @@ export class FlowEngine {
           root: owned.root,
           path: owned.worktree,
           branch: owned.branch,
+          expectedBranchTip: owned.tip ?? owned.base,
           identity: owned.identity,
           dir: owned.dir,
           keepAs: `flow-${run.id}`,
@@ -1337,7 +1339,7 @@ export class FlowEngine {
   /** Queues an update, keeping no more than four emissions a second. */
   private touch(runtime: Runtime): void {
     if (this.quitting) return
-    const wait = EMIT_MS - (Date.now() - runtime.lastEmit)
+    const wait = EMIT_MS - (performance.now() - runtime.lastEmit)
     if (wait <= 0) return this.flush(runtime)
     if (runtime.timer) return
     runtime.timer = setTimeout(() => {
@@ -1355,7 +1357,7 @@ export class FlowEngine {
     }
     // Once the app is quitting what is saved stays as it is: the next start loads an interrupted run as stopped.
     if (this.quitting) return
-    runtime.lastEmit = Date.now()
+    runtime.lastEmit = performance.now()
     this.saveRun(runtime.run)
     this.emitRun(runtime.run)
   }
