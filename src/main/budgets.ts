@@ -172,11 +172,12 @@ export class BudgetGuard {
 
   private async getUsage(fresh = false): Promise<UsageSummary> {
     const now = this.now()
-    if (!fresh && this.cachedUsage && now - this.cachedUsage.fetchedAt < USAGE_CACHE_MS) {
+    if (!fresh && this.cachedUsage && now >= this.cachedUsage.fetchedAt &&
+        now - this.cachedUsage.fetchedAt < USAGE_CACHE_MS && dayKey(this.cachedUsage.summary.checkedAt) === dayKey(now)) {
       return this.cachedUsage.summary
     }
     const generation = this.usageGeneration
-    // A Codex preflight needs a scan that starts now, not one that may have read the rollout files
+    // A budget check needs a scan that starts now, not one that may have read the usage files
     // before another run's newest tokens were written. Ordinary callers may share the newest scan.
     if (!fresh && this.inflightUsage?.generation === generation) return this.inflightUsage.promise
     const scan = ++this.usageScans
@@ -363,7 +364,7 @@ export class BudgetGuard {
       }
 
       const done = (async (): Promise<RunResult> => {
-        const summary = await this.getUsage(agent === 'codex')
+        const summary = await this.getUsage(agent === 'codex' || this.data.daily[agent] !== undefined)
         if (agent === 'codex') this.startCodexFloor(summary)
         const budget = this.data.daily[agent]
         const baseUsed = this.usedToday(agent, summary)

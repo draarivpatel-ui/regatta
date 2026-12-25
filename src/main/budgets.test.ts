@@ -107,6 +107,29 @@ describe('BudgetGuard', () => {
     expect(result.refused).toContain('budget is full')
   })
 
+  it.each([10_000, -3_600_000])('checks current Claude spending before launch after a clock change of %i ms', async (delta) => {
+    let clock = NOW
+    let tokensToday = 100
+    const { guard } = makeGuard({
+      now: () => clock,
+      usage: async () => emptySummary({
+        checkedAt: clock,
+        agents: [{ agent: 'claude', runs: 1, tokensToday, tokensMonth: tokensToday, daily: [], reported: true }]
+      })
+    })
+    guard.set('claude', 1000)
+    expect((await guard.states())[0]?.usedToday).toBe(100)
+    clock += delta
+    tokensToday = 1100
+    const run = vi.fn(() => ({
+      done: Promise.resolve({ exitCode: 0, durationMs: 1, tokens: 1, stopped: false }),
+      stop: () => undefined
+    }))
+    const result = await guard.wrap(run)(makeOpts()).done
+    expect(run).not.toHaveBeenCalled()
+    expect(result.refused).toContain('1100 of 1000')
+  })
+
   it('caches deps.usage() for 60 seconds', async () => {
     let clock = NOW
     let calls = 0
