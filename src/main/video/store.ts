@@ -396,12 +396,35 @@ export function trimSnapshots(folder: string, keep = SNAPSHOT_KEEP): void {
 export function restoreSnapshot(folder: string, name: string): void {
   const source = join(snapshotsDir(folder), name)
   if (!existsSync(source)) throw new Error('Nothing to undo.')
-  for (const entry of readdirSync(folder, { withFileTypes: true })) {
-    if (entry.name === RENDERS_DIR || entry.name === HISTORY_DIR || entry.name === PROJECT_FILE) continue
-    rmSync(join(folder, entry.name), { recursive: true, force: true })
+  // Finish copying before moving any live files. Keep the originals until every rename succeeds.
+  const scratch = mkdtempSync(join(snapshotsDir(folder), '.restore-'))
+  const staged = join(scratch, 'staged')
+  const previous = join(scratch, 'previous')
+  const moves: [string, string][] = []
+  const move = (from: string, to: string): void => {
+    renameSync(from, to)
+    moves.push([from, to])
   }
-  copyTree(source, folder, new Set())
-  rmSync(source, { recursive: true, force: true })
+  try {
+    copyTree(source, staged, new Set([RENDERS_DIR, HISTORY_DIR, PROJECT_FILE]))
+    mkdirSync(previous)
+    for (const file of readdirSync(folder)) {
+      if (file === RENDERS_DIR || file === HISTORY_DIR || file === PROJECT_FILE) continue
+      move(join(folder, file), join(previous, file))
+    }
+    for (const file of readdirSync(staged)) move(join(staged, file), join(folder, file))
+    move(source, join(scratch, 'used'))
+  } catch (err) {
+    // If rollback itself fails, leave the originals in scratch for recovery.
+    for (const [from, to] of moves.reverse()) renameSync(to, from)
+    rmSync(scratch, { recursive: true, force: true })
+    throw err
+  }
+  try {
+    rmSync(scratch, { recursive: true, force: true })
+  } catch {
+    // Undo has committed. Leftover files are outside the numbered history.
+  }
 }
 
 /** Deletes a video's folder. Only ever a folder inside the videos folder. */
