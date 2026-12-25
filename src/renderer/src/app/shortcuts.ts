@@ -39,7 +39,7 @@ export function runAppCommand(command: AppCommand, confirmClose = false): boolea
       return true
     case 'maximize': {
       // Inside a dialog Cmd+Enter belongs to the dialog (for example Broadcast's send).
-      if (ui.overlay) return false
+      if (ui.mode !== 'code' || ui.overlay) return false
       const id = useSessions.getState().focusedId
       if (!id) return false
       ui.toggleMaximize(id)
@@ -48,11 +48,11 @@ export function runAppCommand(command: AppCommand, confirmClose = false): boolea
     case 'next-pane':
     case 'previous-pane':
       // Leave these to an open dialog.
-      if (ui.overlay) return false
+      if (ui.mode !== 'code' || ui.overlay) return false
       focusNeighbourPane(command === 'next-pane')
       return true
     case 'close-pane':
-      if (ui.overlay) return false
+      if (ui.mode !== 'code' || ui.overlay) return false
       closeFocusedPane(confirmClose)
       return true
     case 'dictate':
