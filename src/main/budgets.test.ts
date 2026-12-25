@@ -594,6 +594,31 @@ describe('BudgetGuard review regressions', () => {
     }
   })
 
+  it('includes Codex usage between runs when stopping a later run over budget', async () => {
+    let used = 0
+    const { guard, dataDir } = await makeTempGuard({ usage: async () => codexSummary(used, NOW) })
+    try {
+      guard.set('codex', 1000)
+      const { run, runs } = driven()
+      const wrapped = guard.wrap(run)
+      const first = wrapped(makeOpts('codex'))
+      await vi.waitFor(() => expect(runs).toHaveLength(1))
+      runs[0]!.end(100)
+      await first.done
+
+      used = 900 // The first 100 and another 800 from a pane.
+      const second = wrapped(makeOpts('codex'))
+      await vi.waitFor(() => expect(runs).toHaveLength(2))
+      runs[1]!.opts.onTokens(100)
+      expect(runs[1]!.stopped).toBe(false)
+      runs[1]!.opts.onTokens(101)
+      runs[1]!.end(101)
+      expect((await second.done).refused).toContain('1001 of 1000')
+    } finally {
+      await rm(dataDir, { recursive: true, force: true })
+    }
+  })
+
   it('uses current Codex usage for a parallel start inside the usage-cache window', async () => {
     const clock = NOW
     let tokensToday = 100
