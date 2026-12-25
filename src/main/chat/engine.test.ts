@@ -859,6 +859,21 @@ describe('changing a conversation', () => {
     expect(readFileSync(seen, 'utf8').trim().split('\n')).toEqual(['false', 'true', 'false', 'true'])
   })
 
+  it('drops a waiting write request when the default sign-in changed', async () => {
+    let standard = 'claude:system'
+    const h = harness({
+      agents: [testAgent({ kind: 'claude', args: [claudeStub()] })],
+      resolveAccount: (_agent, account) => account ?? standard
+    })
+    const { id } = h.engine.create({ agent: 'claude' })
+    await h.engine.send(id, 'show the plan')
+    const request = byId(h, id).pending!.id!
+    standard = 'claude:work'
+    await expect(h.engine.approve(id, request)).rejects.toThrow(/request changed/)
+    expect(byId(h, id).pending).toBeNull()
+    expect(byId(h, id).status).toBe('idle')
+  })
+
   it('does not carry a write request over to a different agent', async () => {
     const h = harness()
     const { id } = h.engine.create({ agent: 'fake' })

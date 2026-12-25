@@ -167,6 +167,12 @@ export class ChatEngine {
       throw new Error(REFUSED_REQUEST_ERROR)
     }
     conversation.pending = null
+    if (this.sessionIsForeign(conversation)) {
+      // The plan came from another sign-in, so it has to be made again before it can be allowed.
+      this.persist(conversation)
+      this.deps.emit(clone(conversation))
+      throw new Error(REFUSED_REQUEST_ERROR)
+    }
     await this.runTurn(conversation, pending.request, 'write')
   }
 
@@ -260,6 +266,17 @@ export class ChatEngine {
     this.emitTeammates()
   }
 
+  /** The sign-in the next turn runs with. */
+  private signInOf(conversation: Conversation): string | null {
+    const account = conversation.account ?? null
+    return this.deps.resolveAccount?.(conversation.agent, account) ?? account
+  }
+
+  /** True when the CLI session was opened by another sign-in than the next turn uses. */
+  private sessionIsForeign(conversation: Conversation): boolean {
+    return !!conversation.sessionAccount && conversation.sessionAccount !== this.signInOf(conversation)
+  }
+
   // The turn: one CLI run, then the conversation is saved.
 
   private async runTurn(conversation: Conversation, request: string, access: Access): Promise<void> {
@@ -268,9 +285,8 @@ export class ChatEngine {
     const teammate = conversation.teammateId ? this.crew.find((t) => t.id === conversation.teammateId) : undefined
     // The default sign-in can change, or a saved one be removed, between two turns. A session stays with the sign-in
     // that opened it, so a turn under another one starts a new session.
-    const signIn = this.deps.resolveAccount?.(conversation.agent, conversation.account ?? null) ?? conversation.account ?? null
-    if (conversation.sessionAccount && conversation.sessionAccount !== signIn) conversation.cliSessionId = null
-    conversation.sessionAccount = signIn
+    if (this.sessionIsForeign(conversation)) conversation.cliSessionId = null
+    conversation.sessionAccount = this.signInOf(conversation)
     const args = [
       ...detected.args,
       ...(this.deps.extraArgs?.(conversation.agent) ?? []),
