@@ -54,6 +54,8 @@ export interface Conversation {
   cwd: string
   access: Access
   cliSessionId: string | null
+  /** The sign-in that opened the CLI session. Absent in conversations saved before it was kept. */
+  sessionAccount?: string | null
   teammateId: string | null
   /** The sign-in (AccountInfo id) turns run with; null means the CLI's default. */
   account?: string | null

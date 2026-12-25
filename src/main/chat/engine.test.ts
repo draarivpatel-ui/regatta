@@ -834,6 +834,31 @@ describe('changing a conversation', () => {
     expect(h.engine.update(id, { account: 'claude:work' }).cliSessionId).toBeNull()
   })
 
+  it('starts a new session when the default sign-in changed since the last turn', async () => {
+    let standard = 'claude:system'
+    const seen = join(mkdtempSync(join(tmpdir(), 'regatta-chat-seen-')), 'args.txt')
+    const script = stubScript('claude-args', [
+      "import { appendFileSync } from 'node:fs'",
+      `appendFileSync(${JSON.stringify(seen)}, JSON.stringify(process.argv.slice(2).includes('sess-1')) + '\\n')`,
+      jsonLine({ type: 'system', subtype: 'init', session_id: 'sess-1' }),
+      jsonLine({ type: 'result', result: 'done', session_id: 'sess-1' })
+    ])
+    const options = {
+      agents: [testAgent({ kind: 'claude', args: [script] })],
+      resolveAccount: (_agent: string, account: string | null) => account ?? standard
+    }
+    const h = harness(options)
+    const { id } = h.engine.create({ agent: 'claude' })
+    await h.engine.send(id, 'one')
+    await h.engine.send(id, 'two')
+    // The app was closed in between, so the sign-in of the session has to be on disk.
+    const later = harness({ ...options, dataDir: h.dataDir, root: h.root })
+    standard = 'claude:work'
+    await later.engine.send(id, 'three')
+    await later.engine.send(id, 'four')
+    expect(readFileSync(seen, 'utf8').trim().split('\n')).toEqual(['false', 'true', 'false', 'true'])
+  })
+
   it('does not carry a write request over to a different agent', async () => {
     const h = harness()
     const { id } = h.engine.create({ agent: 'fake' })

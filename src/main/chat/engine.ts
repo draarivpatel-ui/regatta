@@ -266,6 +266,11 @@ export class ChatEngine {
     if (this.quitting) throw new Error(QUITTING_ERROR)
     const detected = this.agentFor(conversation.agent)
     const teammate = conversation.teammateId ? this.crew.find((t) => t.id === conversation.teammateId) : undefined
+    // The default sign-in can change, or a saved one be removed, between two turns. A session stays with the sign-in
+    // that opened it, so a turn under another one starts a new session.
+    const signIn = this.deps.resolveAccount?.(conversation.agent, conversation.account ?? null) ?? conversation.account ?? null
+    if (conversation.sessionAccount && conversation.sessionAccount !== signIn) conversation.cliSessionId = null
+    conversation.sessionAccount = signIn
     const args = [
       ...detected.args,
       ...(this.deps.extraArgs?.(conversation.agent) ?? []),
