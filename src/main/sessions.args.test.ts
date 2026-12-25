@@ -73,3 +73,13 @@ describe('extra arguments for a pane', () => {
     expect(spawned[0]!.args).toEqual(['--base', '--settings', '{"hooks":{}}'])
   })
 })
+
+it('does not restore a pane that failed to start when the window reloads', async () => {
+  const { spawn } = await import('@lydell/node-pty')
+  vi.mocked(spawn).mockImplementationOnce(() => {
+    throw new Error('Failed to spawn terminal')
+  })
+  const manager = setup(agent('claude', 'hooks'))
+  await expect(manager.create({ agent: 'claude', cols: 80, rows: 24 })).rejects.toThrow(/Failed to spawn/)
+  expect(manager.list()).toEqual([])
+})
