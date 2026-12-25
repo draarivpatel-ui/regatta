@@ -824,6 +824,25 @@ describe('round 9', () => {
     await inner.discard(id)
   }, 90000)
 
+  it('keeps a literal backslash in the project folder name for agents and checks', async () => {
+    const harness = makeHarness(['claude', 'codex'], { claude: { delayMs: 10, write: (cwd) => {
+      writeFileSync(join(cwd, 'DONE.txt'), 'done\n')
+    } } })
+    const name = 'apps\\web'
+    const root = join(harness.repo, name)
+    mkdirSync(root)
+    writeFileSync(join(root, 'project.txt'), 'selected project\n')
+    sh(['add', '-A'], harness.repo)
+    sh([...IDENTITY, 'commit', '-m', 'add project'], harness.repo)
+    const inner = new HeatEngine({ ...harness.deps, root: () => root })
+    const checks: CheckSpec[] = [{ name: 'where', command: 'test -f project.txt && test -f DONE.txt', kind: 'required' }]
+    const { id } = await inner.start(options(['claude', 'codex'], { checks }))
+    await waitFor('the heat to be decided', () => inner.list()[0]?.status === 'decided')
+    expect(harness.runs.map((run) => basename(run.cwd))).toEqual([name, name])
+    expect(inner.list()[0]?.decision?.kind).toBe('winner')
+    await inner.discard(id)
+  }, 90000)
+
   it('runs the baseline, the agents and the checks in the project folder when the project is a subfolder', async () => {
     const harness = makeHarness(['claude', 'codex'], { claude: { delayMs: 60, write: (cwd) => {
       writeFileSync(join(cwd, 'DONE.txt'), 'done\n')

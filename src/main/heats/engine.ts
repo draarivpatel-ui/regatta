@@ -938,7 +938,7 @@ export class HeatEngine {
       throw new Error(SYMLINK_REFUSAL)
     }
     if (!runtime.prefix) return worktree
-    const segments = runtime.prefix.split(/[\\/]+/).filter((part) => part.length > 0)
+    const segments = runtime.prefix.split('/').filter((part) => part.length > 0)
     if (segments.length === 0) return worktree
 
     let probe = worktree
