@@ -802,6 +802,42 @@ describe('crew members', () => {
 })
 
 describe('changing a conversation', () => {
+  it('only resumes a session and keeps its write request under the same sign-in', async () => {
+    const h = harness({ agents: [testAgent({ kind: 'claude', args: [claudeStub()] })] })
+    const { id } = h.engine.create({ agent: 'claude' })
+    h.engine.update(id, { account: 'claude:work' })
+    await h.engine.send(id, 'show the plan')
+    const same = h.engine.update(id, { account: 'claude:work' })
+    expect(same.cliSessionId).toBe('sess-claude')
+    expect(same.pending?.id).toBeTruthy()
+
+    const changed = h.engine.update(id, { account: 'claude:personal' })
+    expect(changed.cliSessionId).toBeNull()
+    expect(changed.pending).toBeNull()
+    expect(byId(secondEngine(h), id).cliSessionId).toBeNull()
+    await expect(h.engine.approve(id, same.pending!.id!)).rejects.toThrow(/request changed/)
+  })
+
+  it('does not carry a write request over to a different agent', async () => {
+    const h = harness()
+    const { id } = h.engine.create({ agent: 'fake' })
+    await h.engine.send(id, 'edit the readme')
+    expect(byId(h, id).pending).toBeTruthy()
+    expect(h.engine.update(id, { agent: 'codex' }).pending).toBeNull()
+  })
+
+  it('refuses to switch sign-ins while the old one is still replying', async () => {
+    const h = harness({ agents: [testAgent({ kind: 'claude', args: [claudeStub()] })] })
+    const { id } = h.engine.create({ agent: 'claude' })
+    const reply = h.engine.send(id, 'hello')
+    try {
+      expect(() => h.engine.update(id, { account: 'claude:work' })).toThrow(/current reply/)
+    } finally {
+      await reply
+    }
+    expect(byId(h, id).account ?? null).toBeNull()
+  })
+
   it('takes a new title, model, agent and access', () => {
     const h = harness()
     const conversation = h.engine.create({ agent: 'fake' })

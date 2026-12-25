@@ -193,28 +193,31 @@ export class ChatEngine {
 
   update(id: string, patch: { title?: string; model?: string; agent?: Conversation['agent']; access?: Access; account?: string | null; reasoning?: Reasoning }): Conversation {
     const conversation = this.must(id)
+    const agent = patch.agent ?? conversation.agent
+    if (!CHAT_AGENTS.includes(agent)) throw new Error(`${agent} cannot chat yet.`)
+    const changingAccount = patch.account !== undefined && patch.account !== (conversation.account ?? null)
+    const changingSession = agent !== conversation.agent || changingAccount
+    if (changingSession && conversation.status === 'running') throw new Error('Wait for the current reply or stop it.')
+    if (patch.reasoning !== undefined && !REASONING_LEVELS[agent].includes(patch.reasoning)) {
+      throw new Error(`${patch.reasoning} is not offered by ${agent}.`)
+    }
+
+    // Only the agent and sign-in that opened the session can continue it or act on its plan.
+    if (changingSession) {
+      conversation.cliSessionId = null
+      conversation.pending = null
+    }
     if (patch.title !== undefined) conversation.title = patch.title.trim() || DEFAULT_TITLE
     if (patch.model !== undefined) conversation.model = patch.model.trim()
-    if (patch.agent !== undefined) {
-      if (!CHAT_AGENTS.includes(patch.agent)) throw new Error(`${patch.agent} cannot chat yet.`)
-      if (patch.agent !== conversation.agent) {
-        if (conversation.status === 'running') throw new Error('Wait for the current reply or stop it.')
-        // The old CLI's session, model and sign-in mean nothing to another CLI: its next turn starts fresh.
-        conversation.cliSessionId = null
-        conversation.model = patch.model?.trim() ?? ''
-        conversation.account = null
-      }
-      conversation.agent = patch.agent
-      const allowed = REASONING_LEVELS[conversation.agent]
-      if (!allowed.includes(conversation.reasoning ?? '')) conversation.reasoning = ''
+    if (agent !== conversation.agent) {
+      conversation.agent = agent
+      conversation.model = patch.model?.trim() ?? ''
+      conversation.account = null
+      if (!REASONING_LEVELS[agent].includes(conversation.reasoning ?? '')) conversation.reasoning = ''
     }
     if (patch.access !== undefined) conversation.access = patch.access
     if (patch.account !== undefined) conversation.account = patch.account
-    if (patch.reasoning !== undefined) {
-      const allowed = REASONING_LEVELS[conversation.agent]
-      if (!allowed.includes(patch.reasoning)) throw new Error(`${patch.reasoning} is not offered by ${conversation.agent}.`)
-      conversation.reasoning = patch.reasoning
-    }
+    if (patch.reasoning !== undefined) conversation.reasoning = patch.reasoning
     this.persist(conversation)
     this.deps.emit(clone(conversation))
     return clone(conversation)
