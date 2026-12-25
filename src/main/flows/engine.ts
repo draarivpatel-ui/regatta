@@ -1047,6 +1047,7 @@ export class FlowEngine {
           root: owned.root,
           path: owned.worktree,
           branch: owned.branch,
+          expectedBranchTip: owned.tip ?? owned.base,
           identity: owned.identity,
           dir: owned.dir,
           keepAs: `flow-${run.id}`,

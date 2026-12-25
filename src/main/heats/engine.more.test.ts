@@ -341,6 +341,20 @@ describe('cleanup that can run twice', () => {
     expect(branches(harness.repo)).not.toContain(other.branch)
   }, 60000)
 
+  it('keeps a branch the user advanced after scoring when the trash is emptied', async () => {
+    const { harness, id, lane } = await winnerHeat()
+    writeFileSync(join(lane.worktree!, 'notes.txt'), 'my work\n')
+    sh(['add', 'notes.txt'], lane.worktree!)
+    sh([...IDENTITY, 'commit', '-m', 'my work'], lane.worktree!)
+    const mine = head(lane.worktree!)
+
+    await harness.engine.discard(id)
+    const { outcomes } = await emptyTrash(harness.worktrees)
+    expect(outcomes.map((o) => o.status)).toEqual(['deleted', 'deleted'])
+    expect(branches(harness.repo)).toEqual([lane.branch])
+    expect(sh(['rev-parse', lane.branch!], harness.repo).trim()).toBe(mine)
+  }, 60000)
+
   it('keeps a lane branch that someone moved on, and one that is checked out somewhere else', async () => {
     const { harness, id, lane } = await winnerHeat()
     const other = laneOf(heat(harness, id), 'codex')

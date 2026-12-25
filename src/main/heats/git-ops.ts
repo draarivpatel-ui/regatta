@@ -1438,6 +1438,8 @@ export interface OwnedWorktree {
   path: string
   /** The branch checked out in the worktree, when known. */
   branch?: string | null
+  /** The commit the engine last recorded, before any later user commits. */
+  expectedBranchTip?: string
   /** `worktreeIdentity(path)` taken when git created it. Null means it could not be read: never retired. */
   identity: string | null
   /** The folder Regatta keeps its worktrees in. For a lane worktree `path` must be inside it. */
@@ -1474,6 +1476,8 @@ export interface TrashEntryMeta {
   originalPath: string
   root: string
   branch: string | null
+  /** The commit the engine last recorded, before any later user commits. */
+  expectedBranchTip?: string
   identity: string
   keepRef: string
   movedAt: string
@@ -1976,6 +1980,7 @@ export async function trashOwnedWorktree(record: OwnedWorktree): Promise<Worktre
     originalPath: target,
     root: effectiveRoot,
     branch,
+    expectedBranchTip: record.expectedBranchTip,
     identity: record.identity,
     keepRef,
     movedAt: new Date().toISOString(),
@@ -2141,6 +2146,7 @@ function inspectEntryMetaFile(entryPath: string, expectedChildName?: string): Me
     originalPath: raw.originalPath,
     root: raw.root,
     branch: typeof raw.branch === 'string' ? raw.branch : null,
+    ...(typeof raw.expectedBranchTip === 'string' ? { expectedBranchTip: raw.expectedBranchTip } : {}),
     identity: raw.identity,
     keepRef: typeof raw.keepRef === 'string' ? raw.keepRef : '',
     movedAt: typeof raw.movedAt === 'string' ? raw.movedAt : new Date(0).toISOString(),
@@ -3193,8 +3199,10 @@ export async function emptyTrash(
         : activeBranch && activeBranch.startsWith('regatta/')
           ? activeBranch
           : null
+      // Older entries and Storage have no engine tip. For engine runs, never
+      // substitute the user's latest commit for the one we own.
       const branchTip = deletableBranch
-        ? ((await tryGit(['rev-parse', '--verify', '--quiet', `refs/heads/${deletableBranch}`], entryRoot))?.trim() ?? null)
+        ? meta?.expectedBranchTip ?? ((await tryGit(['rev-parse', '--verify', '--quiet', `refs/heads/${deletableBranch}`], entryRoot))?.trim() ?? null)
         : null
 
       // 3. Mark entry.json before the first deletion, so an interruption from here on is finished by the next

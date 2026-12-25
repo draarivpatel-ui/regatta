@@ -1177,6 +1177,7 @@ export class HeatEngine {
       root: runtime.heat.root,
       path: own.worktree,
       branch: own.branch || null,
+      expectedBranchTip: own.tip ?? own.base,
       identity: own.identity,
       dir: runtime.dir,
       keepAs: keepAs ?? `${runtime.heat.id}/${basename(own.worktree).replace(/^heat-[a-z0-9]+-/, '')}-worktree`,
