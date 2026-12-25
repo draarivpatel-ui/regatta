@@ -178,6 +178,32 @@ describe('next run on save', () => {
 })
 
 describe('running', () => {
+  it('keeps a new daily time saved while an older flow is starting', async () => {
+    vi.useFakeTimers()
+    let now = new Date(2026, 5, 15, 8, 0).getTime()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const engine = track(new ScheduleEngine({
+      dataDir: tempDir(),
+      now: () => now,
+      runCrew: async () => ({ conversationId: 'unused' }),
+      runFlow: async () => {
+        await gate
+        return { flowRunId: 'slow' }
+      },
+      emit: () => undefined
+    }))
+    const first = engine.save(crewSchedule({ target: { kind: 'flow', flowId: 'build' } }))[0]!
+    now = first.nextRunAt!
+    engine.start()
+    const edited = engine.save({ ...first, every: { kind: 'daily', time: '09:31' } })[0]!
+    now += 65_000
+    release()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(engine.list()[0]?.runs[0]?.flowRunId).toBe('slow')
+    expect(engine.list()[0]?.nextRunAt).toBe(edited.nextRunAt)
+  })
+
   it.each(['disabled', 'rescheduled', 'clock moved back', 'already started', 'engine stopped'])(
     'rechecks a queued schedule after a slow start when %s',
     async (change) => {

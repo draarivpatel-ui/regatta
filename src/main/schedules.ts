@@ -142,7 +142,7 @@ export class ScheduleEngine {
     try {
       if (current.target.kind === 'crew') {
         const { conversationId } = await this.deps.runCrew(current.target.teammateId, current.target.prompt)
-        this.record(current.id, trigger !== 'manual', {
+        this.record(current, trigger !== 'manual', {
           at: this.clock(),
           ok: true,
           note: trigger === 'catchup' ? 'Caught up after Regatta was closed' : 'Started a conversation',
@@ -151,7 +151,7 @@ export class ScheduleEngine {
         })
       } else {
         const { flowRunId } = await this.deps.runFlow(current.target.flowId)
-        this.record(current.id, trigger !== 'manual', {
+        this.record(current, trigger !== 'manual', {
           at: this.clock(),
           ok: true,
           note: trigger === 'catchup' ? 'Caught up after Regatta was closed' : 'Started a flow run',
@@ -160,7 +160,7 @@ export class ScheduleEngine {
         })
       }
     } catch (err) {
-      this.record(current.id, trigger !== 'manual', {
+      this.record(current, trigger !== 'manual', {
         at: this.clock(),
         ok: false,
         note: messageOf(err),
@@ -172,13 +172,14 @@ export class ScheduleEngine {
     }
   }
 
-  private record(id: string, advance: boolean, run: Schedule['runs'][number]): void {
+  private record(started: Schedule, advance: boolean, run: Schedule['runs'][number]): void {
     const now = this.clock()
     this.schedules = this.schedules.map((s) => {
-      if (s.id !== id) return s
+      if (s.id !== started.id) return s
       let nextRunAt: number | null
       try {
-        nextRunAt = advance && s.enabled ? nextRunAfter(s.every, now) : s.nextRunAt
+        // Only consume the due time that started this run, not one saved during startup.
+        nextRunAt = advance && s.enabled && s.nextRunAt === started.nextRunAt ? nextRunAfter(s.every, now) : s.nextRunAt
       } catch {
         nextRunAt = s.nextRunAt
       }
