@@ -182,6 +182,7 @@ interface Released {
 
 export class FlowEngine {
   private flowList: Flow[] = []
+  private flowsUnreadable = false
   private runList: FlowRun[] = []
   private readonly runtimes = new Map<string, Runtime>()
   /** What isolated runs created and have not released yet, by run id. Saved inside each run's file. */
@@ -1181,6 +1182,9 @@ export class FlowEngine {
   }
 
   private writeFlows(flows: Flow[]): void {
+    if (this.flowsUnreadable) {
+      throw new Error('Regatta could not read flows.json. Repair or restore the file and restart Regatta before saving flows.')
+    }
     mkdirSync(this.deps.dataDir, { recursive: true })
     writeFileAtomic(this.flowsFile(), JSON.stringify(flows, null, 2))
     this.flowList = flows
@@ -1189,10 +1193,13 @@ export class FlowEngine {
   private readFlows(): Flow[] {
     try {
       const parsed: unknown = JSON.parse(readFileSync(this.flowsFile(), 'utf8'))
-      return Array.isArray(parsed) ? (parsed as Flow[]) : []
-    } catch {
-      return []
+      if (Array.isArray(parsed)) return parsed as Flow[]
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
     }
+    // A save replaces the whole list. Only a missing file is safe to start from scratch.
+    this.flowsUnreadable = true
+    return []
   }
 
   private readRuns(): FlowRun[] {

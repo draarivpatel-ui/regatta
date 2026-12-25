@@ -58,14 +58,13 @@ interface Harness {
   emitted: FlowRun[]
 }
 
-function makeHarness(kinds: AgentKind[], plan: Partial<Record<AgentKind, Scenario>>): Harness {
+function makeHarness(kinds: AgentKind[], plan: Partial<Record<AgentKind, Scenario>>, dataDir = temp('regatta-flow-data-')): Harness {
   const repo = temp('regatta-flow-run-')
   sh(['init', '-b', 'main'], repo)
   mkdirSync(join(repo, 'src'), { recursive: true })
   writeFileSync(join(repo, 'src', 'app.js'), 'export const app = 1\n')
   sh(['add', '.'], repo)
   sh([...IDENTITY, 'commit', '-m', 'first commit'], repo)
-  const dataDir = temp('regatta-flow-data-')
   const worktrees = temp('regatta-flow-wt-')
 
   const seen: Omit<Harness, 'engine'> = { repo, dataDir, worktrees, stopped: [], runs: [], emitted: [] }
@@ -173,6 +172,19 @@ function runOf(harness: Harness, id: string): FlowRun {
 
 afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
+})
+
+describe('saved flows', () => {
+  it.each(['[{"name":"My work"}', '{"name":"My work"}'])('preserves an unreadable flows.json on save (%s)', (body) => {
+    const dataDir = temp('regatta-flow-data-')
+    const file = join(dataDir, 'flows.json')
+    writeFileSync(file, body)
+    const { engine } = makeHarness([], {}, dataDir)
+    expect(engine.list()).toEqual([])
+    expect(() => engine.save(makeFlow())).toThrow(/flows.json/)
+    expect(readFileSync(file, 'utf8')).toBe(body)
+    expect(engine.list()).toEqual([])
+  })
 })
 
 describe('a run', () => {
