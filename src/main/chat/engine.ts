@@ -33,6 +33,8 @@ export interface ChatEngineDeps {
   skills?: () => Skill[]
   /** Environment that selects a sign-in for the conversation's CLI (accounts package). */
   accountEnv?: (agent: ChatAgent, account: string | null) => Record<string, string>
+  /** The sign-in a stored choice stands for: null means the default one, which is also in the list by name. */
+  resolveAccount?: (agent: ChatAgent, account: string | null) => string | null
   /** Extra command line arguments for an agent's turns (for example tools from an MCP server). */
   extraArgs?: (agent: AgentKind) => string[]
 }
@@ -195,7 +197,8 @@ export class ChatEngine {
     const conversation = this.must(id)
     const agent = patch.agent ?? conversation.agent
     if (!CHAT_AGENTS.includes(agent)) throw new Error(`${agent} cannot chat yet.`)
-    const changingAccount = patch.account !== undefined && patch.account !== (conversation.account ?? null)
+    const signIn = (account: string | null): string | null => this.deps.resolveAccount?.(agent, account) ?? account
+    const changingAccount = patch.account !== undefined && signIn(patch.account) !== signIn(conversation.account ?? null)
     const changingSession = agent !== conversation.agent || changingAccount
     if (changingSession && conversation.status === 'running') throw new Error('Wait for the current reply or stop it.')
     if (patch.reasoning !== undefined && !REASONING_LEVELS[agent].includes(patch.reasoning)) {

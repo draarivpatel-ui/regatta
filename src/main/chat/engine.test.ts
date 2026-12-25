@@ -24,7 +24,7 @@ function testAgent(overrides: Partial<DetectedAgent> = {}): DetectedAgent {
   return { ...AGENTS.fake, installed: true, path: process.execPath, args: [FAKE_AGENT], version: 'test', ...overrides }
 }
 
-function harness(options: { dataDir?: string; root?: string; agents?: DetectedAgent[]; env?: Record<string, string> } = {}): Harness {
+function harness(options: { dataDir?: string; root?: string; agents?: DetectedAgent[]; env?: Record<string, string>; resolveAccount?: (agent: string, account: string | null) => string | null } = {}): Harness {
   const dataDir = options.dataDir ?? mkdtempSync(join(tmpdir(), 'regatta-chat-data-'))
   const root = options.root ?? mkdtempSync(join(tmpdir(), 'regatta-chat-work-'))
   const events: Conversation[] = []
@@ -34,6 +34,7 @@ function harness(options: { dataDir?: string; root?: string; agents?: DetectedAg
     dataDir,
     root: () => root,
     env: () => options.env ?? {},
+    resolveAccount: options.resolveAccount,
     agents: () => options.agents ?? [testAgent()],
     emit: (conversation) => events.push(conversation),
     emitRemoved: (id) => removed.push(id),
@@ -816,6 +817,21 @@ describe('changing a conversation', () => {
     expect(changed.pending).toBeNull()
     expect(byId(secondEngine(h), id).cliSessionId).toBeNull()
     await expect(h.engine.approve(id, same.pending!.id!)).rejects.toThrow(/request changed/)
+  })
+
+  it('keeps the session when the default sign-in is picked by its own name', async () => {
+    const h = harness({
+      agents: [testAgent({ kind: 'claude', args: [claudeStub()] })],
+      resolveAccount: (_agent, account) => account ?? 'claude:system'
+    })
+    const { id } = h.engine.create({ agent: 'claude' })
+    await h.engine.send(id, 'show the plan')
+    const named = h.engine.update(id, { account: 'claude:system' })
+    expect(named.account).toBe('claude:system')
+    expect(named.cliSessionId).toBe('sess-claude')
+    expect(named.pending?.id).toBeTruthy()
+    expect(h.engine.update(id, { account: null }).cliSessionId).toBe('sess-claude')
+    expect(h.engine.update(id, { account: 'claude:work' }).cliSessionId).toBeNull()
   })
 
   it('does not carry a write request over to a different agent', async () => {
