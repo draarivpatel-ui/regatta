@@ -175,3 +175,16 @@ it('keeps the active project and preferences when saving settings fails', () => 
   settings.setPrefs({ notifications: false })
   expect(new SettingsStore(dir).prefs().quietAfterSec).toBe(8)
 })
+
+it('does not carry a failed skill deletion into the next successful save', async () => {
+  const { SkillStore } = await import('./skills')
+  const deps = { dataDir: dir, home: dir, emit: vi.fn() }
+  const store = new SkillStore(deps)
+  const first = store.save({ name: 'Release', description: '', instructions: 'Run checks' })[0]!
+  disk.full = true
+  expect(() => store.remove(first.id)).toThrow(/ENOSPC/)
+  disk.full = false
+  store.save({ name: 'Review', description: '', instructions: 'Read changes' })
+  expect(new SkillStore(deps).list().map((s) => s.name)).toEqual(['Release', 'Review'])
+  expect(readdirSync(dir)).toEqual(['skills.json'])
+})
