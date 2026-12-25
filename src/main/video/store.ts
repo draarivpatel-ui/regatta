@@ -415,9 +415,17 @@ export function restoreSnapshot(folder: string, name: string): void {
     for (const file of readdirSync(staged)) move(join(staged, file), join(folder, file))
     move(source, join(scratch, 'used'))
   } catch (err) {
-    // If rollback itself fails, leave the originals in scratch for recovery.
-    for (const [from, to] of moves.reverse()) renameSync(to, from)
-    rmSync(scratch, { recursive: true, force: true })
+    // Put back every file that can be. If one cannot, leave it in scratch for recovery.
+    let complete = true
+    for (const [from, to] of moves.reverse()) {
+      try {
+        renameSync(to, from)
+      } catch {
+        complete = false
+      }
+    }
+    if (complete) rmSync(scratch, { recursive: true, force: true })
+    else throw new Error(`Undo failed. Some files of this video are now in ${previous}`, { cause: err })
     throw err
   }
   try {

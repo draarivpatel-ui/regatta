@@ -58,6 +58,8 @@ export const useSessions = create<SessionsState>((set, get) => ({
         set((s) => (s.sessions[id] ? { sessions: { ...s.sessions, [id]: { ...s.sessions[id]!, exitCode } } } : s))
       )
       bridge.on('session:removed', ({ id }) => {
+        // Held output would bring the terminal of a closed pane back.
+        pending = pending?.filter((batch) => batch.id !== id) ?? null
         disposeTerminal(id)
         set((s) => {
           const sessions = { ...s.sessions }
@@ -76,26 +78,31 @@ export const useSessions = create<SessionsState>((set, get) => ({
         set({ focusedId: id })
       })
     }
-    const [agents, workspace, existing] = await Promise.all([
-      bridge.invoke('agents:list'),
-      bridge.invoke('workspace:get'),
-      bridge.invoke('session:list')
-    ])
-    // After a window reload, replay what each live session already printed.
-    for (const info of existing) {
-      ensureTerminal(info.id)
-      writeToTerminal(info.id, await bridge.invoke('session:snapshot', info.id))
+    try {
+      const [agents, workspace, existing] = await Promise.all([
+        bridge.invoke('agents:list'),
+        bridge.invoke('workspace:get'),
+        bridge.invoke('session:list')
+      ])
+      // After a window reload, replay what each live session already printed.
+      for (const info of existing) {
+        ensureTerminal(info.id)
+        writeToTerminal(info.id, await bridge.invoke('session:snapshot', info.id))
+      }
+      set({
+        agents,
+        workspace,
+        sessions: Object.fromEntries(existing.map((i) => [i.id, i])),
+        order: existing.map((i) => i.id),
+        focusedId: existing[existing.length - 1]?.id ?? null,
+        ready: true
+      })
+    } finally {
+      // Also when a request failed, or no pane would show output again.
+      const held = pending ?? []
+      pending = null
+      for (const batch of held) writeToTerminal(batch.id, batch)
     }
-    for (const batch of pending ?? []) writeToTerminal(batch.id, batch)
-    pending = null
-    set({
-      agents,
-      workspace,
-      sessions: Object.fromEntries(existing.map((i) => [i.id, i])),
-      order: existing.map((i) => i.id),
-      focusedId: existing[existing.length - 1]?.id ?? null,
-      ready: true
-    })
   },
 
   createSession: async (agent, cwd) => {
