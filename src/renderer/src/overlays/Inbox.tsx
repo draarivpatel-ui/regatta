@@ -37,8 +37,6 @@ function InboxRow({ s, now }: { s: SessionInfo; now: number }): React.JSX.Elemen
     const ui = useUi.getState()
     ui.setMode('code')
     useSessions.getState().focus(s.id)
-    // If another pane is maximized, this one is not visible, so maximize it in its place.
-    if (ui.maximizedId && ui.maximizedId !== s.id) ui.toggleMaximize(s.id)
     ui.openOverlay(null)
   }
   return (
