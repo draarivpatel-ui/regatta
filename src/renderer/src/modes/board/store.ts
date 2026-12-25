@@ -41,7 +41,7 @@ export const useBoard = create<BoardState>((set) => ({
     try {
       set({ data: await bridge.invoke('board:archive', id), error: null })
     } catch (err) {
-      set({ error: message(err) })
+      set({ error: `Not saved. ${message(err)}` })
     }
   },
 
@@ -49,7 +49,7 @@ export const useBoard = create<BoardState>((set) => ({
     try {
       set({ data: await bridge.invoke('board:unarchive', id), error: null })
     } catch (err) {
-      set({ error: message(err) })
+      set({ error: `Not saved. ${message(err)}` })
     }
   },
 
@@ -58,7 +58,7 @@ export const useBoard = create<BoardState>((set) => ({
       set({ data: await bridge.invoke('board:sendBack', id, note), error: null })
       return true
     } catch (err) {
-      set({ error: message(err) })
+      set({ error: `Not saved. ${message(err)}` })
       return false
     }
   },
