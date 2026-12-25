@@ -1,6 +1,6 @@
 // A save that fails half way puts the old bytes back when it can, and keeps the copy when it cannot.
 
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { promises as fs, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -58,4 +58,18 @@ describe('a failed save in place', () => {
     expect(copy).toBeTruthy()
     expect(readFileSync(join(dir, copy ?? ''), 'utf8')).toBe('the new text is here')
   })
+})
+
+it('keeps an agent edit made while the editor checks write access', async () => {
+  const access = fs.access
+  const check = vi.spyOn(fs, 'access').mockImplementationOnce(async (path, mode) => {
+    await access(path, mode)
+    writeFileSync(target, 'agent changes')
+  })
+  try {
+    expect(await writeFile(dir, 'notes.txt', 'editor changes', dir, 'the old text')).toBe('changed')
+    expect(readFileSync(target, 'utf8')).toBe('agent changes')
+  } finally {
+    check.mockRestore()
+  }
 })

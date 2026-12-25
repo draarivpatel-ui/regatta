@@ -161,3 +161,55 @@ describe('a normal save', () => {
     expect(JSON.parse(readFileSync(elsewhere, 'utf8')).title).toBe('Third')
   })
 })
+
+it('keeps the active project and preferences when saving settings fails', () => {
+  const settings = new SettingsStore(dir)
+  settings.setWorkspace(dir)
+  const next = join(dir, 'next')
+  mkdirSync(next)
+  disk.full = true
+  expect(() => settings.setWorkspace(next)).toThrow(/ENOSPC/)
+  expect(() => settings.setPrefs({ quietAfterSec: 20 })).toThrow(/ENOSPC/)
+  disk.full = false
+  expect(settings.workspace('/fallback')).toEqual(new SettingsStore(dir).workspace('/fallback'))
+  settings.setPrefs({ notifications: false })
+  expect(new SettingsStore(dir).prefs().quietAfterSec).toBe(8)
+})
+
+it('does not carry a failed skill deletion into the next successful save', async () => {
+  const { SkillStore } = await import('./skills')
+  const deps = { dataDir: dir, home: dir, emit: vi.fn() }
+  const store = new SkillStore(deps)
+  const first = store.save({ name: 'Release', description: '', instructions: 'Run checks' })[0]!
+  disk.full = true
+  expect(() => store.remove(first.id)).toThrow(/ENOSPC/)
+  disk.full = false
+  store.save({ name: 'Review', description: '', instructions: 'Read changes' })
+  expect(new SkillStore(deps).list().map((s) => s.name)).toEqual(['Release', 'Review'])
+  expect(readdirSync(dir)).toEqual(['skills.json'])
+})
+
+it('reports an unsaved board note and keeps the previous board', async () => {
+  const { BoardStore } = await import('./board')
+  const deps = { dataDir: dir, emit: vi.fn() }
+  const board = new BoardStore(deps)
+  const before = board.sendBack('card', 'Keep this note')
+  deps.emit.mockClear()
+  disk.full = true
+  expect(() => board.sendBack('card', 'Replacement')).toThrow(/ENOSPC/)
+  expect(board.list()).toEqual(before)
+  expect(deps.emit).not.toHaveBeenCalled()
+  expect(new BoardStore(deps).list()).toEqual(before)
+})
+
+it('keeps saved MCP servers when the Claude config cannot be regenerated at startup', async () => {
+  const { AgentToolStore } = await import('./agent-tools')
+  const deps = { dataDir: dir, env: () => ({}), root: () => dir, version: 'test', emit: vi.fn() }
+  const draft = { name: 'first', command: process.execPath, args: [], env: {}, agents: [] }
+  new AgentToolStore(deps).save(draft)
+  disk.full = true
+  const reopened = new AgentToolStore(deps)
+  disk.full = false
+  reopened.save({ ...draft, name: 'second' })
+  expect(new AgentToolStore(deps).list().map((s) => s.name)).toEqual(['first', 'second'])
+})

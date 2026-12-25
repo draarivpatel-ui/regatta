@@ -368,9 +368,17 @@ export function copyTree(from: string, to: string, skip: ReadonlySet<string> = n
  */
 export function snapshotFolder(folder: string, name: string): string {
   const target = join(snapshotsDir(folder), name)
-  rmSync(target, { recursive: true, force: true })
-  copyTree(folder, target, new Set([RENDERS_DIR, HISTORY_DIR, PROJECT_FILE]))
-  return target
+  // Undo only sees numbered folders. Publish the snapshot once every file is in place.
+  mkdirSync(snapshotsDir(folder), { recursive: true })
+  const pending = mkdtempSync(join(snapshotsDir(folder), '.pending-'))
+  try {
+    copyTree(folder, pending, new Set([RENDERS_DIR, HISTORY_DIR, PROJECT_FILE]))
+    renameSync(pending, target)
+    return target
+  } catch (err) {
+    rmSync(pending, { recursive: true, force: true })
+    throw err
+  }
 }
 
 /** Keeps only the newest `keep` snapshots. */

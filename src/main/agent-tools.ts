@@ -254,9 +254,14 @@ export class AgentToolStore {
         })
       }
       this.servers = loaded
-      this.writeClaudeConfig()
     } catch {
       this.servers = []
+      return
+    }
+    try {
+      this.writeClaudeConfig()
+    } catch {
+      // Keep the saved servers. argsFor writes this derived file again before launching Claude.
     }
   }
 

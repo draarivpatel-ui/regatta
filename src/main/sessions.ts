@@ -211,8 +211,14 @@ export class SessionManager {
       epoch: 0,
       limitHandled: null
     }
+    try {
+      this.launch(session, agent)
+    } catch (err) {
+      session.pty?.kill()
+      session.screen.dispose()
+      throw err
+    }
     this.sessions.set(id, session)
-    this.launch(session, agent)
     this.deps.emit('session:created', info)
     return info
   }

@@ -1,6 +1,6 @@
 // Skills: reusable instructions for crew members, kept in <dataDir>/skills.json.
 
-import { mkdirSync, readFileSync, readdirSync, renameSync, statSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, realpathSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import type { ImportableSkill, Skill } from '../shared/chat'
@@ -58,21 +58,16 @@ export class SkillStore {
 
     const now = this.now()
     if (existing) {
-      existing.name = name
-      existing.description = description
-      existing.instructions = instructions
-      existing.updatedAt = now
-    } else {
-      let id = randomBytes(4).toString('hex')
-      while (this.skills.some((s) => s.id === id)) id = randomBytes(4).toString('hex')
-      this.skills.push({ id, name, description, instructions, source: 'regatta', createdAt: now, updatedAt: now })
+      const updated = { ...existing, name, description, instructions, updatedAt: now }
+      return this.persist(this.skills.map((s) => s === existing ? updated : s))
     }
-    return this.persist()
+    let id = randomBytes(4).toString('hex')
+    while (this.skills.some((s) => s.id === id)) id = randomBytes(4).toString('hex')
+    return this.persist([...this.skills, { id, name, description, instructions, source: 'regatta', createdAt: now, updatedAt: now }])
   }
 
   remove(id: string): Skill[] {
-    this.skills = this.skills.filter((s) => s.id !== id)
-    return this.persist()
+    return this.persist(this.skills.filter((s) => s.id !== id))
   }
 
   /** Claude Code skill folders on this computer that can be copied in. Never throws. */
@@ -125,7 +120,7 @@ export class SkillStore {
     const now = this.now()
     let id = randomBytes(4).toString('hex')
     while (this.skills.some((s) => s.id === id)) id = randomBytes(4).toString('hex')
-    this.skills.push({
+    const imported: Skill = {
       id,
       name,
       description: read.description,
@@ -133,15 +128,21 @@ export class SkillStore {
       source: 'claude',
       createdAt: now,
       updatedAt: now
-    })
-    return this.persist()
+    }
+    return this.persist([...this.skills, imported])
   }
 
-  private persist(): Skill[] {
+  private persist(next: Skill[]): Skill[] {
     mkdirSync(this.deps.dataDir, { recursive: true })
     const tmp = `${this.file}.${randomBytes(6).toString('hex')}.tmp`
-    writeFileSync(tmp, JSON.stringify(this.skills, null, 2))
-    renameSync(tmp, this.file)
+    try {
+      writeFileSync(tmp, JSON.stringify(next, null, 2))
+      renameSync(tmp, this.file)
+    } catch (err) {
+      rmSync(tmp, { force: true })
+      throw err
+    }
+    this.skills = next
     const list = this.list()
     this.deps.emit(list)
     return list
