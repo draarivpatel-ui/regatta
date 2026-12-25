@@ -179,7 +179,9 @@ export class ScheduleEngine {
       let nextRunAt: number | null
       try {
         // Only consume the due time that started this run, not one saved during startup.
-        nextRunAt = advance && s.enabled && s.nextRunAt === started.nextRunAt ? nextRunAfter(s.every, now) : s.nextRunAt
+        // Run now also consumes a time that has already passed, or the next check would start it again.
+        const consumed = s.nextRunAt === started.nextRunAt && (advance || (s.nextRunAt != null && s.nextRunAt <= now))
+        nextRunAt = s.enabled && consumed ? nextRunAfter(s.every, now) : s.nextRunAt
       } catch {
         nextRunAt = s.nextRunAt
       }

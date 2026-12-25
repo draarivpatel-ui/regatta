@@ -330,6 +330,17 @@ describe('running', () => {
     expect(after[0]!.runs[0]!.note).toBe('Started a conversation')
   })
 
+  it('runNow on an overdue schedule counts as the missed run', async () => {
+    const h = harness(tempDir())
+    const created = h.engine.save(crewSchedule({ every: { kind: 'hours', hours: 1 } }))
+    h.setNow(h.now() + 90 * 60_000)
+    const after = await h.engine.runNow(created[0]!.id)
+    expect(after[0]!.nextRunAt).toBeGreaterThan(h.now())
+    h.engine.start()
+    await flush(20)
+    expect(h.crewCalls).toHaveLength(1)
+  })
+
   it('runNow on an unknown id throws', async () => {
     const h = harness(tempDir())
     await expect(h.engine.runNow('missing-id')).rejects.toThrow()
