@@ -623,6 +623,7 @@ export class HeatEngine {
         this.touch(runtime)
       }
       await this.createWorktree(runtime, worktree, branch, laneBase, adopt)
+      this.requireLaneWorktree(runtime, lane)
       await this.setup(runtime, worktree, opts.setup, root, env, runtime.abort.signal)
       if (runtime.cancelled) {
         await this.endLane(runtime, lane, opts)
@@ -636,6 +637,7 @@ export class HeatEngine {
       }
       if (this.quitting) return false
       if (handoff && this.overallExpired(runtime)) throw new Error('The overall time limit was reached.')
+      this.requireLaneWorktree(runtime, lane)
       lane.phase = 'running'
       const detected = this.agentFor(lane.agent)
       const handle = this.deps.run({
@@ -774,6 +776,14 @@ export class HeatEngine {
     return { hasChanges, exclude }
   }
 
+  /** The user can recreate a worktree at the same path on the same branch. */
+  private requireLaneWorktree(runtime: Runtime, lane: LaneState): void {
+    const own = runtime.owned.get(lane.id)
+    if (!own || own.worktree !== lane.worktree || !sameWorktree(own.worktree, own.identity)) {
+      throw new Error('Regatta cannot confirm this is the original lane worktree, so the lane was stopped.')
+    }
+  }
+
   /** Commits what the agent left behind, runs the checks at the committed tip and scores its gates. */
   private async endLane(runtime: Runtime, lane: LaneState, opts: StartHeatOptions): Promise<void> {
     const heat = runtime.heat
@@ -794,6 +804,7 @@ export class HeatEngine {
     const base = heat.base ?? ''
     let checksProblem: string | null = null
     if (cwd) {
+      this.requireLaneWorktree(runtime, lane)
       this.workDir(runtime, cwd)
       // The agent may have moved the worktree off its branch; what would be merged is then not what is scored.
       const expected = lane.branch
@@ -804,7 +815,11 @@ export class HeatEngine {
       // What counts is the committed change: it is what a merge would bring in.
       // commitAll leaves out the worktree's own copy of node_modules.
       try {
-        await commitAll(cwd, `Heat ${heat.id}: ${lane.agent}`, [], stopped)
+        await commitAll(cwd, `Heat ${heat.id}: ${lane.agent}`, [], () => {
+          if (stopped()) return true
+          this.requireLaneWorktree(runtime, lane)
+          return false
+        })
       } catch (err) {
         if (stopped()) return stopLane()
         throw err

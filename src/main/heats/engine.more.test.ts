@@ -421,6 +421,36 @@ describe('merging only the tested commit', () => {
     expect(sh(['rev-parse', lane.branch!], harness.repo).trim()).toBe(evil)
   }, 60000)
 
+  it('never commits user files in a replacement lane on the same branch', async () => {
+    const replace = (cwd: string): void => {
+      const branch = sh(['branch', '--show-current'], cwd).trim()
+      sh(['worktree', 'remove', cwd], harness.repo)
+      sh(['worktree', 'add', cwd, branch], harness.repo)
+      writeFileSync(join(cwd, 'DONE.txt'), 'my draft\n')
+    }
+    const harness = makeHarness(['claude', 'codex'], { claude: { delayMs: 10, write: replace } })
+    const id = await decideHeat(harness, ['claude', 'codex'])
+    const lane = laneOf(heat(harness, id), 'claude')
+    expect(sh(['status', '--porcelain'], lane.worktree!)).toBe('?? DONE.txt\n')
+    expect(head(lane.worktree!)).toBe(base(harness, id))
+    expect(lane.tip).toBeUndefined()
+    expect(lane.error).toContain('worktree')
+    expect(heat(harness, id).decision?.kind).toBe('none')
+  }, 60000)
+
+  it('never starts an agent in a replacement lane after setup', async () => {
+    const harness = makeHarness(['claude', 'codex'], { claude: SCENARIOS['good']! })
+    const setup = `case "$PWD" in *-claude)
+      folder="$PWD" && branch=$(git branch --show-current) && cd "${harness.repo}" &&
+      git worktree remove "$folder" && git worktree add "$folder" "$branch" &&
+      echo mine > "$folder/USER.txt";; esac`
+    const id = await decideHeat(harness, ['claude', 'codex'], { setup })
+    const lane = laneOf(heat(harness, id), 'claude')
+    expect(readFileSync(join(lane.worktree!, 'USER.txt'), 'utf8')).toBe('mine\n')
+    expect(harness.runs.map((r) => r.agent)).toEqual(['codex'])
+    expect(lane.error).toContain('worktree')
+  }, 60000)
+
   it('fails a lane whose agent moved the worktree off its branch', async () => {
     const rogue = (cwd: string): void => {
       finished(cwd)
