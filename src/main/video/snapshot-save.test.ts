@@ -1,6 +1,6 @@
-import { copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { listSnapshots, restoreSnapshot, snapshotFolder } from './store'
 
@@ -69,6 +69,38 @@ it('rolls back an interrupted swap after installing part of the snapshot', async
     expect(readFileSync(index, 'utf8')).toBe('second')
     expect(readFileSync(plan, 'utf8')).toBe('second plan')
     expect(listSnapshots(folder)).toEqual(['1'])
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+it('puts back the other files and names the folder when one file cannot go back', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'rg-video-back-'))
+  try {
+    const index = join(folder, 'index.html')
+    const plan = join(folder, 'PLAN.md')
+    writeFileSync(index, 'first')
+    writeFileSync(plan, 'first plan')
+    snapshotFolder(folder, '1')
+    writeFileSync(index, 'second')
+    writeFileSync(plan, 'second plan')
+    const fs = await vi.importActual<typeof import('node:fs')>('node:fs')
+    // Both files are moved away, the first new one fails, and so does the first move back.
+    vi.mocked(renameSync)
+      .mockImplementationOnce(fs.renameSync)
+      .mockImplementationOnce(fs.renameSync)
+      .mockImplementationOnce(() => { throw new Error('EIO') })
+      .mockImplementationOnce(() => { throw new Error('EBUSY') })
+    let message = ''
+    try {
+      restoreSnapshot(folder, '1')
+    } catch (err) {
+      message = (err as Error).message
+    }
+    const previous = message.slice(message.indexOf(folder))
+    const [left, back] = existsSync(index) ? [plan, index] : [index, plan]
+    expect(readFileSync(back, 'utf8')).toMatch(/^second/)
+    expect(readFileSync(join(previous, basename(left)), 'utf8')).toMatch(/^second/)
   } finally {
     rmSync(folder, { recursive: true, force: true })
   }
