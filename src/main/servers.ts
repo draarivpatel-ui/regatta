@@ -580,10 +580,8 @@ export class ServerStore {
   }
 
   async test(id: string): Promise<SshServer[]> {
-    const servers = this.readServers()
-    const idx = servers.findIndex((s) => s.id === id)
-    if (idx < 0) throw new Error('Server not found.')
-    const server = servers[idx]!
+    const server = this.readServers().find((s) => s.id === id)
+    if (!server) throw new Error('Server not found.')
     const homeKh = this.homeKnownHostsFile()
     const regKh = this.regattaKnownHostsFile()
     const knownHostsOpt = `UserKnownHostsFile="${homeKh}" "${regKh}"`
@@ -608,8 +606,13 @@ export class ServerStore {
         .find((l) => l.length > 0) ?? ''
       lastTest = { ok: false, at, message: plainTestError(firstLine) }
     }
-    const updated: SshServer = { ...server, lastTest }
-    servers[idx] = updated
+    // Settings can change while the test is running. Only attach the result to the same connection.
+    const servers = this.readServers()
+    const current = servers.find((s) => s.id === id)
+    if (!current || current.host !== server.host || current.user !== server.user || current.port !== server.port) {
+      return sortedServers(servers)
+    }
+    current.lastTest = lastTest
     this.writeServers(servers)
     return sortedServers(servers)
   }
