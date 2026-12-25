@@ -88,6 +88,25 @@ describe('BudgetGuard', () => {
     expect(reloaded.guard.set('claude', null)).toEqual({ daily: { codex: 2000 } })
   })
 
+  it('keeps a full day in the ledger when the clock moves back across midnight', async () => {
+    let clock = new Date(2026, 5, 16, 0, 15).getTime()
+    const deps = { now: () => clock, usage: async () => emptySummary({ checkedAt: clock }) }
+    const { guard } = makeGuard(deps)
+    guard.set('claude', 1000)
+    const run = vi.fn(() => ({
+      done: Promise.resolve({ exitCode: 0, durationMs: 1, tokens: 1000, stopped: false }),
+      stop: () => undefined
+    }))
+    await guard.wrap(run)(makeOpts()).done
+
+    clock -= 30 * 60_000
+    makeGuard(deps).guard.set('codex', 2000)
+    clock += 30 * 60_000
+    const result = await makeGuard(deps).guard.wrap(run)(makeOpts()).done
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(result.refused).toContain('budget is full')
+  })
+
   it('caches deps.usage() for 60 seconds', async () => {
     let clock = NOW
     let calls = 0
