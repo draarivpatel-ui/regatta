@@ -354,11 +354,13 @@ export class NightWatch {
   }
 
   /** Writes the state whole or not at all, so a crash in the middle of a write cannot leave half a file. */
-  private save(): void {
+  private save(queue = this.state_.queue): void {
     mkdirSync(this.deps.dataDir, { recursive: true })
     // What each night owns goes first: whenever the state names a worktree, the proof of it is already saved.
     writeAtomic(this.ownedPath, JSON.stringify(this.ownedFile(), null, 2))
-    writeAtomic(this.statePath, JSON.stringify(this.state_, null, 2))
+    writeAtomic(this.statePath, JSON.stringify({ ...this.state_, queue }, null, 2))
+    // Publish a queue edit only once it is on disk, so a failed request can be retried.
+    this.state_.queue = queue
     this.settleJournal()
   }
 
@@ -661,8 +663,7 @@ export class NightWatch {
       id: this.generateId(),
       createdAt: this.now()
     }
-    this.state_.queue.push(newTask)
-    this.save()
+    this.save([...this.state_.queue, newTask])
     this.emit()
     return this.cloneState()
   }
@@ -670,8 +671,7 @@ export class NightWatch {
   removeTask(id: string): NightState {
     const idx = this.state_.queue.findIndex((t) => t.id === id)
     if (idx === -1) throw new Error('That task is not in the queue.')
-    this.state_.queue.splice(idx, 1)
-    this.save()
+    this.save(this.state_.queue.filter((_, i) => i !== idx))
     this.emit()
     return this.cloneState()
   }
@@ -730,12 +730,19 @@ export class NightWatch {
       finishedAt: null
     }
 
-    this.state_.queue = []
-    this.state_.nights.unshift(night)
     const runtime = this.newRuntime(night, resolve(this.deps.worktreesDir?.() ?? defaultWorktreesDir()))
+    this.state_.nights.unshift(night)
     this.runtimes.set(nightId, runtime)
+    try {
+      this.save([])
+    } catch (err) {
+      this.state_.nights.shift()
+      this.runtimes.delete(nightId)
+      throw err
+    }
+    const count = this.state_.nights.length
     this.trimNights()
-    this.save()
+    if (this.state_.nights.length < count) this.persist()
 
     if (startAt === 'now') this.begin(runtime)
     else this.arm(runtime)

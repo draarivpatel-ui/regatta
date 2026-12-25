@@ -271,6 +271,39 @@ describe('adding and removing tasks', () => {
   })
 })
 
+describe('when saving the night queue fails', () => {
+  it('does not duplicate a task when the user retries adding it', () => {
+    const { engine, dataDir } = makeHarness(['claude'], {})
+    const tempFile = join(dataDir, 'nightwatch.json.tmp')
+    mkdirSync(tempFile)
+    expect(() => engine.addTask(task('first'))).toThrow()
+    rmSync(tempFile, { recursive: true })
+    expect(engine.addTask(task('first')).queue.map((t) => t.prompt)).toEqual(['first'])
+  })
+
+  it('keeps a task in its place when removal fails', () => {
+    const { engine, dataDir } = makeHarness(['claude'], {})
+    engine.addTask(task('first'))
+    const before = engine.addTask(task('second'))
+    mkdirSync(join(dataDir, 'nightwatch.json.tmp'))
+    expect(() => engine.removeTask(before.queue[0]!.id)).toThrow()
+    expect(engine.state()).toEqual(before)
+  })
+
+  it('lets the user schedule the same queue again after a failed save', async () => {
+    const { engine, dataDir, fakeNow } = makeHarness(['claude'], {})
+    const before = engine.addTask(task('first'))
+    const tempFile = join(dataDir, 'nightwatch.json.tmp')
+    mkdirSync(tempFile)
+    await expect(engine.schedule(fakeNow + 60000)).rejects.toThrow()
+    rmSync(tempFile, { recursive: true })
+    expect(engine.state()).toEqual(before)
+    const retry = await engine.schedule(fakeNow + 60000)
+    expect(retry.nights).toHaveLength(1)
+    expect(retry.nights[0]!.runs[0]!.taskId).toBe(before.queue[0]!.id)
+  })
+})
+
 describe('scheduling a night', () => {
   it('refuses when the queue is empty', async () => {
     const empty = makeHarness(['claude', 'codex'], { claude: SCENARIOS['good']!, codex: SCENARIOS['good']! })
