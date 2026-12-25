@@ -110,7 +110,7 @@ export interface SessionDeps {
   /** Longest an Enter waits for the opening checkpoint (default 30 s). */
   stepCeilingMs?: number
   /** Creates an isolated worktree for a new session. */
-  createWorktree: (name: string) => Promise<WorktreeInfo>
+  createWorktree: (name: string, root: string) => Promise<WorktreeInfo>
   /** Sign-ins: the effective account for a new pane and the environment that selects it. */
   accounts?: {
     resolve: (agent: AgentKind, account: string | null) => string | null
@@ -160,16 +160,16 @@ export class SessionManager {
     return this.sessions.get(id)?.info
   }
 
-  async create(opts: CreateSessionOptions): Promise<SessionInfo> {
+  async create(opts: CreateSessionOptions, root = this.deps.workspaceRoot()): Promise<SessionInfo> {
     const agent = this.deps.agents().find((a) => a.kind === opts.agent)
     if (!agent) throw new Error(`Unknown agent: ${opts.agent}`)
     if (!agent.installed || !agent.path) throw new Error(`${agent.name} is not installed (could not find "${agent.command}" on PATH)`)
 
     const id = randomUUID().slice(0, 8)
-    let cwd = opts.cwd || this.deps.workspaceRoot()
+    let cwd = opts.cwd || root
     let worktree: WorktreeInfo | null = null
     if (opts.isolate) {
-      worktree = await this.deps.createWorktree(`${agent.short}-${id}`)
+      worktree = await this.deps.createWorktree(`${agent.short}-${id}`, root)
       cwd = worktree.cwd
     }
     const info: SessionInfo = {
@@ -586,10 +586,12 @@ export class SessionManager {
 
   /** Starts a crew: every requested agent, `count` times each, optionally each in its own worktree. */
   async launchSet(opts: LaunchSetOptions): Promise<SessionInfo[]> {
+    // The workspace can change while git checks out the first pane.
+    const root = this.deps.workspaceRoot()
     const started: SessionInfo[] = []
     for (const { kind, count } of opts.agents) {
       for (let i = 0; i < count; i++) {
-        started.push(await this.create({ agent: kind, cols: opts.cols, rows: opts.rows, isolate: opts.isolate }))
+        started.push(await this.create({ agent: kind, cols: opts.cols, rows: opts.rows, isolate: opts.isolate }, root))
       }
     }
     return started
