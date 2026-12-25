@@ -4,6 +4,11 @@ import { create } from 'zustand'
 import type { AccountInfo } from '@shared/types'
 import { bridge } from '../lib/bridge'
 
+function message(err: unknown): string {
+  const text = err instanceof Error ? err.message : String(err)
+  return text.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+}
+
 interface AccountsState {
   accounts: AccountInfo[]
   error: string | null
@@ -28,15 +33,17 @@ export const useAccounts = create<AccountsState>((set, get) => ({
       const list = await bridge.invoke('accounts:list')
       set({ accounts: list, error: null })
     } catch (err) {
-      set({ error: err instanceof Error ? err.message : String(err) })
+      set({ error: message(err) })
     }
   },
 
   add: async (cli, name) => {
     try {
-      return await bridge.invoke('accounts:add', cli, name)
+      const account = await bridge.invoke('accounts:add', cli, name)
+      set({ error: null })
+      return account
     } catch (err) {
-      set({ error: err instanceof Error ? err.message : String(err) })
+      set({ error: message(err) })
       return null
     }
   },
@@ -44,16 +51,18 @@ export const useAccounts = create<AccountsState>((set, get) => ({
   remove: async (id) => {
     try {
       await bridge.invoke('accounts:remove', id)
+      set({ error: null })
     } catch (err) {
-      set({ error: err instanceof Error ? err.message : String(err) })
+      set({ error: message(err) })
     }
   },
 
   setDefault: async (cli, id) => {
     try {
       await bridge.invoke('accounts:setDefault', cli, id)
+      set({ error: null })
     } catch (err) {
-      set({ error: err instanceof Error ? err.message : String(err) })
+      set({ error: message(err) })
     }
   }
 }))

@@ -11,7 +11,7 @@ import { CliCard } from './agents/CliCard'
 
 export function AgentsSection(): React.JSX.Element {
   const agents = useSessions((s) => s.agents)
-  const { accounts, load } = useAccounts()
+  const { accounts, load, error } = useAccounts()
   const [scanning, setScanning] = useState(false)
   const [loaded, setLoaded] = useState(false)
 
@@ -65,6 +65,7 @@ export function AgentsSection(): React.JSX.Element {
       <div>
         <SectionTitle>Your sign-ins</SectionTitle>
         <p className="mt-1 text-[12.5px] text-muted">Saved sign-ins for Claude Code and Codex. Each gets its own config folder.</p>
+        {error && <p role="alert" className="mt-2 text-[12px] text-st-failed">{error}</p>}
         <CliCard cli="claude" accounts={accounts} />
         <CliCard cli="codex" accounts={accounts} />
       </div>
