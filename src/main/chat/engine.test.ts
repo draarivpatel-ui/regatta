@@ -874,6 +874,21 @@ describe('changing a conversation', () => {
     expect(byId(h, id).status).toBe('idle')
   })
 
+  it('keeps the session when the sign-in that opened it is picked after the default changed', async () => {
+    let standard = 'claude:system'
+    const h = harness({
+      agents: [testAgent({ kind: 'claude', args: [claudeStub()] })],
+      resolveAccount: (_agent, account) => account ?? standard
+    })
+    const { id } = h.engine.create({ agent: 'claude' })
+    await h.engine.send(id, 'show the plan')
+    standard = 'claude:work'
+    const back = h.engine.update(id, { account: 'claude:system' })
+    expect(back.cliSessionId).toBe('sess-claude')
+    expect(back.pending?.id).toBeTruthy()
+    expect(h.engine.update(id, { account: null }).cliSessionId).toBeNull()
+  })
+
   it('does not carry a write request over to a different agent', async () => {
     const h = harness()
     const { id } = h.engine.create({ agent: 'fake' })

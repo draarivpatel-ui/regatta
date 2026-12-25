@@ -204,7 +204,9 @@ export class ChatEngine {
     const agent = patch.agent ?? conversation.agent
     if (!CHAT_AGENTS.includes(agent)) throw new Error(`${agent} cannot chat yet.`)
     const signIn = (account: string | null): string | null => this.deps.resolveAccount?.(agent, account) ?? account
-    const changingAccount = patch.account !== undefined && signIn(patch.account) !== signIn(conversation.account ?? null)
+    // The session belongs to the sign-in that opened it, which need not be what the default means now.
+    const current = conversation.sessionAccount ?? signIn(conversation.account ?? null)
+    const changingAccount = patch.account !== undefined && signIn(patch.account) !== current
     const changingSession = agent !== conversation.agent || changingAccount
     if (changingSession && conversation.status === 'running') throw new Error('Wait for the current reply or stop it.')
     if (patch.reasoning !== undefined && !REASONING_LEVELS[agent].includes(patch.reasoning)) {
