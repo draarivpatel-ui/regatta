@@ -96,6 +96,7 @@ export function BoardMode(): React.JSX.Element {
   const [busyId, setBusyId] = useState<string | null>(null)
   const [noteFor, setNoteFor] = useState<BoardCard | null>(null)
   const [noteText, setNoteText] = useState('')
+  const [noteError, setNoteError] = useState<string | null>(null)
 
   useEffect(() => {
     void loadTasks()
@@ -158,6 +159,7 @@ export function BoardMode(): React.JSX.Element {
       if (action === 'sendback') {
         const taskNote = card.kind === 'task' ? tasks.find((t) => t.id === card.id)?.note : undefined
         setNoteFor(card)
+        setNoteError(null)
         setNoteText(taskNote || data.notes[card.id] || '')
         return
       }
@@ -185,7 +187,7 @@ export function BoardMode(): React.JSX.Element {
         </div>
       </header>
 
-      {saveError && !noteFor && (
+      {saveError && (
         <p role="alert" data-testid="board-error" className="mx-6 mt-3 rounded-lg border border-st-failed/40 bg-st-failed/10 px-3 py-2 text-[12px] text-st-failed">
           {saveError}
         </p>
@@ -254,7 +256,7 @@ export function BoardMode(): React.JSX.Element {
         <SendBackModal
           card={noteFor}
           initial={noteText}
-          error={saveError}
+          error={noteError}
           onClose={() => setNoteFor(null)}
           onSubmit={async (note) => {
             const ok = await submitSendBack(noteFor, note, {
@@ -262,7 +264,11 @@ export function BoardMode(): React.JSX.Element {
               sendBackBoard: sendBack,
               hasBoardNote: Boolean(data.notes[noteFor.id])
             })
-            if (ok) setNoteFor(null)
+            if (ok) return setNoteFor(null)
+            // A task keeps its note in the task store, every other card in the board's own file.
+            const failed = noteFor.kind === 'task' ? useTasks.getState().error : useBoard.getState().error
+            setNoteError(failed?.startsWith('Not saved.') ? failed : `Not saved. ${failed ?? ''}`.trim())
+            if (noteFor.kind !== 'task') clearError()
           }}
         />
       )}
