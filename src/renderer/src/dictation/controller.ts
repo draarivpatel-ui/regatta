@@ -107,7 +107,9 @@ export function copyKept(): void {
 }
 
 async function startDictation(): Promise<void> {
-  if (recording) return
+  // Reserve the destination from the shortcut through delivery, including while the mic opens.
+  if (target) return
+  target = captureTarget()
   clearHideTimer()
   let ready = false
   try {
@@ -117,6 +119,7 @@ async function startDictation(): Promise<void> {
     ready = false
   }
   if (!ready) {
+    target = null
     openDictationSettings()
     return
   }
@@ -127,10 +130,10 @@ async function startDictation(): Promise<void> {
     mic = 'denied'
   }
   if (mic !== 'granted') {
+    target = null
     useDictation.getState().set({ phase: 'error', message: MIC_DENIED_MESSAGE, keptText: null, retry: false })
     return
   }
-  target = captureTarget()
   let rec: ActiveRecording
   try {
     rec = await openMicrophone()

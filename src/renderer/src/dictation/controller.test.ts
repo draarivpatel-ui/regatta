@@ -45,11 +45,12 @@ function makeLateMic(stopped: { value: boolean }): { resolve: () => void; audioC
   return { resolve, audioContext: FakeAudioContext }
 }
 
-async function world() {
+async function world(transcribe?: () => Promise<string>) {
   vi.resetModules()
   const invoke = vi.fn(async (channel: string) => {
     if (channel === 'dictation:status') return { engine: '/bin/whisper-cli', model: 'base.en' }
     if (channel === 'dictation:microphone') return 'granted'
+    if (channel === 'dictation:transcribe') return transcribe?.()
     return undefined
   })
   const bridge = { invoke, send: vi.fn(), on: () => () => undefined, platform: 'darwin' }
@@ -146,5 +147,31 @@ describe('the microphone-open time limit', () => {
     await vi.advanceTimersByTimeAsync(controller.MIC_OPEN_TIMEOUT_MS)
     expect(useDictation.getState().phase).toBe('listening')
     expect(useDictation.getState().retry).toBe(false)
+  }, 20000)
+})
+
+describe('dictation target', () => {
+  it('keeps a pending transcript in its original pane when the shortcut is used again', async () => {
+    let finish!: (text: string) => void
+    const transcript = new Promise<string>((resolve) => { finish = resolve })
+    const mic = makeLateMic({ value: false })
+    const { controller, win, bridge, useDictation } = await world(() => transcript)
+    const { useSessions } = await import('../store/sessions')
+    win.AudioContext = mic.audioContext
+    mic.resolve()
+    useSessions.setState({ focusedId: 'first' })
+    controller.toggleDictation()
+    await vi.advanceTimersByTimeAsync(0)
+    controller.toggleDictation()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(useDictation.getState().phase).toBe('transcribing')
+
+    useSessions.setState({ focusedId: 'second' })
+    controller.toggleDictation()
+    await vi.advanceTimersByTimeAsync(0)
+    finish('For the first pane')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(bridge.send).toHaveBeenCalledWith('session:write', 'first', 'For the first pane')
+    expect(bridge.invoke.mock.calls.filter(([channel]) => channel === 'dictation:microphone')).toHaveLength(1)
   }, 20000)
 })
