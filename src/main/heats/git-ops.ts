@@ -313,8 +313,9 @@ export async function branchName(cwd: string): Promise<string> {
 
 /** The branch `cwd` is on, or null when HEAD is detached. */
 export async function currentBranch(cwd: string): Promise<string | null> {
-  const name = (await tryGit(['symbolic-ref', '--short', '-q', 'HEAD'], cwd))?.trim()
-  return name ? name : null
+  // --short can print heads/main when a tag is also named main.
+  const ref = (await tryGit(['symbolic-ref', '-q', 'HEAD'], cwd))?.replace(/\n$/, '')
+  return ref?.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null
 }
 
 /** True when the local branch exists. */

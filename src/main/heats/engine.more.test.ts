@@ -364,6 +364,16 @@ describe('merging only the tested commit', () => {
     expect(other.tip).toBe(base(harness, id))
   }, 60000)
 
+  it('finishes the merge when a tag shares the destination branch name', async () => {
+    const { harness, id, lane } = await winnerHeat()
+    sh(['tag', 'main'], harness.repo)
+    const result = await harness.engine.merge(id, lane.id)
+    expect(result.merged).toBe(true)
+    expect(head(harness.repo)).toBe(lane.tip)
+    expect(sh(['rev-parse', 'refs/tags/main'], harness.repo).trim()).toBe(base(harness, id))
+    expect(heat(harness, id).status).toBe('merged')
+  }, 60000)
+
   it('is not fooled by a tag with the same name as the branch', async () => {
     const { harness, id, lane } = await winnerHeat()
     const evil = evilCommit(harness.repo)
