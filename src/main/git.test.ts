@@ -112,6 +112,18 @@ exec '${realGit}' "$@"
 })
 
 describe('createWorktree in a project below the top of its repository', () => {
+  it('retires the checkout when a committed file blocks the project folder', async () => {
+    const repo = makeRepo()
+    const project = join(repo, 'README.md')
+    rmSync(project)
+    mkdirSync(project)
+    await expect(createWorktree(project, 'blocked')).rejects.toThrow(/README.md/)
+    const retired = (await listTrash(worktreesDir())).find((entry) => entry.branch === 'regatta/blocked')
+    expect(retired).toBeDefined()
+    expect(existsSync(retired!.originalPath)).toBe(false)
+    expect(readFileSync(join(retired!.trashPath, 'README.md'), 'utf8')).toBe('# regatta\n')
+  }, 30000)
+
   it('says which folder of the worktree is the project', async () => {
     const repo = makeRepo()
     mkdirSync(join(repo, 'packages', 'app'), { recursive: true })
