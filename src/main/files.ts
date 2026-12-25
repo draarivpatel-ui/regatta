@@ -172,17 +172,8 @@ export async function readFile(root: string, path: string): Promise<FileContent>
 }
 
 /** Writes in place, so the file keeps its inode, links, owner, permissions and extended attributes. */
-function writeFileInPlace(target: string, content: string): void {
+function writeFileInPlace(target: string, content: string, opened?: string): 'saved' | 'changed' {
   const bytes = Buffer.from(content, 'utf8')
-  let old = Buffer.alloc(0)
-  let existed = true
-  try {
-    old = readFileSync(target)
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
-    existed = false
-  }
-
   // A full copy next to the target proves there is room before the file itself is touched.
   const tmp = `${target}.tmp-${process.pid}-${randomUUID()}`
   let proof = false
@@ -194,6 +185,24 @@ function writeFileInPlace(target: string, content: string): void {
     const code = (err as NodeJS.ErrnoException).code
     // A folder can refuse a new file while the file itself is still writable.
     if (code !== 'EACCES' && code !== 'EPERM' && code !== 'EROFS') throw err
+  }
+
+  // Check the actual bytes we would replace after the access check and temporary write.
+  let old = Buffer.alloc(0)
+  let existed = true
+  try {
+    old = readFileSync(target)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      if (proof) rmSync(tmp, { force: true })
+      throw err
+    }
+    existed = false
+  }
+
+  if (existed && opened !== undefined && !old.equals(Buffer.from(opened, 'utf8'))) {
+    if (proof) rmSync(tmp, { force: true })
+    return 'changed'
   }
 
   try {
@@ -212,6 +221,7 @@ function writeFileInPlace(target: string, content: string): void {
     throw writeErr
   }
   if (proof) rmSync(tmp, { force: true })
+  return 'saved'
 }
 
 /**
@@ -231,19 +241,7 @@ export async function writeFile(
     throw new Error('Not saved: another project is open now. Copy your edits, then open the file again in this project.')
   }
   const target = await resolveForWrite(root, path)
-  if (opened !== undefined && (await changedSince(target, opened))) return 'changed'
   // The file is replaced, so one that is read only has to be asked about first.
   if ((await realOrNull(target)) !== null) await fs.access(target, constants.W_OK)
-  writeFileInPlace(target, content)
-  return 'saved'
-}
-
-/** True when the file holds something other than `opened`. A file that is gone has nothing to lose. */
-async function changedSince(abs: string, opened: string): Promise<boolean> {
-  try {
-    return !(await fs.readFile(abs)).equals(Buffer.from(opened, 'utf8'))
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false
-    throw err
-  }
+  return writeFileInPlace(target, content, opened)
 }
