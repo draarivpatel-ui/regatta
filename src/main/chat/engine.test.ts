@@ -1118,3 +1118,19 @@ it('does not request write access for Codex reasoning about read-only files', as
   await h.engine.send(id, 'list read-only files')
   expect(byId(h, id).pending).toBeNull()
 })
+
+it('never sends a deleted chat back to the window during agent shutdown', async () => {
+  const script = stubScript('shutdown', [
+    "process.on('SIGTERM', () => { console.log('shutting down'); setTimeout(() => process.exit(0), 250) })",
+    "console.log('ready')",
+    'setInterval(() => {}, 1000)'
+  ])
+  const h = harness({ agents: [testAgent({ args: [script] })] })
+  const { id } = h.engine.create({ agent: 'fake' })
+  const running = h.engine.send(id, 'hello')
+  await waitFor(() => messages(byId(h, id), 'assistant').length > 0)
+  h.engine.remove(id)
+  const count = h.events.length
+  await running
+  expect(h.events.slice(count)).toEqual([])
+})

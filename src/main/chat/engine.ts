@@ -656,6 +656,7 @@ export class ChatEngine {
   }
 
   private flush(turn: Turn, conversation: Conversation): void {
+    if (this.conversations.get(conversation.id) !== conversation) return
     if (turn.emitTimer) {
       clearTimeout(turn.emitTimer)
       turn.emitTimer = null
