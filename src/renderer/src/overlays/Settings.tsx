@@ -56,7 +56,7 @@ type SectionId =
 
 const NAV: { id: SectionId; label: string; icon: React.JSX.Element; render: (p: SectionProps) => React.JSX.Element }[] = [
   { id: 'general', label: 'General', icon: <SettingsIcon size={14} />, render: (p) => <GeneralSection {...p} /> },
-  { id: 'appearance', label: 'Appearance', icon: <Palette size={14} />, render: () => <AppearanceSection /> },
+  { id: 'appearance', label: 'Appearance', icon: <Palette size={14} />, render: (p) => <AppearanceSection {...p} /> },
   { id: 'agents', label: 'Agents', icon: <Bot size={14} />, render: () => <AgentsSection /> },
   { id: 'skills', label: 'Skills', icon: <Sparkles size={14} />, render: () => <SkillsSection /> },
   { id: 'services', label: 'Services', icon: <PlugZap size={14} />, render: () => <ServicesSection /> },
@@ -67,33 +67,41 @@ const NAV: { id: SectionId; label: string; icon: React.JSX.Element; render: (p: 
   { id: 'dictation', label: 'Dictation', icon: <Mic size={14} />, render: () => <DictationSection /> },
   { id: 'servers', label: 'Servers', icon: <Server size={14} />, render: () => <ServersSection /> },
   { id: 'storage', label: 'Storage', icon: <HardDrive size={14} />, render: () => <StorageSection /> },
-  { id: 'labs', label: 'Labs', icon: <FlaskConical size={14} />, render: () => <LabsSection /> },
+  { id: 'labs', label: 'Labs', icon: <FlaskConical size={14} />, render: (p) => <LabsSection {...p} /> },
   { id: 'about', label: 'About', icon: <Info size={14} />, render: () => <AboutSection /> }
 ]
 
 export function SettingsScreen({ onClose }: { onClose: () => void }): React.JSX.Element {
   const [section, setSection] = useState<SectionId>('general')
   const [prefs, setPrefs] = useState<Prefs | null>(null)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     let alive = true
+    const off = bridge.on('prefs:changed', setPrefs)
     void bridge
       .invoke('prefs:get')
       .then((next) => {
         if (alive) setPrefs(next)
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (alive) setError('Could not load settings. Close Settings and try again.')
+      })
     return () => {
       alive = false
+      off()
     }
   }, [])
 
   const patchPrefs = (patch: Partial<Prefs>): void => {
-    setPrefs((prev) => (prev ? { ...prev, ...patch } : prev))
+    setError(null)
     void bridge
       .invoke('prefs:set', patch)
-      .then((next) => setPrefs(next))
-      .catch(() => undefined)
+      .then(setPrefs)
+      .catch((err) => {
+        const message = err instanceof Error ? err.message : String(err)
+        setError(`Could not save settings. ${message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`)
+      })
   }
 
   return (
@@ -120,6 +128,7 @@ export function SettingsScreen({ onClose }: { onClose: () => void }): React.JSX.
           ))}
         </nav>
         <div className="min-w-0 flex-1 overflow-y-auto pr-1 pl-5">
+          {error && <p role="alert" className="mb-3 text-[12px] text-st-failed">{error}</p>}
           {NAV.find((item) => item.id === section)?.render({ prefs, onPatch: patchPrefs })}
         </div>
       </div>

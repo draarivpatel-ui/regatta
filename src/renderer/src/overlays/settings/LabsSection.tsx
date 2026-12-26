@@ -1,42 +1,15 @@
 // Settings > Labs: the early features, each off until switched on. Video, Board and Dictate anywhere
 // all work.
 
-import { useEffect, useState } from 'react'
 import type { Prefs } from '@shared/types'
-import { bridge } from '../../lib/bridge'
-import { SectionTitle } from './common'
+import { SectionTitle, type SectionProps } from './common'
 import { LabsSwitch } from './labs/LabsSwitch'
 
 type LabsKey = keyof Prefs['labs']
 
-export function LabsSection(): React.JSX.Element {
-  const [prefs, setPrefs] = useState<Prefs | null>(null)
-
-  useEffect(() => {
-    let alive = true
-    void bridge
-      .invoke('prefs:get')
-      .then((next) => {
-        if (alive) setPrefs(next)
-      })
-      .catch(() => undefined)
-    const off = bridge.on('prefs:changed', (next) => {
-      if (alive) setPrefs(next)
-    })
-    return () => {
-      alive = false
-      off()
-    }
-  }, [])
-
+export function LabsSection({ prefs, onPatch }: SectionProps): React.JSX.Element {
   const setLabs = (key: LabsKey, value: boolean): void => {
-    const labs = { ...(prefs?.labs ?? { video: false, board: false, anywhere: false }), [key]: value }
-    // Optimistic, so the switch answers at once even before main replies.
-    setPrefs((prev) => (prev ? { ...prev, labs } : prev))
-    void bridge
-      .invoke('prefs:set', { labs })
-      .then((next) => setPrefs(next))
-      .catch(() => undefined)
+    if (prefs) onPatch({ labs: { ...prefs.labs, [key]: value } })
   }
 
   return (
