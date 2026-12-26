@@ -58,7 +58,7 @@ export function TrashBlock({
     <div className="mt-5" data-testid="storage-trash">
       <h4 className="text-[13px] font-medium">Regatta&apos;s trash</h4>
       <p className="mt-0.5 text-[11.5px] leading-relaxed text-faint" data-testid="storage-trash-note">
-        Retired lane worktrees stay here with their branches until you empty the trash. Changed since moved (by modification time) skips the provided node_modules copy.
+        Emptying the trash removes worktree folders and checks whether their branches can be deleted. Changed since moved (by modification time) skips the provided node_modules copy.
       </p>
 
       {trash.length === 0 && !scanning && (
@@ -149,7 +149,7 @@ export function TrashBlock({
               <p className="text-[12.5px] font-medium">Empty Regatta&apos;s trash?</p>
               {toDelete.length > 0 ? (
                 <div className="mt-1.5 text-[12px] text-muted" data-testid="storage-empty-trash-will-delete">
-                  <span>Will delete ({toDelete.length}): </span>
+                  <span>Folders to delete ({toDelete.length}) </span>
                   <span className="font-mono">
                     {toDelete.map((e) => `${basename(e.originalPath)}${e.branch ? ` (${e.branch})` : ''}`).join(', ')}
                   </span>
@@ -177,7 +177,7 @@ export function TrashBlock({
               {toDelete.length > 0 && (
                 <p className="mt-1 text-[12px] text-muted" data-testid="storage-empty-trash-whole-folder">
                   Each folder is deleted with everything in it, including any repository nested inside it (a volume mounted inside is never entered). The lane&apos;s own
-                  commits stay kept under refs/regatta/discarded.
+                  commits stay under refs/regatta/discarded. Branches may be kept even when their folders are deleted.
                 </p>
               )}
 

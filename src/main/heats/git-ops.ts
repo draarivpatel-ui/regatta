@@ -795,10 +795,31 @@ export async function keepCommits(root: string, ids: string[], name: string, mes
   throw new Error(`no free name below ${PARKED_PREFIX}${name}`)
 }
 
+/** One history walk for all branches and tags. Symbolic aliases are not independent copies. */
+async function otherRefContaining(root: string, ref: string, tip: string): Promise<{ name: string; oid: string } | null> {
+  const { stdout, stderr } = await gitFull([
+    'for-each-ref', '--contains', tip, '--format=%(refname)%00%(objectname)%00%(symref)',
+    'refs/heads', 'refs/remotes', 'refs/tags'
+  ], root)
+  // Git can skip broken refs with a warning and still exit successfully.
+  if (stderr.trim()) return null
+  let foundLane = false
+  let other = null
+  for (const line of stdout.split('\n')) {
+    const [name, oid, symbolic] = line.split('\0')
+    if (!name || !oid || symbolic !== '') continue
+    if (name === ref) foundLane = oid === tip
+    else if (!other) other = { name, oid }
+    if (foundLane && other) return other
+  }
+  return null
+}
+
 /**
  * Deletes a branch the engine made, and only that: it must not be a symbolic ref, must not be
  * checked out in any worktree, and must point exactly at `expectedSha` (the tested commit, or the
- * commit a lane that never committed was started at). A branch that moved, was made symbolic or is
+ * commit a lane that never committed was started at). With null, another branch or tag must
+ * contain the current tip at deletion time. A branch that moved, was made symbolic or is
  * in use is kept, with the reason. A branch that is already gone is not an error.
  *
  * Deleting also drops the branch's reflog, so before it goes everything it could be the last
@@ -812,12 +833,12 @@ export async function keepCommits(root: string, ids: string[], name: string, mes
 export async function deleteOwnedBranch(
   root: string,
   name: string,
-  expectedSha: string,
+  expectedSha: string | null,
   opts: DeleteBranchOptions = {}
 ): Promise<BranchDeletion> {
   const ref = `refs/heads/${name}`
   const keep = (reason: string): BranchDeletion => ({ deleted: false, reason })
-  if (!/^[0-9a-f]{40,64}$/.test(expectedSha)) return keep(`Branch ${name} was kept: no commit was recorded for it.`)
+  if (expectedSha !== null && !/^[0-9a-f]{40,64}$/.test(expectedSha)) return keep(`Branch ${name} was kept: no commit was recorded for it.`)
   try {
     hooksSandbox()
   } catch (err) {
@@ -834,8 +855,18 @@ export async function deleteOwnedBranch(
     if (err instanceof HooksSandboxError) return keep(`Branch ${name} was kept: ${err.message}.`)
     return { deleted: false, reason: null }
   }
-  if (tip !== expectedSha) return keep(`Branch ${name} was kept: it has commits Regatta did not make or test.`)
+  if (expectedSha !== null && tip !== expectedSha) return keep(`Branch ${name} was kept: it no longer points to the recorded commit.`)
   if (await branchCheckedOut(root, name)) return keep(`Branch ${name} was kept: it is checked out in a worktree.`)
+
+  let other = null
+  if (expectedSha === null) {
+    try {
+      other = await otherRefContaining(root, ref, tip)
+    } catch (err) {
+      return keep(`Branch ${name} was kept: Git could not check other branches and tags (${errorText(err)}).`)
+    }
+    if (!other) return keep(`Branch ${name} was kept: Regatta could not confirm that another branch or tag contains its latest commit.`)
+  }
 
   let parked: string
   let logPath = ''
@@ -847,7 +878,7 @@ export async function deleteOwnedBranch(
     snapshot = await reflogSnapshot(common, logPath)
     parked = await keepCommits(
       root,
-      [expectedSha, ...idsInLog(snapshot)],
+      [tip, ...idsInLog(snapshot)],
       opts.parkAs ?? name.replace(/^regatta\//, ''),
       `Kept commits of branch ${name} before Regatta deleted it`
     )
@@ -862,7 +893,13 @@ export async function deleteOwnedBranch(
   // The last look before the delete: someone may have checked it out while we were looking.
   if (await branchCheckedOut(root, name)) return { deleted: false, reason: `Branch ${name} was kept: it is checked out in a worktree.`, parked }
   try {
-    await git(['update-ref', '--no-deref', '-d', ref, expectedSha], root)
+    if (other) {
+      // Verify both values in one transaction. A concurrent fetch or tag deletion must cancel the delete.
+      await gitFull(['update-ref', '--no-deref', '--stdin', '-z'], root,
+        `verify ${other.name}\0${other.oid}\0delete ${ref}\0${tip}\0`)
+    } else {
+      await git(['update-ref', '--no-deref', '-d', ref, tip], root)
+    }
     return { deleted: true, reason: null, parked }
   } catch (err) {
     return { deleted: false, reason: `Branch ${name} was kept: ${err instanceof Error ? err.message : String(err)}`, parked }
@@ -2895,15 +2932,15 @@ function recordEmptyError(entryPath: string, meta: TrashEntryMeta | null, msg: s
  * 3. Resolve the git folder and repository from `meta.identity` (or from `<trashPath>/.git` and `<gitDir>/commondir`
  *    when `entry.json` was lost). Skip it, touching nothing in git, when that git folder is used from anywhere but this
  *    entry (`attachedElsewhere`: a copy the user restored, repaired or not, even one missing for a moment).
- * 4. Snapshot the worktree git folder, keep its commits (`keepWorktreeHistory`, chained into `meta.keepRef`), read
- *    the branch tip, and mark `entry.json` as being emptied (`emptying`).
+ * 4. Snapshot the worktree git folder, keep its commits (`keepWorktreeHistory`, chained into `meta.keepRef`),
+ *    and mark `entry.json` as being emptied (`emptying`).
  * 5. As the very last step before each deletion, re-read the snapshot and check that the entry (and the worktree
  *    folder in it) is still the real folder it was, never a link, with no volume mounted inside: the worktree folder
  *    (renamed to `.regatta-deleting` and deleted there, then `folderDeleted` is marked), then the entry folder (only
  *    when it holds nothing but `entry.json`), then the git folder, which also must not be used from elsewhere, must
  *    still point to this entry and hold nothing off the known list. Every delete stays on the entry's volume
  *    (`removeOnOneVolume`). A git folder that is kept keeps its lock and the branch too, and the result says where it is.
- * 6. Delete the owned branch (only `regatta/*` when `entry.json` was lost); the keep ref's first parent stays the
+ * 6. Delete only a branch under `regatta/`; the keep ref's first parent stays the
  *    worktree's HEAD.
  */
 export async function emptyTrash(
@@ -3172,7 +3209,7 @@ export async function emptyTrash(
         }
       }
 
-      // 2. Snapshot the worktree git state, keep its commits from the git folder, and read the branch tip.
+      // 2. Snapshot the worktree git state, keep its commits from the git folder.
       const baseName = basename(originalPath)
       const snapBefore = worktreeGitStateSnapshot(worktreeGitDir)
       if (snapBefore === null) {
@@ -3195,16 +3232,9 @@ export async function emptyTrash(
       }
 
       const activeBranch = entryBranch ?? readBranchFromGitDir(worktreeGitDir)
-      const deletableBranch = meta
-        ? meta.branch
-        : activeBranch && activeBranch.startsWith('regatta/')
-          ? activeBranch
-          : null
-      // Older entries and Storage have no engine tip. For engine runs, never
-      // substitute the user's latest commit for the one we own.
-      const branchTip = deletableBranch
-        ? meta?.expectedBranchTip ?? ((await tryGit(['rev-parse', '--verify', '--quiet', `refs/heads/${deletableBranch}`], entryRoot))?.trim() ?? null)
-        : null
+      // An intact record can name a user's branch too. A recorded null explicitly opts out.
+      const candidateBranch = meta ? meta.branch : activeBranch
+      const deletableBranch = candidateBranch?.startsWith('regatta/') ? candidateBranch : null
 
       // 3. Mark entry.json before the first deletion, so an interruption from here on is finished by the next
       //    Empty trash. A lost entry.json is written again from what the git folder says (branch only under regatta/).
@@ -3397,12 +3427,12 @@ export async function emptyTrash(
         }
       }
 
-      // 7. Delete the owned branch at the tip read above, once its git folder is gone.
+      // 7. Without an engine tip, check for another ref separately for each entry.
       let branchDeleted = false
       let branchParked: string | undefined
       let branchReason: string | null = gitFolderKept
-      if (!gitFolderKept && deletableBranch && branchTip) {
-        const deleted = await deleteOwnedBranch(entryRoot, deletableBranch, branchTip, { parkAs: baseName })
+      if (!gitFolderKept && deletableBranch) {
+        const deleted = await deleteOwnedBranch(entryRoot, deletableBranch, meta.expectedBranchTip ?? null, { parkAs: baseName })
         branchDeleted = deleted.deleted
         branchParked = deleted.parked
         branchReason = deleted.reason
