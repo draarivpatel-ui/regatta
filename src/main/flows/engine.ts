@@ -35,6 +35,7 @@ import {
   headSha,
   isAncestor,
   isRepoWithCommit,
+  mapLimit,
   mergeIntoCurrentBranch,
   operationInProgress,
   provideModules,
@@ -1508,17 +1509,6 @@ async function onDisk(path: string): Promise<string> {
     // A file the check made unreadable is a different file from the one that was there, and that is all this has to say.
     return `unreadable ${mode} ${stat.size}`
   }
-}
-
-/** Runs at most `limit` of `fn` at a time and keeps the order of the results. */
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = new Array(items.length)
-  let next = 0
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    for (let i = next++; i < items.length; i = next++) results[i] = await fn(items[i]!)
-  })
-  await Promise.all(workers)
-  return results
 }
 
 /**

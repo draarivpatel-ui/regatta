@@ -1230,7 +1230,7 @@ export async function checksEditedBetween(cwd: string, prefix: string, checks: C
 }
 
 /** Runs at most `limit` of `fn` at a time and keeps the order of the results. */
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array(items.length)
   let next = 0
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
