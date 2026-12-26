@@ -269,6 +269,27 @@ exit 1
     })
   })
 
+  it('keeps the writes of an unrecorded rollback when the next record cannot be written', async () => {
+    const cwd = workspace()
+    const { c, base } = make()
+    const step = await turn(c, 's1', cwd, 'edit', () => writeFileSync(join(cwd, 'a.txt'), 'agent\n'))
+    const dir = shadowDirOf(base)
+    const blockedHistory = join(dir, 'steps.json.tmp')
+    const blockedRecord = join(dir, 'op.json.tmp')
+    mkdirSync(blockedHistory)
+    await withFakeCommand('lsof', '#!/bin/sh\nexit 1\n', async () => {
+      expect((await c.rollback(step.id)).summary).toContain('history could not be saved')
+      mkdirSync(blockedRecord)
+      await c.redo(step.id)
+      expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a original\n')
+      rmSync(blockedRecord, { recursive: true })
+      rmSync(blockedHistory, { recursive: true })
+      const redo = await make({}, base).c.redo(step.id)
+      expect(redo.files.find((f) => f.path === 'a.txt')?.action).not.toBe('kept')
+      expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('agent\n')
+    })
+  })
+
   it('never deletes a manually restored file on redo after a partial rollback', async () => {
     const cwd = workspace()
     const { c, base } = make()

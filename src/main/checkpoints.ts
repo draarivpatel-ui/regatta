@@ -1673,8 +1673,6 @@ export class Checkpoints {
 
   /** Writes the intent of a roll back or redo to disk before anything is touched. Throws on failure. */
   private writeJournal(shadowDir: string, journal: Journal): void {
-    // Completed writes that an earlier operation left behind do not belong to this one.
-    rmSync(join(shadowDir, 'op.applied'), { force: true })
     const file = this.journalPath(shadowDir)
     const tmp = `${file}.tmp`
     const fd = openSync(tmp, 'w')
@@ -1686,6 +1684,13 @@ export class Checkpoints {
     }
     renameSync(tmp, file)
     fsyncDir(shadowDir)
+    // Completed writes of an earlier operation do not belong to this one. They go only now: until the new record is
+    // in place the earlier one still needs them. Each line names its operation, so a leftover is never mixed in.
+    try {
+      rmSync(join(shadowDir, 'op.applied'), { force: true })
+    } catch (err) {
+      this.log('Could not remove the writes of an earlier operation', err)
+    }
   }
 
   private pendingJournalStep(shadowDir: string): string | null {
