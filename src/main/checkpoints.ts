@@ -13,6 +13,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import {
+  appendFileSync,
   closeSync,
   constants as fsConstants,
   copyFileSync,
@@ -528,7 +529,7 @@ function rootIdOf(root: string): string {
 }
 
 interface Journal {
-  v: 1
+  v: 1 | 2
   kind: 'rollback' | 'redo'
   stepId: string
   opId: string
@@ -599,6 +600,11 @@ interface PlanItem {
 }
 
 interface Registration extends OpenStep {}
+
+/** A line in op.applied: a rollback is about to write this path or, with `refused`, did not write it after all. */
+function writeRecord(opId: string | undefined, path: string, refused = false): string {
+  return JSON.stringify(refused ? [opId, path, 'refused'] : [opId, path])
+}
 
 export class Checkpoints {
   private readonly queues = new Map<string, ShadowQueue>()
@@ -1559,8 +1565,10 @@ export class Checkpoints {
   /**
    * Puts `item.to` in place of the current file, after re-checking that the file is still what we planned for.
    * Returns a conflict (the user's file is kept) or throws on an operational failure.
+   * Every change goes through `write`. The last check runs inside it, with nothing slow between the check and the change:
+   * a reason it returns means that the file was left alone.
    */
-  private async applyOne(ctx: Ctx, item: PlanItem): Promise<'applied' | { kept: string }> {
+  private async applyOne(ctx: Ctx, item: PlanItem, write: (change: () => string | null) => string | null): Promise<'applied' | { kept: string }> {
     const g = this.gate(ctx.root, ctx.base, item.file.path)
     if (!g.ok) {
       if (g.operational) throw new Error(g.reason)
@@ -1574,15 +1582,18 @@ export class Checkpoints {
       throw err
     }
     if (!entryMatches(cur, item.from)) return { kept: 'you edited it since' }
+    const checked = (change: () => string | void): string | null =>
+      write(() => this.lastCheck(ctx, item.file.path, cur) ?? (change() || null))
 
     const to = item.to
     if (to.kind === 'absent') {
-      if (cur.kind === 'absent') return 'applied'
+      if (cur.kind === 'absent') {
+        write(() => null)
+        return 'applied'
+      }
       if (cur.kind === 'file' && (await this.openForWriting(g.abs))) return { kept: OPEN_WRITER }
-      const why = this.lastCheck(ctx, item.file.path, cur)
-      if (why) return { kept: why }
-      unlinkSync(g.abs)
-      return 'applied'
+      const why = checked(() => unlinkSync(g.abs))
+      return why ? { kept: why } : 'applied'
     }
     if (to.kind !== 'file' && to.kind !== 'symlink') return { kept: 'not touched: this is a folder or nested repository' }
     if (!item.extracted) throw new Error('no saved copy to restore from')
@@ -1609,23 +1620,22 @@ export class Checkpoints {
       // The target is raw bytes: never decode it.
       const target = readFileSync(item.extracted)
       if (cur.kind === 'absent') {
-        const why = this.lastCheck(ctx, item.file.path, cur)
-        if (why) return { kept: why }
-        try {
-          symlinkSync(target as unknown as string, g.abs)
-        } catch (err) {
-          if (errCode(err) === 'EEXIST') return { kept: 'you edited it since' }
-          throw err
-        }
-        return 'applied'
+        const why = checked(() => {
+          try {
+            symlinkSync(target as unknown as string, g.abs)
+          } catch (err) {
+            if (errCode(err) === 'EEXIST') return 'you edited it since'
+            throw err
+          }
+        })
+        return why ? { kept: why } : 'applied'
       }
       const tmp = join(dirname(g.abs), `.regatta-${randomBytes(6).toString('hex')}.tmp`)
       symlinkSync(target as unknown as string, tmp)
       try {
         if (cur.kind === 'file' && (await this.openForWriting(g.abs))) return { kept: OPEN_WRITER }
-        const why = this.lastCheck(ctx, item.file.path, cur)
+        const why = checked(() => renameSync(tmp, g.abs))
         if (why) return { kept: why }
-        renameSync(tmp, g.abs)
       } finally {
         rmSync(tmp, { force: true })
       }
@@ -1643,21 +1653,25 @@ export class Checkpoints {
     try {
       if (EXEC_BITS_SUPPORTED) chmodSync(tmp, mode)
       if (cur.kind === 'file' && (await this.openForWriting(g.abs))) return { kept: OPEN_WRITER }
-      const why = this.lastCheck(ctx, item.file.path, cur)
-      if (why) return { kept: why }
       if (cur.kind === 'absent') {
         // A hard link is the only way to create the file complete and without ever replacing another one.
-        try {
-          linkSync(tmp, g.abs)
-        } catch (err) {
-          const code = errCode(err)
-          if (code === 'EEXIST') return { kept: 'you edited it since' }
-          if (code === 'EPERM' || code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS' || code === 'EXDEV' || code === 'EMLINK') {
-            return { kept: NO_HARD_LINKS }
+        const why = checked(() => {
+          try {
+            linkSync(tmp, g.abs)
+          } catch (err) {
+            const code = errCode(err)
+            if (code === 'EEXIST') return 'you edited it since'
+            if (code === 'EPERM' || code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS' || code === 'EXDEV' || code === 'EMLINK') {
+              return NO_HARD_LINKS
+            }
+            throw err
           }
-          throw err
-        }
-      } else renameSync(tmp, g.abs)
+        })
+        if (why) return { kept: why }
+      } else {
+        const why = checked(() => renameSync(tmp, g.abs))
+        if (why) return { kept: why }
+      }
     } finally {
       rmSync(tmp, { force: true })
     }
@@ -1683,6 +1697,13 @@ export class Checkpoints {
     }
     renameSync(tmp, file)
     fsyncDir(shadowDir)
+    // Recorded writes of an earlier operation do not belong to this one. They go only now: until the new record is
+    // in place the earlier one still needs them. Each line names its operation, so a leftover is never mixed in.
+    try {
+      rmSync(join(shadowDir, 'op.applied'), { force: true })
+    } catch (err) {
+      this.log('Could not remove the writes of an earlier operation', err)
+    }
   }
 
   private pendingJournalStep(shadowDir: string): string | null {
@@ -1698,6 +1719,7 @@ export class Checkpoints {
     try {
       rmSync(this.journalPath(shadowDir), { force: true })
       fsyncDir(shadowDir)
+      rmSync(join(shadowDir, 'op.applied'), { force: true })
     } catch (err) {
       this.log('Could not remove the finished operation record', err)
     }
@@ -1712,7 +1734,7 @@ export class Checkpoints {
       const raw = JSON.parse(readFileSync(file, 'utf8')) as Partial<Journal>
       if ((raw.kind !== 'rollback' && raw.kind !== 'redo') || typeof raw.stepId !== 'string' || !Array.isArray(raw.paths)) throw new Error('bad shape')
       journal = {
-        v: 1,
+        v: raw.v === 2 ? 2 : 1,
         kind: raw.kind,
         stepId: raw.stepId,
         opId: String(raw.opId ?? ''),
@@ -1736,7 +1758,22 @@ export class Checkpoints {
       step.rolledBack = true
       step.partial = true
       step.partialDirection = journal.kind
-      step.rewoundPaths = journal.kind === 'rollback' ? [...new Set([...(step.rewoundPaths ?? []), ...journal.paths])] : journal.rewoundBefore
+      if (journal.kind === 'rollback') {
+        // Older journals only recorded the plan. New ones also record each write just before it
+        // happens, so a path the user restored during rollback never becomes ours to delete.
+        let applied = journal.paths
+        if (journal.v === 2) {
+          const records = new Set<string>()
+          try {
+            const lines = readFileSync(join(shadowDir, 'op.applied'), 'utf8').split('\n')
+            for (const line of lines.slice(0, -1)) records.add(line)
+          } catch (err) {
+            if (errCode(err) !== 'ENOENT') this.log('Could not read the recorded rollback writes', err)
+          }
+          applied = journal.paths.filter((path) => records.has(writeRecord(journal.opId, path)) && !records.has(writeRecord(journal.opId, path, true)))
+        }
+        step.rewoundPaths = [...new Set([...(step.rewoundPaths ?? []), ...applied])]
+      } else step.rewoundPaths = journal.rewoundBefore
       if (!this.saveSteps(shadowDir)) return
     }
     this.clearJournal(shadowDir)
@@ -1947,7 +1984,7 @@ export class Checkpoints {
         if (this.anyActive(root)) return refuse(ACTIVE_REASON)
         try {
           this.writeJournal(step.shadowDir, {
-            v: 1,
+            v: 2,
             kind: dir,
             stepId: step.id,
             opId,
@@ -1965,9 +2002,30 @@ export class Checkpoints {
       let failed = 0
       const applied: PlanItem[] = []
       const failedPaths = new Set<string>()
+      // The line break in front keeps a line that a crash cut short from joining this one.
+      const record = (path: string, refused = false): void =>
+        appendFileSync(join(step.shadowDir, 'op.applied'), `\n${writeRecord(opId, path, refused)}\n`, { flush: true })
       for (const item of eligible) {
         try {
-          const res = await this.applyOne(ctx, item)
+          const res = await this.applyOne(ctx, item, (change) => {
+            if (dir === 'redo') return change()
+            let written = false
+            try {
+              // The record comes first: a crash right after the write must still find it. Without it the file is not touched.
+              record(item.file.path)
+              const why = change()
+              written = !why
+              return why
+            } finally {
+              if (!written) {
+                try {
+                  record(item.file.path, true)
+                } catch (err) {
+                  this.log('Could not take back the record of a rollback write that did not happen', err)
+                }
+              }
+            }
+          })
           if (res === 'applied') {
             applied.push(item)
             note(item.file, verb, '')

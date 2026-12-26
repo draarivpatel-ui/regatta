@@ -64,6 +64,7 @@ import {
   listTrash,
   LOST_ENTRY_RECORD,
   provideModules,
+  registeredWorktrees,
   repairTrashedWorktree,
   setGitOpsHooksSandbox,
   TRASH_DIR_NAME,
@@ -186,6 +187,22 @@ function inside(p: string, dir: string): boolean {
 }
 
 describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () => {
+  it('recognizes and retires a lane when the repository path contains a newline', async () => {
+    const repo = join(temp('regatta-parent-'), 'two\nlines')
+    renameSync(makeRepo(), repo)
+    const dir = temp('regatta-wts-')
+    const path = join(dir, 'lane')
+    const branch = 'regatta/lane'
+    await addWorktree(repo, path, branch, 'main')
+    const identity = worktreeIdentity(path)
+    expect(identity).not.toBeNull()
+    expect(await registeredWorktrees(repo)).toContainEqual({ path: realpathSync(repo), branch: 'main' })
+    const result = await trashOwnedWorktree({ root: repo, path, branch, identity, dir })
+    expect(result.status, result.reason ?? undefined).toBe('trashed')
+    expect((await listTrash(dir))[0]?.branch).toBe(branch)
+    expect(sh(['rev-parse', 'HEAD'], result.trashPath!)).toBe(sh(['rev-parse', 'HEAD'], repo))
+  })
+
   it('preserves untracked files, ignored files, permissions, xattrs, nested repositories, and inodes across the move', async () => {
     const { path, record } = await makeLane('survive-lane')
 

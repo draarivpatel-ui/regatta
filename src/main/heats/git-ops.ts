@@ -494,9 +494,9 @@ function pathExists(top: string, relative: string): boolean {
 
 /** Every worktree git knows for this repository, with the branch it has checked out (null when detached). */
 export async function registeredWorktrees(cwd: string): Promise<{ path: string; branch: string | null }[]> {
-  const out = await git(['worktree', 'list', '--porcelain'], cwd)
+  const out = await git(['worktree', 'list', '--porcelain', '-z'], cwd)
   const list: { path: string; branch: string | null }[] = []
-  for (const line of out.split('\n')) {
+  for (const line of out.split('\0')) {
     if (line.startsWith('worktree ')) list.push({ path: line.slice('worktree '.length), branch: null })
     else if (line.startsWith('branch ') && list.length > 0) list[list.length - 1]!.branch = line.slice('branch '.length).replace(/^refs\/heads\//, '')
   }
@@ -525,7 +525,7 @@ export function worktreeGitdir(path: string): string | null {
  */
 export function worktreeIdentity(path: string): string | null {
   const pointer = worktreeGitdir(path)
-  const written = pointer?.match(/^gitdir:\s*(.+)$/)?.[1]?.trim()
+  const written = pointer?.match(/^gitdir:\s*(.+)$/s)?.[1]?.trim()
   if (!written) return null
   // With worktree.useRelativePaths the pointer is relative to the worktree's folder, not to this process.
   const dir = isAbsolute(written) ? written : resolve(path, written)
@@ -547,8 +547,8 @@ export function sameWorktree(path: string, recorded: string | null): boolean {
   const now = worktreeIdentity(path)
   if (now === null) return false
   if (now === recorded) return true
-  const old = recorded.match(/^(.*)\|\d+:(\d+)\|([\d.e+-]+)$/)
-  const current = now.match(/^(.*)\|i(\d+)\|([\d.e+-]+)$/)
+  const old = recorded.match(/^(.*)\|\d+:(\d+)\|([\d.e+-]+)$/s)
+  const current = now.match(/^(.*)\|i(\d+)\|([\d.e+-]+)$/s)
   return old !== null && current !== null && old[1] === current[1] && old[2] === current[2] && old[3] === current[3]
 }
 
@@ -1647,7 +1647,7 @@ function worktreeGitStateSnapshot(gitDir: string): string | null {
 
 function parseWorktreeIdentity(identity: string | null): { gitDir: string; ino: string; birthtimeMs: string } | null {
   if (!identity) return null
-  const match = identity.match(/^(.*)\|(?:i|\d+:)(\d+)\|([\d.e+-]+)$/)
+  const match = identity.match(/^(.*)\|(?:i|\d+:)(\d+)\|([\d.e+-]+)$/s)
   if (!match) return null
   return { gitDir: match[1]!, ino: match[2]!, birthtimeMs: match[3]! }
 }
@@ -1722,7 +1722,7 @@ function readDotGitTarget(worktreePath: string, fallbackBase?: string): string |
     const st = lstatSync(dotGit)
     if (!st.isFile() || st.isSymbolicLink()) return null
     const text = readFileSync(dotGit, 'utf8').trim()
-    const written = text.match(/^gitdir:\s*(.+)$/)?.[1]?.trim()
+    const written = text.match(/^gitdir:\s*(.+)$/s)?.[1]?.trim()
     if (!written) return null
     if (isAbsolute(written)) return resolve(written)
     const fromWorktree = resolve(worktreePath, written)
@@ -1784,7 +1784,7 @@ function inspectTrashDotGit(trashPath: string, originalPath: string, identity: s
   } catch {
     return { status: 'invalid', reason: 'The trashed worktree .git file could not be read.' }
   }
-  const written = pointer.match(/^gitdir:\s*(.+)$/)?.[1]?.trim()
+  const written = pointer.match(/^gitdir:\s*(.+)$/s)?.[1]?.trim()
   if (!written) {
     return { status: 'invalid', reason: 'The trashed worktree .git file has no gitdir pointer.' }
   }
@@ -2183,7 +2183,7 @@ function recoverLostTrashEntry(trashPath: string, realWorktreesDir: string): Rec
     const st = lstatSync(dotGit)
     if (!st.isFile() || st.isSymbolicLink()) return null
     const text = readFileSync(dotGit, 'utf8').trim()
-    const written = text.match(/^gitdir:\s*(.+)$/)?.[1]?.trim()
+    const written = text.match(/^gitdir:\s*(.+)$/s)?.[1]?.trim()
     if (!written) return null
 
     const folderName = basename(trashPath)
@@ -2643,7 +2643,7 @@ function dotGitFileNames(folder: string, gitDir: string): boolean {
     const dotGit = join(folder, '.git')
     const st = lstatSync(dotGit)
     if (!st.isFile() || st.isSymbolicLink()) return false
-    const written = readFileSync(dotGit, 'utf8').trim().match(/^gitdir:\s*(.+)$/)?.[1]?.trim()
+    const written = readFileSync(dotGit, 'utf8').trim().match(/^gitdir:\s*(.+)$/s)?.[1]?.trim()
     if (!written) return false
     return realpathSync(isAbsolute(written) ? written : resolve(folder, written)) === realpathSync(gitDir)
   } catch {

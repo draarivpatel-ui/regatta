@@ -1040,6 +1040,26 @@ function holdCommitAdd(): { started: string; release: () => void; restore: () =>
     expect(h.engine.busyPaths()).toContain(cwd)
   }, 60000)
 
+  it('excludes a nested repository literally without dropping a similarly named draft', async () => {
+    const h = harness([{ write: ({ cwd }) => change(cwd), code: 2 }, { code: 2 }])
+    const { id } = await h.engine.start(options({ order: ['fake', 'fake'], askBeforeNext: true }))
+    await until(() => state(h.engine, id).status === 'waiting')
+    const first = h.runs[0]!.cwd
+    const nested = join(first, 'draft[1]')
+    mkdirSync(nested)
+    git(nested, 'init', '-q', '-b', 'main')
+    git(nested, 'commit', '--allow-empty', '-m', 'nested')
+    writeFileSync(join(first, 'draft1'), 'carry this forward\n')
+    writeFileSync(join(first, 'notes'), 'another change\n')
+    h.engine.continue(id)
+    await until(() => state(h.engine, id).status === 'decided')
+    expect(h.runs).toHaveLength(2)
+    const second = h.runs[1]!.cwd
+    expect(git(second, 'ls-files')).toContain('draft1')
+    expect(readFileSync(join(second, 'draft1'), 'utf8')).toBe('carry this forward\n')
+    expect(git(second, 'ls-files')).not.toContain('draft[1]')
+  }, 60000)
+
   it('an ignored draft, an assume-unchanged edit and a nested repository in attempt 1 worktree are never touched and keep it at discard while attempt 2 runs in its own worktree', async () => {
     const h = harness([
       { write: ({ cwd }) => change(cwd), code: 2 },
