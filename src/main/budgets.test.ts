@@ -68,6 +68,25 @@ describe('BudgetGuard', () => {
     return { guard, emitted, usageCalls: () => calls }
   }
 
+  it('does not launch a detached agent if shutdown starts during the usage scan', async () => {
+    let quitting = false
+    let finish!: (summary: UsageSummary) => void
+    const { guard } = makeGuard({
+      isQuitting: () => quitting,
+      usage: () => new Promise((resolve) => { finish = resolve })
+    })
+    const run = vi.fn(() => ({
+      done: Promise.resolve({ exitCode: 0, durationMs: 1, tokens: null, stopped: false }),
+      stop: () => undefined
+    }))
+    const pending = guard.wrap(run)(makeOpts('codex'))
+    quitting = true
+    finish(emptySummary())
+    const result = await pending.done
+    expect(run).not.toHaveBeenCalled()
+    expect(result.stopped).toBe(true)
+  })
+
   it('saves and loads daily budgets atomically, off by default', async () => {
     const { guard } = makeGuard()
     expect(guard.prefs()).toEqual({ daily: {} })
