@@ -969,6 +969,22 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
     expect(sh(['rev-list', 'refs/regatta/discarded/unrepaired-lost-rel'], repo)).toContain(relCommit)
   })
 
+  it('keeps a personal branch named in an intact trash record even at the recorded tip', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-trash-personal-')
+    const path = join(worktreesDir, 'personal')
+    const branch = 'feature/personal'
+    await addWorktree(repo, path, branch, 'main')
+    const expectedBranchTip = sh(['rev-parse', 'HEAD'], path).trim()
+    const result = await trashOwnedWorktree({
+      root: repo, path, dir: worktreesDir, identity: worktreeIdentity(path), expectedBranchTip
+    })
+    expect(result.status).toBe('trashed')
+    const { outcomes } = await emptyTrash(worktreesDir)
+    expect(outcomes).toMatchObject([{ status: 'deleted', branch, branchDeleted: false }])
+    expect(sh(['branch', '--list', branch], repo)).toContain(branch)
+  })
+
   it('does not delete a non-regatta branch when entry.json is lost or when retired through storage removeWorktrees', async () => {
     const repo = makeRepo()
     const worktreesDir = temp('regatta-trash-user-branch-')

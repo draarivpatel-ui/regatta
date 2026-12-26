@@ -2903,7 +2903,7 @@ function recordEmptyError(entryPath: string, meta: TrashEntryMeta | null, msg: s
  *    when it holds nothing but `entry.json`), then the git folder, which also must not be used from elsewhere, must
  *    still point to this entry and hold nothing off the known list. Every delete stays on the entry's volume
  *    (`removeOnOneVolume`). A git folder that is kept keeps its lock and the branch too, and the result says where it is.
- * 6. Delete the owned branch (only `regatta/*` when `entry.json` was lost); the keep ref's first parent stays the
+ * 6. Delete only a branch under `regatta/`; the keep ref's first parent stays the
  *    worktree's HEAD.
  */
 export async function emptyTrash(
@@ -3195,11 +3195,9 @@ export async function emptyTrash(
       }
 
       const activeBranch = entryBranch ?? readBranchFromGitDir(worktreeGitDir)
-      const deletableBranch = meta
-        ? meta.branch
-        : activeBranch && activeBranch.startsWith('regatta/')
-          ? activeBranch
-          : null
+      // An intact record can name a user's branch too. A recorded null explicitly opts out.
+      const candidateBranch = meta ? meta.branch : activeBranch
+      const deletableBranch = candidateBranch?.startsWith('regatta/') ? candidateBranch : null
       // Older entries and Storage have no engine tip. For engine runs, never
       // substitute the user's latest commit for the one we own.
       const branchTip = deletableBranch
