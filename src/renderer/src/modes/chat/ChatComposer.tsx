@@ -56,7 +56,7 @@ export function ChatComposer({
   draftModel: string
   draftAccess: Access
   onDraftChange: (patch: { agent?: ChatAgent; model?: string; access?: Access }) => void
-  onSend: (text: string) => Promise<void>
+  onSend: (text: string) => Promise<boolean>
   onStop: () => void
   onUpdate: (patch: {
     title?: string
@@ -109,7 +109,9 @@ export function ChatComposer({
     setSending(true)
     setText('')
     try {
-      await onSend(trimmed)
+      if (!(await onSend(trimmed))) {
+        setText((current) => current ? `${text}\n${current}` : text)
+      }
     } finally {
       setSending(false)
     }

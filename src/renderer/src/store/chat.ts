@@ -11,7 +11,7 @@ interface ChatState {
   error: string | null
   load: () => Promise<void>
   create: (opts: NewConversation) => Promise<Conversation | null>
-  send: (id: string, text: string, access?: Access) => Promise<void>
+  send: (id: string, text: string, access?: Access) => Promise<boolean>
   stop: (id: string) => Promise<void>
   approve: (id: string, requestId: string) => Promise<void>
   deny: (id: string, requestId: string) => Promise<void>
@@ -67,7 +67,7 @@ export const useChat = create<ChatState>((set, get) => {
       return c
     },
     send: async (id, text, access) => {
-      await guard(() => bridge.invoke('chat:send', id, text, access))
+      return (await guard(() => bridge.invoke('chat:send', id, text, access))) !== null
     },
     stop: async (id) => {
       await guard(() => bridge.invoke('chat:stop', id))
