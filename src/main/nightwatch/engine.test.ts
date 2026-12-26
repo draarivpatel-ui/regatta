@@ -163,8 +163,7 @@ function makeHarness(kinds: AgentKind[], plan: Partial<Record<AgentKind, Scenari
     run,
     emit: (state) => seen.emitted.push(state),
     worktreesDir: () => worktrees,
-    keepAwake: () => undefined,
-    now: () => seen.fakeNow
+    keepAwake: () => undefined
   })
   return { ...seen, engine }
 }

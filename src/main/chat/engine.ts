@@ -62,6 +62,7 @@ interface Turn {
   stopped: boolean
   /** The assistant message this turn streams into. */
   assistantId: string | null
+  earlierText: string
   /** A message or a tool came last, so the next streamed piece starts a new paragraph. */
   newBlock: boolean
   /** Claude text blocks by their content block index, or by arrival order when the index is unknown. */
@@ -142,6 +143,8 @@ export class ChatEngine {
     const request = text.trim()
     if (!request) throw new Error('Write something first.')
     if (conversation.status === 'running') throw new Error('Wait for the current reply or stop it.')
+    // Before the message is added: a refused one goes back to the box it was written in.
+    this.agentFor(conversation.agent)
     if (conversation.title === DEFAULT_TITLE) conversation.title = titleFrom(request)
     this.addMessage(conversation, 'user', request)
     await this.runTurn(conversation, request, access ?? conversation.access)
@@ -337,6 +340,7 @@ export class ChatEngine {
       group,
       stopped: false,
       assistantId: null,
+      earlierText: '',
       newBlock: false,
       textBlocks: new Map(),
       openBlock: null,
@@ -403,6 +407,12 @@ export class ChatEngine {
 
   private apply(turn: Turn, conversation: Conversation, event: TurnEvent): void {
     switch (event.kind) {
+      case 'message-start':
+        // Claude starts numbering blocks from zero again after a tool call.
+        turn.earlierText = conversation.messages.find((m) => m.id === turn.assistantId)?.text ?? ''
+        turn.textBlocks.clear()
+        turn.openBlock = null
+        break
       case 'session':
         if (!conversation.cliSessionId) conversation.cliSessionId = event.id
         break
@@ -576,7 +586,7 @@ export class ChatEngine {
       message = this.addMessage(conversation, 'assistant', '')
       turn.assistantId = message.id
     }
-    const parts: string[] = []
+    const parts: string[] = turn.earlierText ? [turn.earlierText] : []
     const keys = [...turn.textBlocks.keys()].sort((a, b) => a - b)
     for (const key of keys) {
       let body = turn.textBlocks.get(key)?.text ?? ''
@@ -648,6 +658,7 @@ export class ChatEngine {
   }
 
   private flush(turn: Turn, conversation: Conversation): void {
+    if (this.conversations.get(conversation.id) !== conversation) return
     if (turn.emitTimer) {
       clearTimeout(turn.emitTimer)
       turn.emitTimer = null

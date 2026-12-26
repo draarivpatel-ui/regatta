@@ -27,19 +27,26 @@ export function SchedulesView(): React.JSX.Element {
   const loadChat = useChat((s) => s.load)
 
   const [flows, setFlows] = useState<Flow[]>([])
+  const [flowError, setFlowError] = useState<string | null>(null)
   const [editor, setEditor] = useState<{ schedule: Schedule | null } | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<Schedule | null>(null)
   const [saving, setSaving] = useState(false)
   const [runningId, setRunningId] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
 
+  const loadFlows = async (): Promise<void> => {
+    try {
+      setFlows(await bridge.invoke('flows:list'))
+      setFlowError(null)
+    } catch {
+      setFlowError('Regatta could not load your flows.')
+    }
+  }
+
   useEffect(() => {
     void load()
     void loadChat()
-    void bridge
-      .invoke('flows:list')
-      .then((list) => setFlows(list))
-      .catch(() => setFlows([]))
+    void loadFlows()
   }, [load, loadChat])
 
   // "Next: today 18:30" stays fresh while the view is open.
@@ -90,6 +97,12 @@ export function SchedulesView(): React.JSX.Element {
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+        {flowError && (
+          <div role="alert" className="mb-3 flex items-center gap-2 text-[12px] text-st-failed">
+            {flowError}
+            <Button variant="subtle" size="sm" onClick={() => void loadFlows()}>Try again</Button>
+          </div>
+        )}
         {storeError && (
           <p role="alert" className="mb-3 rounded-lg border border-st-failed/40 bg-st-failed/10 px-3 py-2 text-[12px] text-st-failed">
             {storeError}
@@ -132,7 +145,7 @@ export function SchedulesView(): React.JSX.Element {
           teammates={teammates}
           flows={flows}
           saving={saving}
-          serverError={storeError}
+          serverError={storeError ?? flowError}
           onSave={handleSave}
           onClose={() => setEditor(null)}
         />

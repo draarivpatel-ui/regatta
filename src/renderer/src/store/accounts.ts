@@ -19,6 +19,8 @@ interface AccountsState {
 }
 
 let subscribed = false
+/** Counts loads and changes, so that an older answer never replaces a newer list. */
+let newest = 0
 
 export const useAccounts = create<AccountsState>((set, get) => ({
   accounts: [],
@@ -27,13 +29,17 @@ export const useAccounts = create<AccountsState>((set, get) => ({
   load: async () => {
     if (!subscribed) {
       subscribed = true
-      bridge.on('accounts:changed', (list) => set({ accounts: list }))
+      bridge.on('accounts:changed', (list) => {
+        newest++
+        set({ accounts: list })
+      })
     }
+    const mine = ++newest
     try {
       const list = await bridge.invoke('accounts:list')
-      set({ accounts: list, error: null })
+      if (mine === newest) set({ accounts: list, error: null })
     } catch (err) {
-      set({ error: message(err) })
+      if (mine === newest) set({ error: message(err) })
     }
   },
 

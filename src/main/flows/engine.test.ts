@@ -175,6 +175,31 @@ afterAll(() => {
 })
 
 describe('saved flows', () => {
+  it('reads repaired flows on retry before allowing another save', () => {
+    const dataDir = temp('regatta-flow-data-')
+    const file = join(dataDir, 'flows.json')
+    writeFileSync(file, '[')
+    const { engine } = makeHarness([], {}, dataDir)
+    expect(() => engine.list()).toThrow(/flows.json/)
+    const original = makeFlow({ id: 'original' })
+    writeFileSync(file, JSON.stringify([original]))
+    expect(engine.list()).toEqual([original])
+    engine.save(makeFlow({ name: 'Another' }))
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toContainEqual(original)
+  })
+
+  it('starts again from nothing when the unreadable flows.json was removed', () => {
+    const dataDir = temp('regatta-flow-data-')
+    const file = join(dataDir, 'flows.json')
+    writeFileSync(file, '[')
+    const { engine } = makeHarness([], {}, dataDir)
+    expect(() => engine.list()).toThrow(/flows.json/)
+    rmSync(file)
+    expect(engine.list()).toEqual([])
+    engine.save(makeFlow({ name: 'First' }))
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toHaveLength(1)
+  })
+
   it.each(['[{"name":"My work"}', '{"name":"My work"}'])('preserves an unreadable flows.json on save (%s)', (body) => {
     const dataDir = temp('regatta-flow-data-')
     const file = join(dataDir, 'flows.json')

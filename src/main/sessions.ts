@@ -141,6 +141,7 @@ function readScreen(session: Session): string {
 }
 
 export class SessionManager {
+  private disposed = false
   private sessions = new Map<string, Session>()
   private ticker: NodeJS.Timeout
   /** Told when the user types into a pane. The relay service uses it to cancel a scheduled resume. */
@@ -161,6 +162,7 @@ export class SessionManager {
   }
 
   async create(opts: CreateSessionOptions, root = this.deps.workspaceRoot()): Promise<SessionInfo> {
+    if (this.disposed) throw new Error('Regatta is quitting, so no new pane was started.')
     const agent = this.deps.agents().find((a) => a.kind === opts.agent)
     if (!agent) throw new Error(`Unknown agent: ${opts.agent}`)
     if (!agent.installed || !agent.path) throw new Error(`${agent.name} is not installed (could not find "${agent.command}" on PATH)`)
@@ -170,6 +172,7 @@ export class SessionManager {
     let worktree: WorktreeInfo | null = null
     if (opts.isolate) {
       worktree = await this.deps.createWorktree(`${agent.short}-${id}`, root)
+      if (this.disposed) throw new Error(`Regatta is quitting, so no new pane was started. Its worktree was kept at ${worktree.path}.`)
       cwd = worktree.cwd
     }
     const info: SessionInfo = {
@@ -626,6 +629,7 @@ export class SessionManager {
   }
 
   disposeAll(): void {
+    this.disposed = true
     clearInterval(this.ticker)
     for (const id of [...this.sessions.keys()]) this.remove(id)
   }

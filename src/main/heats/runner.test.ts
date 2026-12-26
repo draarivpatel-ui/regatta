@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach, afterEach } from 'vitest'
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtemp, rm, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -703,4 +703,80 @@ describe('stopping an agent', () => {
       await rm(dir, { recursive: true, force: true })
     }
   }, 30000)
+})
+
+it('measures race time even when the clock moves back during a run', async () => {
+  const earlier = Date.now() - 3_600_000
+  const clock = vi.spyOn(Date, 'now')
+  try {
+    const result = await runAgent({
+      agent: 'fake',
+      command: process.execPath,
+      baseArgs: ['-e', "console.log('working')", '--'],
+      prompt: 'hello',
+      cwd: tmpdir(),
+      env: {},
+      allowCommands: false,
+      onActivity: () => { clock.mockReturnValue(earlier) },
+      onTokens: () => {}
+    }).done
+    expect(Date.now()).toBe(earlier)
+    expect(result.exitCode).toBe(0)
+    expect(result.durationMs).toBeGreaterThan(0)
+  } finally {
+    clock.mockRestore()
+  }
+})
+
+it('keeps diagnostic token limits out of Codex usage', async () => {
+  const readings: number[] = []
+  const result = await runAgent({
+    agent: 'codex',
+    command: process.execPath,
+    baseArgs: ['-e', `console.error('max_tokens: 8192')
+      process.stdout.write(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 30, output_tokens: 12 } }))`, '--'],
+    prompt: 'hello',
+    cwd: tmpdir(),
+    env: {},
+    allowCommands: false,
+    onActivity: () => {},
+    onTokens: (total) => readings.push(total)
+  }).done
+  expect(readings).toEqual([42])
+  expect(result.tokens).toBe(42)
+})
+
+it.each(['claude', 'codex'] as const)('counts a plain count of %s on stderr when its stream gives none', async (agent) => {
+  const readings: number[] = []
+  const result = await runAgent({
+    agent,
+    command: process.execPath,
+    baseArgs: ['-e', `console.error('max_tokens: 8192'); console.error('tokens: 42')`, '--'],
+    prompt: 'hello',
+    cwd: tmpdir(),
+    env: {},
+    allowCommands: false,
+    onActivity: () => {},
+    onTokens: (total) => readings.push(total)
+  }).done
+  expect(readings).toEqual([42])
+  expect(result.tokens).toBe(42)
+})
+
+it('takes the count of the Codex stream over an earlier one on stderr', async () => {
+  const readings: number[] = []
+  const result = await runAgent({
+    agent: 'codex',
+    command: process.execPath,
+    baseArgs: ['-e', `console.error('tokens: 1000')
+      setTimeout(() => process.stdout.write(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 60, output_tokens: 40 } })), 100)`, '--'],
+    prompt: 'hello',
+    cwd: tmpdir(),
+    env: {},
+    allowCommands: false,
+    onActivity: () => {},
+    onTokens: (total) => readings.push(total)
+  }).done
+  expect(readings).toEqual([100])
+  expect(result.tokens).toBe(100)
 })

@@ -21,7 +21,7 @@ export function PlanTab({ video }: { video: VideoProject }): React.JSX.Element {
   const setDraft = useVideo((s) => s.setDraft)
   const busy = isRunning(video.status)
   const writing = video.status === 'planning'
-  /** False until PLAN.md has been read once. */
+  /** A failed refresh also blocks saving until a read succeeds. */
   const loaded = saved !== undefined
   const text = draft ?? saved ?? ''
   const dirty = loaded && draft !== undefined && draft !== saved
@@ -73,7 +73,7 @@ export function PlanTab({ video }: { video: VideoProject }): React.JSX.Element {
           className={cx(
             'h-full w-full resize-none rounded-lg border border-line-strong bg-panel p-2.5 font-mono text-[12px] leading-relaxed text-fg outline-none placeholder:text-faint read-only:text-muted focus-visible:ring-2 focus-visible:ring-accent/40',
             // Until the file has been read once the editor would show its placeholder for a blink.
-            !loaded && 'opacity-0'
+            !loaded && draft === undefined && 'opacity-0'
           )}
           data-testid="video-plan"
           value={text}

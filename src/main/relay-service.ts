@@ -93,7 +93,7 @@ export class RelayService {
     const timer = setTimeout(() => {
       if (plan.timer === timer) plan.timer = null
       if (plan.state !== 'waiting') return
-      if (wait > MAX_TIMER_MS) this.arm(sessionId, plan, at)
+      if (Date.now() < at) this.arm(sessionId, plan, at)
       else this.resume(sessionId, plan)
     }, Math.min(wait, MAX_TIMER_MS))
     plan.timer = timer

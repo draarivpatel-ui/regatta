@@ -72,6 +72,23 @@ it('replays output once when live batches straddle the window snapshot', async (
   }
 })
 
+it('loads saved accounts at startup without opening Settings', async () => {
+  vi.resetModules()
+  const account = { id: 'work', cli: 'claude', name: 'Work' }
+  vi.stubGlobal('window', { regatta: {
+    on: vi.fn(),
+    invoke: async (channel: string) => channel === 'accounts:list' ? [account] : []
+  } })
+  try {
+    const { useSessions } = await import('./sessions')
+    const { useAccounts } = await import('./accounts')
+    await useSessions.getState().init()
+    expect(useAccounts.getState().accounts).toEqual([account])
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 it('keeps panes that open or close while the window loads', async () => {
   vi.resetModules()
   output.length = 0

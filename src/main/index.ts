@@ -224,7 +224,9 @@ else app.whenReady().then(async () => {
 
   // The budget guard needs the sessions (for Usage), so it comes after them, and before every engine that runs
   // agents headless. Usage is read lazily, when a run starts or states are asked for.
+  let shutdown: 'none' | 'running' | 'done' = 'none'
   const budgets = new BudgetGuard({
+    isQuitting: () => shutdown !== 'none',
     dataDir: app.getPath('userData'),
     usage: () => readUsage({ sessions: () => s.list(), home: () => app.getPath('home'), codexHomes: () => accounts.codexHomes() }),
     agentName: (agent) => agents.find((a) => a.kind === agent)?.name ?? agent,
@@ -455,7 +457,7 @@ else app.whenReady().then(async () => {
   handle('relay:cancel', (id) => relay.cancel(id))
   handle('relay:continueIn', (id, agent) => relay.continueIn(id, agent))
   handle('usage:summary', () => readUsage({ sessions: () => s.list(), home: () => app.getPath('home'), codexHomes: () => accounts.codexHomes() }))
-  handle('night:state', () => night.state())
+  handle('night:state', () => night.getState())
   handle('night:addTask', (task) => night.addTask(task))
   handle('night:removeTask', (id) => night.removeTask(id))
   handle('night:schedule', (startAt) => night.schedule(startAt))
@@ -701,7 +703,6 @@ else app.whenReady().then(async () => {
 
   // 'running' while engines and their process groups are being stopped; every quit request in that time
   // is held, or a second Cmd+Q would end the app before the groups are gone. 'done' lets the last one through.
-  let shutdown: 'none' | 'running' | 'done' = 'none'
   app.on('before-quit', (event) => {
     if (shutdown === 'done') return
     event.preventDefault()
