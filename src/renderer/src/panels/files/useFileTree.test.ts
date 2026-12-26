@@ -6,6 +6,15 @@ const updates: unknown[] = []
 let file = 'guide.md'
 let filter = 'guide'
 let deleted = false
+let big = false
+const reads: string[] = []
+/** A project whose first folder alone has more folders than the filter walks into. */
+const listBig = (dir: string): unknown[] => {
+  reads.push(dir)
+  if (dir === '') return [{ kind: 'dir', name: 'a', path: 'a' }, { kind: 'dir', name: 'guide', path: 'guide' }]
+  if (dir === 'a') return Array.from({ length: 600 }, (_, i) => ({ kind: 'dir', name: `${i}`, path: `a/${i}` }))
+  return dir === 'guide' ? [{ kind: 'file', name: file, path: `guide/${file}` }] : []
+}
 let status: ((event: { status: { state: string } }) => void) | undefined
 vi.mock('react', () => ({
   useCallback: (fn: unknown) => fn,
@@ -23,7 +32,9 @@ vi.mock('../../lib/bridge', () => ({
       if (channel === 'session:status') status = listener
       return () => { status = undefined }
     },
-    invoke: async (_channel: string, dir: string) => dir === ''
+    invoke: async (_channel: string, dir: string) => big
+      ? listBig(dir)
+      : dir === ''
       ? deleted ? [] : [{ kind: 'dir', name: 'docs', path: 'docs' }]
       : [{ kind: 'file', name: file, path: `docs/${file}` }]
   }
@@ -70,6 +81,32 @@ it('removes a deleted root entry without a filter', async () => {
   } finally {
     filter = 'guide'
     deleted = false
+    vi.useRealTimers()
+  }
+})
+
+it('opens a folder the filter did not reach, without walking the project again', async () => {
+  vi.useFakeTimers()
+  try {
+    big = true
+    updates.length = 0
+    const tree = useFileTree()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(reads).toHaveLength(500)
+    expect(reads).not.toContain('guide')
+    tree.toggle({ kind: 'dir', name: 'guide', path: 'guide' } as Parameters<typeof tree.toggle>[0])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(updates).toContainEqual({ guide: [expect.objectContaining({ path: 'guide/guide.md' })] })
+    expect(reads).toHaveLength(501)
+
+    updates.length = 0
+    file = 'new-guide.md'
+    status?.({ status: { state: 'idle' } })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(updates).toContainEqual(expect.objectContaining({ guide: [expect.objectContaining({ name: 'new-guide.md' })] }))
+  } finally {
+    big = false
+    file = 'guide.md'
     vi.useRealTimers()
   }
 })
