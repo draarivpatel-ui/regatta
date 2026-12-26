@@ -22,7 +22,7 @@ let subscribed = false
 /** Counts loads and changes, so that an older answer never replaces a newer list. */
 let newest = 0
 
-export const useAccounts = create<AccountsState>((set, get) => ({
+export const useAccounts = create<AccountsState>((set) => ({
   accounts: [],
   error: null,
 

@@ -5,7 +5,7 @@ import { Plus, ExternalLink, Trash2, Check, FolderOpen } from 'lucide-react'
 import type { AccountInfo } from '@shared/types'
 import { AGENTS } from '@shared/agents'
 import { AgentBadge } from '../../../components/marks'
-import { Button, Popover, MenuItem, MenuDivider, MenuLabel, cx } from '../../../components/ui'
+import { Button, Popover, MenuItem, MenuDivider, MenuLabel } from '../../../components/ui'
 import { useAccounts } from '../../../store/accounts'
 import { bridge } from '../../../lib/bridge'
 
@@ -23,7 +23,6 @@ export function CliCard({ cli, accounts }: CliCardProps): React.JSX.Element {
   const cliAccounts = accounts.filter((a) => a.cli === cli)
   const savedAccounts = cliAccounts.filter((a) => !a.id.endsWith(':system'))
   const systemAccount = cliAccounts.find((a) => a.id.endsWith(':system'))
-  const defaultId = cliAccounts.find((a) => a.isDefault)?.id
 
   const handleAdd = async (): Promise<void> => {
     const trimmed = newName.trim()

@@ -3,7 +3,7 @@
 
 import { AGENTS } from '@shared/agents'
 import type { CheckSpec, GateId, TestCounts } from '@shared/heats'
-import type { Night, NightState, NightTask, NightTaskRun, NightTaskStatus } from '@shared/nightwatch'
+import type { Night, NightState, NightTaskRun, NightTaskStatus } from '@shared/nightwatch'
 import type { AgentKind } from '@shared/types'
 
 /** The agents the headless runner can start (headlessArgs in src/main/heats/runner.ts). Skipper's heat form keeps the same list. */
@@ -149,11 +149,6 @@ export function nightRowTitle(night: Night, all: Night[]): string {
 export function nightRowLine(night: Night): string {
   const ready = night.runs.filter((r) => r.status === 'ready').length
   return `${plural(night.runs.length, 'task', 'tasks')}, ${ready} ready`
-}
-
-/** Whether a night never got as far as starting a task (cancelled while it waited, or missed). */
-export function neverStarted(night: Night): boolean {
-  return night.runs.every((r) => r.startedAt === null)
 }
 
 /** When the first task of a night started, if one did. */

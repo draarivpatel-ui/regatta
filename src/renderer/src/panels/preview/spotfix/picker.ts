@@ -6,11 +6,6 @@
 // A click leaves a persistent outline on the picked element (the "before" capture is taken with that
 // outline still on screen), then the renderer removes it with REMOVE_OUTLINE_SOURCE.
 
-import type { SpotFixPick } from '@shared/spotfix'
-
-/** What the injected script resolves with: the pick fields, minus the URL the renderer fills in. */
-export type PickerResult = Omit<SpotFixPick, 'url'>
-
 /**
  * Installs the hover outline and the click/Escape handlers and returns a promise resolving with
  * `{ selector, text, tag, rect }` (rect in CSS pixels) on a click, or null on Escape. A click also

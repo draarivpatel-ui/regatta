@@ -3,7 +3,6 @@
 import { useState } from 'react'
 import { ChevronDown, Check } from 'lucide-react'
 import type { SessionInfo } from '@shared/types'
-import { AGENTS } from '@shared/agents'
 import { useAccounts } from '../../store/accounts'
 import { bridge } from '../../lib/bridge'
 import { Popover, MenuItem, cx } from '../../components/ui'

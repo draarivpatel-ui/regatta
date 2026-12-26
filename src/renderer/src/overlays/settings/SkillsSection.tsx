@@ -6,7 +6,7 @@ import { Plus, Sparkles } from 'lucide-react'
 import type { Skill } from '@shared/chat'
 import { useChat } from '../../store/chat'
 import { useSkills } from '../../store/skills'
-import { Button, cx } from '../../components/ui'
+import { Button } from '../../components/ui'
 import { SkillEditor } from './skills/SkillEditor'
 import { ImportSkills } from './skills/ImportSkills'
 
