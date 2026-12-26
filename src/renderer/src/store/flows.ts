@@ -40,6 +40,7 @@ interface FlowsState {
   /** Newest first. */
   runs: FlowRun[]
   loaded: boolean
+  loadError: string | null
   selectedFlowId: string | null
   selectedStepId: string | null
   /** Per flow: absent when saved, 'saving' while an edit waits or is being saved, 'error' when the engine refused the save. */
@@ -252,6 +253,7 @@ export const useFlows = create<FlowsState>((set, get) => {
     flows: [],
     runs: [],
     loaded: false,
+    loadError: null,
     selectedFlowId: null,
     selectedStepId: null,
     saveStates: {},
@@ -277,7 +279,12 @@ export const useFlows = create<FlowsState>((set, get) => {
           set((s) => applyRun(s, run))
         })
       }
-      const [list, listed] = await Promise.all([bridge.invoke('flows:list'), bridge.invoke('flows:runs')])
+      const result = await Promise.all([bridge.invoke('flows:list'), bridge.invoke('flows:runs')]).catch((err) => {
+        set({ loadError: stripIpcPrefix(err) })
+        return null
+      })
+      if (!result) return
+      const [list, listed] = result
       for (const flow of list) known.add(flow.id)
       set((s) => {
         const flows = reconcileFlows(s.flows, list, busyIds(), known)
@@ -288,6 +295,7 @@ export const useFlows = create<FlowsState>((set, get) => {
           runs: mergeRuns(s.runs, listed),
           isolatedSeen: seen,
           loaded: true,
+          loadError: null,
           ...normalizeSelection(flows, s.selectedFlowId, s.selectedStepId)
         }
       })

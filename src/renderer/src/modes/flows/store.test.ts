@@ -139,6 +139,16 @@ afterEach(() => {
 })
 
 describe('saving', () => {
+  it('reports a refused flow list instead of showing an empty project', async () => {
+    const { useFlows, failures } = await world()
+    failures['flows:list'] = 'Regatta could not read flows.json.'
+    await useFlows.getState().load()
+    expect(useFlows.getState().loadError).toBe('Regatta could not read flows.json.')
+    delete failures['flows:list']
+    await useFlows.getState().load()
+    expect(useFlows.getState().loadError).toBeNull()
+  })
+
   it('keeps a newer edit when the save of an older copy answers late (the vanishing step card)', async () => {
     const w = await world()
     const store = w.useFlows

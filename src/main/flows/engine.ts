@@ -219,6 +219,7 @@ export class FlowEngine {
   }
 
   list(): Flow[] {
+    this.requireReadableFlows()
     return this.flowList.map((flow) => clone(flow))
   }
 
@@ -1193,10 +1194,14 @@ export class FlowEngine {
     return join(this.deps.dataDir, 'flow-runs')
   }
 
-  private writeFlows(flows: Flow[]): void {
+  private requireReadableFlows(): void {
     if (this.flowsUnreadable) {
       throw new Error('Regatta could not read flows.json. Repair or restore the file and restart Regatta before saving flows.')
     }
+  }
+
+  private writeFlows(flows: Flow[]): void {
+    this.requireReadableFlows()
     mkdirSync(this.deps.dataDir, { recursive: true })
     writeFileAtomic(this.flowsFile(), JSON.stringify(flows, null, 2))
     this.flowList = flows

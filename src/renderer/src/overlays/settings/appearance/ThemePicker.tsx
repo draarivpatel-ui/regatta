@@ -1,10 +1,8 @@
 // The theme cards in Settings > Appearance.
 
-import { useEffect, useState } from 'react'
 import { Monitor } from 'lucide-react'
-import type { Prefs } from '@shared/types'
 import { THEMES, SYSTEM_THEME, accentSet, type ThemeDef, type Token } from '@shared/themes'
-import { bridge } from '../../../lib/bridge'
+import type { SectionProps } from '../common'
 import { cx } from '../../../components/ui'
 import { currentTheme } from '../../../theme/apply'
 
@@ -91,36 +89,13 @@ function previewAccent(theme: ThemeDef, custom: string | null): string {
 }
 
 /** Reads the saved theme and saves a new one as soon as the user picks a card. */
-export function ThemePicker(): React.JSX.Element {
-  const [prefs, setPrefs] = useState<Prefs | null>(null)
-
-  useEffect(() => {
-    let alive = true
-    const off = bridge.on('prefs:changed', (next) => {
-      if (alive) setPrefs(next)
-    })
-    void bridge
-      .invoke('prefs:get')
-      .then((next) => {
-        if (alive) setPrefs(next)
-      })
-      .catch(() => undefined)
-    return () => {
-      alive = false
-      off()
-    }
-  }, [])
-
+export function ThemePicker({ prefs, onPatch }: SectionProps): React.JSX.Element {
   const choice = prefs?.theme ?? SYSTEM_THEME
   const active = currentTheme(prefs)
   const custom = prefs?.accent ?? null
 
   const pick = (id: string): void => {
-    setPrefs((prev) => (prev ? { ...prev, theme: id } : prev))
-    void bridge
-      .invoke('prefs:set', { theme: id })
-      .then(setPrefs)
-      .catch(() => undefined)
+    onPatch({ theme: id })
   }
 
   const group = (kind: 'dark' | 'light', label: string): React.JSX.Element => (

@@ -14,7 +14,9 @@ import {
   makeJobDir,
   nextSnapshotName,
   normalizeProject,
+  planIsFilled,
   planPath,
+  readPlan,
   readProject,
   removeVideoFolder,
   renderFileName,
@@ -57,6 +59,14 @@ function makeVideo(): { dataDir: string; folder: string } {
   mkdirSync(folder, { recursive: true })
   return { dataDir, folder }
 }
+
+it('distinguishes a missing plan from one that cannot be read', () => {
+  const { folder } = makeVideo()
+  expect(readPlan(folder)).toBe('')
+  mkdirSync(planPath(folder))
+  expect(() => readPlan(folder)).toThrow(/PLAN.md/)
+  expect(planIsFilled(folder)).toBe(false)
+})
 
 function project(id: string): VideoProject {
   const at = 1700000000000

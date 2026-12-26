@@ -85,6 +85,12 @@ it('keeps panes that open or close while the window loads', async () => {
       if (channel === 'session:list') {
         // Closed after the list was made, but told before the list arrives.
         queueMicrotask(() => emit('session:removed', { id: 'early' }))
+        queueMicrotask(() => {
+          emit('session:status', { id: 'kept', status: { state: 'working' } })
+          emit('session:status', { id: 'kept', status: { state: 'failed' } })
+          emit('session:exit', { id: 'kept', exitCode: 1 })
+          emit('session:limit', { id: 'kept', limit: null })
+        })
         return [pane('kept'), pane('early'), pane('late')]
       }
       if (channel === 'session:snapshot') {
@@ -104,6 +110,7 @@ it('keeps panes that open or close while the window loads', async () => {
     const { order, sessions, focusedId, ready } = useSessions.getState()
     expect({ order, ids: Object.keys(sessions), focusedId, ready }).toEqual({ order: ['kept', 'new'], ids: ['kept', 'new'], focusedId: 'new', ready: true })
     expect(output).toEqual(['kept ', 'new '])
+    expect(sessions.kept).toMatchObject({ status: { state: 'failed' }, exitCode: 1, limit: null })
   } finally {
     vi.unstubAllGlobals()
   }

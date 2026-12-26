@@ -4,18 +4,18 @@ import { useUi, type Density } from '../../store/ui'
 import { cx } from '../../components/ui'
 import { ThemePicker } from './appearance/ThemePicker'
 import { AccentPicker } from './appearance/AccentPicker'
-import { SectionTitle } from './common'
+import { SectionTitle, type SectionProps } from './common'
 
 const DENSITIES: Density[] = ['auto', 'comfortable', 'compact', 'dense']
 
-export function AppearanceSection(): React.JSX.Element {
+export function AppearanceSection(props: SectionProps): React.JSX.Element {
   const density = useUi((s) => s.density)
   const setDensity = useUi((s) => s.setDensity)
   return (
     <div className="max-w-[520px]">
       <SectionTitle>Appearance</SectionTitle>
-      <ThemePicker />
-      <AccentPicker />
+      <ThemePicker {...props} />
+      <AccentPicker {...props} />
       <div className="mt-6">
         <p className="text-[13px] font-medium">Text size</p>
         <p className="mt-1 text-[12.5px] leading-relaxed text-muted">Controls panes and the fleet list.</p>
