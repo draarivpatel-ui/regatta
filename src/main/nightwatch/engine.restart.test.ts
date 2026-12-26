@@ -561,6 +561,19 @@ describe('the folders in use after a restart', () => {
 })
 
 describe('when what a restart needs is not there', () => {
+  it.each(['nightwatch.json', 'nightwatch-owned.json'])('protects unreadable %s through edits and quit', (name) => {
+    const harness = makeHarness(['claude'], {})
+    harness.engine.addTask(task('Original'))
+    const path = join(harness.dataDir, name)
+    const body = '{"unfinished":'
+    writeFileSync(path, body)
+    const next = restart(harness)
+    expect.soft(() => next.getState()).toThrow(name)
+    expect.soft(() => next.addTask(task('Another'))).toThrow(name)
+    next.quit()
+    expect(readFileSync(path, 'utf8')).toBe(body)
+  })
+
   it('refuses a merge, and says why, when the tested commit was not saved', async () => {
     const { harness, run } = await readyRun()
     // A state file from before the tested commit was saved.

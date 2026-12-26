@@ -219,6 +219,7 @@ export class FlowEngine {
   }
 
   list(): Flow[] {
+    if (this.flowsUnreadable) this.flowList = this.readFlows()
     this.requireReadableFlows()
     return this.flowList.map((flow) => clone(flow))
   }
@@ -1196,7 +1197,7 @@ export class FlowEngine {
 
   private requireReadableFlows(): void {
     if (this.flowsUnreadable) {
-      throw new Error('Regatta could not read flows.json. Repair or restore the file and restart Regatta before saving flows.')
+      throw new Error('Regatta could not read flows.json. Repair or restore the file and try again.')
     }
   }
 
@@ -1210,9 +1211,15 @@ export class FlowEngine {
   private readFlows(): Flow[] {
     try {
       const parsed: unknown = JSON.parse(readFileSync(this.flowsFile(), 'utf8'))
-      if (Array.isArray(parsed)) return parsed as Flow[]
+      if (Array.isArray(parsed)) {
+        this.flowsUnreadable = false
+        return parsed as Flow[]
+      }
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        this.flowsUnreadable = false
+        return []
+      }
     }
     // A save replaces the whole list. Only a missing file is safe to start from scratch.
     this.flowsUnreadable = true

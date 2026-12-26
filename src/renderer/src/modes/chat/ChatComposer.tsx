@@ -9,6 +9,7 @@ import { REASONING_LABEL, REASONING_LEVELS } from '@shared/chat'
 import { Send, Square, ChevronDown, Check, Brain } from 'lucide-react'
 import { Button, IconButton, Popover, MenuItem, cx } from '../../components/ui'
 import { useAccounts } from '../../store/accounts'
+import { useChat } from '../../store/chat'
 import { bridge } from '../../lib/bridge'
 
 const CLAUDE_MODELS = [
@@ -102,6 +103,15 @@ export function ChatComposer({
   useEffect(() => {
     if (!isRunning) setSending(false)
   }, [isRunning])
+
+  // A refused message comes back in the chat it was meant for, also when another one is open by then.
+  const chatId = conversation?.id ?? ''
+  const unsent = useChat((s) => s.unsent[chatId])
+  useEffect(() => {
+    if (!unsent) return
+    const back = useChat.getState().takeUnsent(chatId)
+    if (back) setText((current) => (current ? `${back}\n${current}` : back))
+  }, [chatId, unsent])
 
   const handleSend = async (): Promise<void> => {
     const trimmed = text.trim()

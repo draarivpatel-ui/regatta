@@ -143,6 +143,8 @@ export class ChatEngine {
     const request = text.trim()
     if (!request) throw new Error('Write something first.')
     if (conversation.status === 'running') throw new Error('Wait for the current reply or stop it.')
+    // Before the message is added: a refused one goes back to the box it was written in.
+    this.agentFor(conversation.agent)
     if (conversation.title === DEFAULT_TITLE) conversation.title = titleFrom(request)
     this.addMessage(conversation, 'user', request)
     await this.runTurn(conversation, request, access ?? conversation.access)

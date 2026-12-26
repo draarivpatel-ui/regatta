@@ -108,6 +108,8 @@ export function ChatMode(): React.JSX.Element {
     if (created) {
       setSelectedId(created.id)
       await send(created.id, text)
+    } else {
+      useChat.getState().keepUnsent('', text)
     }
   }
 

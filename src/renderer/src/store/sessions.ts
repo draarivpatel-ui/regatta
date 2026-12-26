@@ -2,6 +2,7 @@ import type { EventChannels } from '@shared/ipc'
 import { create } from 'zustand'
 import type { AgentKind, DetectedAgent, SessionInfo, WorkspaceInfo } from '@shared/types'
 import { bridge } from '../lib/bridge'
+import { useAccounts } from './accounts'
 import { useUi } from './ui'
 import { disposeTerminal, ensureTerminal, terminalSize, writeToTerminal } from '../terminal/registry'
 
@@ -46,6 +47,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
   init: async () => {
     if (!subscribed) {
       subscribed = true
+      void useAccounts.getState().load()
       // Hold live output until every pane has its history, including panes created during reload.
       bridge.on('session:data', (batch) => {
         if (pending) pending.push(batch)
