@@ -4,13 +4,14 @@ import { useCallback, useEffect, useState } from 'react'
 import { FolderOpen, RefreshCw } from 'lucide-react'
 import type { EmptyTrashEntryReport, StorageReport } from '@shared/types'
 import { bridge } from '../../lib/bridge'
+import { cleanError } from '../../lib/format'
 import { useNow } from '../../lib/useNow'
 import { Button, IconButton } from '../../components/ui'
 import { SectionTitle } from './common'
 import { LeftoverRow } from './storage/LeftoverRow'
 import { RemoveConfirm } from './storage/RemoveConfirm'
 import { TrashBlock } from './storage/TrashBlock'
-import { cleanError, clock, removalSummary, storageBytesLabel } from './storage/labels'
+import { clock, removalSummary, storageBytesLabel } from './storage/labels'
 
 export function StorageSection(): React.JSX.Element {
   const now = useNow()

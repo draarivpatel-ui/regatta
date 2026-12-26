@@ -3,6 +3,7 @@
 import { create } from 'zustand'
 import type { Access, Conversation, NewConversation, Teammate } from '@shared/chat'
 import { bridge } from '../lib/bridge'
+import { cleanError as message } from '../lib/format'
 
 interface ChatState {
   conversations: Record<string, Conversation>
@@ -28,11 +29,6 @@ interface ChatState {
 }
 
 let subscribed = false
-
-function message(err: unknown): string {
-  const text = err instanceof Error ? err.message : String(err)
-  return text.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
-}
 
 export const useChat = create<ChatState>((set, get) => {
   const guard = async <T>(fn: () => Promise<T>): Promise<T | null> => {

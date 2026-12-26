@@ -40,12 +40,6 @@ export function changedLabel(at: number | null, now: number): string {
   return `changed ${months} month${months === 1 ? '' : 's'} ago`
 }
 
-/** Strips the Electron IPC wrapper off a thrown error, leaving the message the user should read. */
-export function cleanError(err: unknown): string {
-  const message = err instanceof Error ? err.message : String(err)
-  return message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
-}
-
 /**
  * The command a user can run themselves to remove one worktree. Regatta never runs it.
  * Inside double quotes the shell still interprets backslash, double quote, dollar and backtick,

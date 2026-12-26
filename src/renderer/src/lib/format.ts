@@ -33,3 +33,9 @@ export function basename(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean)
   return parts[parts.length - 1] ?? path
 }
+
+/** Strips the Electron IPC wrapper off a thrown error, leaving the message the user should read. */
+export function cleanError(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err)
+  return message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+}

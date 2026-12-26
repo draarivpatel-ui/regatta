@@ -3,11 +3,7 @@
 import { create } from 'zustand'
 import type { AccountInfo } from '@shared/types'
 import { bridge } from '../lib/bridge'
-
-function message(err: unknown): string {
-  const text = err instanceof Error ? err.message : String(err)
-  return text.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
-}
+import { cleanError as message } from '../lib/format'
 
 interface AccountsState {
   accounts: AccountInfo[]

@@ -3,15 +3,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { HostKeyScan, SshServer } from '@shared/types'
 import { bridge } from '../../lib/bridge'
+import { cleanError } from '../../lib/format'
 import { Button } from '../../components/ui'
 import { SectionTitle } from './common'
 import { ServerCard } from './servers/ServerCard'
 import { ServerForm, type ServerFormValues } from './servers/ServerForm'
-
-function cleanError(err: unknown): string {
-  const message = err instanceof Error ? err.message : String(err)
-  return message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
-}
 
 const EMPTY_FORM: ServerFormValues = { name: '', host: '', user: '', port: '' }
 
