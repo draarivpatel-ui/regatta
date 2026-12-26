@@ -1755,7 +1755,6 @@ export class Checkpoints {
     const step = this.allSteps.get(journal.stepId)
     if (step && step.shadowDir === shadowDir) {
       this.log(`Recovering an unfinished ${journal.kind} of "${step.label}" (${journal.paths.length} files)`)
-      step.rolledBack = true
       step.partial = true
       step.partialDirection = journal.kind
       if (journal.kind === 'rollback') {
@@ -1774,6 +1773,8 @@ export class Checkpoints {
         }
         step.rewoundPaths = [...new Set([...(step.rewoundPaths ?? []), ...applied])]
       } else step.rewoundPaths = journal.rewoundBefore
+      // A crash before the first recorded write leaves only a retry, not a redo.
+      step.rolledBack = journal.kind === 'redo' || step.rewoundPaths.length > 0
       if (!this.saveSteps(shadowDir)) return
     }
     this.clearJournal(shadowDir)
@@ -1806,7 +1807,7 @@ export class Checkpoints {
           added: f.added,
           removed: f.removed,
           action: rewound.has(f.path) ? ('rewound' as const) : ('kept' as const),
-          note: rewound.has(f.path) ? '' : 'you edited it since'
+          note: rewound.has(f.path) ? '' : 'not rolled back'
         })),
         verified: false,
         summary: 'Already rolled back. Nothing changed.',
@@ -1862,7 +1863,7 @@ export class Checkpoints {
     for (const f of step.files) {
       if (dir === 'rollback' || !step.rewoundPaths || rewound.has(f.path)) candidates.push(f)
       else if (restored.has(f.path)) note(f, 'restored', '')
-      else note(f, 'kept', 'you edited it since')
+      else note(f, 'kept', 'not rolled back')
     }
 
     // Leftovers of an interrupted roll back live here; restores are serialized per folder, so none is running.

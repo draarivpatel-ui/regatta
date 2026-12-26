@@ -151,6 +151,35 @@ describe('finding 3: operations are journaled and recoverable', () => {
     expect(after.list('s1')[0]?.rolledBack).toBe(false)
   })
 
+  it.each([false, true])('offers redo only for recorded rollback writes after a crash (first write: %s)', async (written) => {
+    const cwd = workspace()
+    const { c, base } = make()
+    const step = await turn(c, 's1', cwd, 'edit two files', () => {
+      writeFileSync(join(cwd, 'a.txt'), 'a agent\n')
+      writeFileSync(join(cwd, 'c.txt'), 'c agent\n')
+    })
+    const dir = shadowDirOf(base)
+    writeFileSync(join(dir, 'op.json'), JSON.stringify({
+      v: 2, kind: 'rollback', stepId: step.id, opId: 'abc', paths: ['a.txt', 'c.txt'], rewoundBefore: [], pre: step.end, startedAt: 1
+    }))
+    if (written) {
+      writeFileSync(join(dir, 'op.applied'), '\n["abc","a.txt"]\n')
+      writeFileSync(join(cwd, 'a.txt'), 'a original\n')
+    }
+
+    const after = make({}, base).c
+    expect(after.list('s1')[0]).toMatchObject({ rolledBack: written, partial: true, partialDirection: 'rollback' })
+    if (written) {
+      const redo = await after.redo(step.id)
+      expect(redo.files.find((f) => f.path === 'a.txt')?.action).toBe('restored')
+      expect(redo.files.find((f) => f.path === 'c.txt')).toMatchObject({ action: 'kept', note: 'not rolled back' })
+      expect(readFileSync(join(cwd, 'c.txt'), 'utf8')).toBe('c agent\n')
+    } else {
+      expect((await after.redo(step.id)).refused).toMatch(/Nothing to redo/)
+      expect((await after.rollback(step.id)).files.map((f) => f.action)).toEqual(['rewound', 'rewound'])
+    }
+  })
+
   it('a rollback that was recorded but never started can still be rolled back after recovery', async () => {
     const cwd = workspace()
     const { c, base } = make()
