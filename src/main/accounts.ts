@@ -2,7 +2,6 @@
 // Each saved account is a folder used as CLAUDE_CONFIG_DIR or CODEX_HOME.
 // The computer's own sign-in is always present as "<cli>:system" with dir: null.
 
-import { randomUUID } from 'node:crypto'
 import { access, readFile, writeFile, mkdir, rm, rename } from 'node:fs/promises'
 import { readFileSync, realpathSync } from 'node:fs'
 import { join, sep } from 'node:path'
@@ -62,16 +61,6 @@ export class AccountStore {
       for (const account of this.data.accounts) {
         if (account.id === `${account.cli}${SYSTEM_ID_SUFFIX}`) account.id = savedId(account.cli, account.folder)
       }
-    } catch {
-      this.data = { defaults: {}, accounts: [] }
-    }
-  }
-
-  private async load(): Promise<void> {
-    const file = join(this.dataDir, ACCOUNTS_FILE)
-    try {
-      const content = await readFile(file, 'utf8')
-      this.data = JSON.parse(content) as StoredData
     } catch {
       this.data = { defaults: {}, accounts: [] }
     }

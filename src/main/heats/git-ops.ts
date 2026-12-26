@@ -2,10 +2,9 @@
 // Every command is an argument list for execFile, never a shell string, and always has a timeout.
 
 import { execFile, execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, opendirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, opendirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, rmdirSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { createHash, randomBytes } from 'node:crypto'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { countTests, isTestFile } from '../../shared/heats'
 import type { CheckSpec, TestCounts } from '../../shared/heats'
 import { processesInside } from './procgroup'
@@ -76,9 +75,6 @@ const FILTER_CONFIG_PATTERN = '^filter\\..*\\.(clean|smudge|process)$'
 const SANDBOX_CONFIG_PATTERN = '^(filter\\..*\\.(clean|smudge|process)|hook\\..*\\.(command|event))$'
 const FILTER_CONFIG_LINE = /^filter\.([\s\S]+)\.(clean|smudge|process)$/
 const HOOK_CONFIG_LINE = /^hook\.([\s\S]+)\.(command|event)$/
-
-export const CLEAN_FILTER_KEPT =
-  'Kept: this repository uses a clean filter (for example Git LFS), so Regatta leaves the worktree for you; remove it with git worktree remove when you are done.'
 
 export class HooksSandboxError extends Error {}
 
@@ -392,20 +388,6 @@ export async function abortMerge(cwd: string): Promise<boolean> {
   if (!(await mergeHeadExists(cwd))) return false
   await git(['merge', '--abort'], cwd)
   return true
-}
-
-/**
- * Whose merge is underway in `cwd`: none, one for exactly the commit `sha` (ours: a merge of that
- * commit is what we ran), or one for anything else (the user's own).
- */
-export async function mergeHeadOwner(cwd: string, sha: string): Promise<'none' | 'ours' | 'foreign'> {
-  const file = join(await gitDirOf(cwd), 'MERGE_HEAD')
-  if (!existsSync(file)) return 'none'
-  const heads = readFileSync(file, 'utf8')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-  return heads.length === 1 && heads[0] === sha ? 'ours' : 'foreign'
 }
 
 /** The git folder that every worktree of this repository shares, as an absolute path. */
@@ -1266,17 +1248,6 @@ export interface SetupLink {
   dev: number
   ino: number
   target: string
-}
-
-/** Reads the `node_modules` link in a worktree as it is now, or null when there is none. */
-export function readSetupLink(path: string): SetupLink | null {
-  try {
-    const link = join(path, 'node_modules')
-    const stat = lstatSync(link)
-    return stat.isSymbolicLink() ? { dev: stat.dev, ino: stat.ino, target: readlinkSync(link) } : null
-  } catch {
-    return null
-  }
 }
 
 /** The copy of `node_modules` that `provideModules` made: its top folder's inode and creation time (no device number). */

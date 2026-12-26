@@ -3,7 +3,7 @@
 import { execFile } from 'node:child_process'
 import { randomBytes, createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import type { HostKeyScan, NewSshServer, SshServer } from '../shared/types'
 
 export interface ProcResult {
@@ -473,7 +473,6 @@ export class ServerStore {
     const servers = this.readServers()
     const server = servers.find((s) => s.id === id)
     if (!server) throw new Error('Server not found.')
-    const env = this.deps.env()
     let resolvedHost = server.host
     let resolvedPort = server.port ?? 22
     try {
@@ -616,13 +615,4 @@ export class ServerStore {
     this.writeServers(servers)
     return sortedServers(servers)
   }
-}
-
-export function _testHelpers(): {
-  parseSshG: typeof parseSshG
-  parseKeyscan: typeof parseKeyscan
-  parseKeygenKnownHosts: typeof parseKeygenKnownHosts
-  resolve: typeof resolve
-} {
-  return { parseSshG, parseKeyscan, parseKeygenKnownHosts, resolve }
 }

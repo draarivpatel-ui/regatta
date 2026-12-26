@@ -28,7 +28,6 @@ import {
   safeRefName,
   provideModules,
   readModulesClone,
-  readSetupLink,
   removeOwnedWorktree,
   sameWorktree,
   setGitOpsHooksSandbox,
