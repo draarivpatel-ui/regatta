@@ -127,6 +127,21 @@ describe('gitOverview', () => {
     expect(overview!.hasCommits).toBe(true)
   })
 
+  it('names the branch as the worktree list does when a tag has the same name', async () => {
+    const repo = makeRepo()
+    sh(['tag', 'main'], repo)
+    expect((await gitOverview(repo))!.branch).toBe('main')
+    expect((await gitWorktrees(repo))[0]!.branch).toBe('main')
+    sh(['checkout', '-b', 'heads/topic'], repo)
+    expect((await gitOverview(repo))!.branch).toBe('heads/topic')
+  })
+
+  it('reports the branch before the first commit', async () => {
+    const fresh = temp('regatta-fresh-')
+    sh(['init', '-b', 'main'], fresh)
+    expect(await gitOverview(fresh)).toMatchObject({ branch: 'main', detached: false, hasCommits: false })
+  })
+
   it('detects busy states', async () => {
     const mergeRepo = temp('regatta-merge-')
     sh(['init', '-b', 'main'], mergeRepo)
