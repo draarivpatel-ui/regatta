@@ -31,6 +31,8 @@ function Row({
       data-agent={conversation.agent}
       onClick={() => onSelect(conversation.id)}
       onKeyDown={(e) => {
+        // Keys pressed on the Remove button bubble up here; they belong to the button.
+        if (e.target !== e.currentTarget) return
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault()
           onSelect(conversation.id)

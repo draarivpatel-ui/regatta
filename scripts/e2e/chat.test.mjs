@@ -79,6 +79,49 @@ export default async function chat() {
     t.check('README contains edited by test agent', content.includes('edited by test agent'))
   })
 
+  const row = (title) => win.locator('[data-testid="chat-row"]').filter({ hasText: title })
+  const showsChat = (text) =>
+    win.waitForFunction(
+      (want) => document.querySelector('[data-testid="chat-transcript"]')?.textContent?.includes(want),
+      text,
+      { timeout: 15000 }
+    )
+
+  await t.step('start two more chats', async () => {
+    for (const text of ['second chat', 'third chat']) {
+      await win.click('[data-testid="chat-new"]')
+      await win.waitForSelector('[data-testid="chat-input"]', { timeout: 8000 })
+      await win.selectOption('[data-testid="chat-agent"]', { label: 'Test Agent' })
+      await win.fill('[data-testid="chat-input"]', text)
+      await win.keyboard.press('Enter')
+      await showsChat(`Echo: ${text}`)
+      await row(text).waitFor({ timeout: 8000 })
+    }
+    t.check('three chats are listed', (await win.locator('[data-testid="chat-row"]').count()) === 3)
+  })
+
+  await t.step('Enter and Space on a row select it', async () => {
+    for (const [key, title] of [['Enter', 'hello'], ['Space', 'second chat'], ['Enter', 'hello']]) {
+      await row(title).focus()
+      await win.keyboard.press(key)
+      await showsChat(`Echo: ${title}`)
+    }
+    t.check('selecting removes no chat', (await win.locator('[data-testid="chat-row"]').count()) === 3)
+  })
+
+  await t.step('Enter and Space on Remove chat remove that chat only', async () => {
+    for (const [key, title] of [['Enter', 'second chat'], ['Space', 'third chat']]) {
+      await row(title).focus()
+      await win.keyboard.press('Tab')
+      await win.keyboard.press(key)
+      await row(title).waitFor({ state: 'detached', timeout: 8000 })
+      const text = await win.locator('[data-testid="chat-transcript"]').textContent()
+      t.check(`${key} keeps the other chat selected`, text.includes('Echo: hello'), text.slice(0, 80))
+    }
+    t.check('one chat is left', (await win.locator('[data-testid="chat-row"]').count()) === 1)
+    await t.shot('09-removed')
+  })
+
   try {
     rmSync(dir, { recursive: true, force: true })
   } catch {
