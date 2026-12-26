@@ -2,6 +2,14 @@
 
 import type { AgentKind } from './types'
 
+/** Local calendar day key, "YYYY-MM-DD". */
+export function dayKey(ms: number): string {
+  const day = new Date(ms)
+  const month = String(day.getMonth() + 1).padStart(2, '0')
+  const date = String(day.getDate()).padStart(2, '0')
+  return `${day.getFullYear()}-${month}-${date}`
+}
+
 export interface AgentUsage {
   agent: AgentKind
   /** Sessions or headless runs counted this month. */

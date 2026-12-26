@@ -7,7 +7,7 @@ import { join, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { AGENT_ORDER } from '../shared/agents'
 import type { AgentKind, SessionInfo } from '../shared/types'
-import type { AgentUsage, LiveLimits, UsageSummary } from '../shared/usage'
+import { dayKey, type AgentUsage, type LiveLimits, type UsageSummary } from '../shared/usage'
 
 export interface UsageDeps {
   /** Sessions Regatta started (Claude sessions carry transcriptPath). */
@@ -60,14 +60,6 @@ function epochMs(value: unknown): number | null {
     if (Number.isFinite(parsed)) return parsed
   }
   return null
-}
-
-/** Local calendar day key, "YYYY-MM-DD". */
-function dayKey(ms: number): string {
-  const day = new Date(ms)
-  const month = String(day.getMonth() + 1).padStart(2, '0')
-  const date = String(day.getDate()).padStart(2, '0')
-  return `${day.getFullYear()}-${month}-${date}`
 }
 
 /** Day keys for the last `count` days ending today, oldest first. Steps a day at a time. */

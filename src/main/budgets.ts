@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { AGENT_ORDER } from '../shared/agents'
 import type { BudgetLevel, BudgetPrefs, BudgetState } from '../shared/budgets'
 import type { AgentKind } from '../shared/types'
-import type { UsageSummary } from '../shared/usage'
+import { dayKey, type UsageSummary } from '../shared/usage'
 import type { RunHandle, RunOptions, RunResult } from './heats/runner'
 
 /** Starts one headless agent run. */
@@ -35,14 +35,6 @@ const LEDGER_DAYS = 14
 const USAGE_CACHE_MS = 60_000
 const LOOP_THRESHOLD = 3
 const MAX_REFUSED_OUTPUT_LINES = 20
-
-/** Local calendar day key, "YYYY-MM-DD". */
-function dayKey(ms: number): string {
-  const day = new Date(ms)
-  const month = String(day.getMonth() + 1).padStart(2, '0')
-  const date = String(day.getDate()).padStart(2, '0')
-  return `${day.getFullYear()}-${month}-${date}`
-}
 
 function agentRank(agent: AgentKind): number {
   const idx = AGENT_ORDER.indexOf(agent)
