@@ -1565,9 +1565,10 @@ export class Checkpoints {
   /**
    * Puts `item.to` in place of the current file, after re-checking that the file is still what we planned for.
    * Returns a conflict (the user's file is kept) or throws on an operational failure.
-   * Every change goes through `write`, which can refuse it by throwing first.
+   * Every change goes through `write`. The last check runs inside it, with nothing slow between the check and the change:
+   * a reason it returns means that the file was left alone.
    */
-  private async applyOne(ctx: Ctx, item: PlanItem, write: (change: () => void) => void): Promise<'applied' | { kept: string }> {
+  private async applyOne(ctx: Ctx, item: PlanItem, write: (change: () => string | null) => string | null): Promise<'applied' | { kept: string }> {
     const g = this.gate(ctx.root, ctx.base, item.file.path)
     if (!g.ok) {
       if (g.operational) throw new Error(g.reason)
@@ -1581,18 +1582,22 @@ export class Checkpoints {
       throw err
     }
     if (!entryMatches(cur, item.from)) return { kept: 'you edited it since' }
+    const checked = (change: () => void): string | null =>
+      write(() => {
+        const why = this.lastCheck(ctx, item.file.path, cur)
+        if (!why) change()
+        return why
+      })
 
     const to = item.to
     if (to.kind === 'absent') {
       if (cur.kind === 'absent') {
-        write(() => {})
+        write(() => null)
         return 'applied'
       }
       if (cur.kind === 'file' && (await this.openForWriting(g.abs))) return { kept: OPEN_WRITER }
-      const why = this.lastCheck(ctx, item.file.path, cur)
-      if (why) return { kept: why }
-      write(() => unlinkSync(g.abs))
-      return 'applied'
+      const why = checked(() => unlinkSync(g.abs))
+      return why ? { kept: why } : 'applied'
     }
     if (to.kind !== 'file' && to.kind !== 'symlink') return { kept: 'not touched: this is a folder or nested repository' }
     if (!item.extracted) throw new Error('no saved copy to restore from')
@@ -1619,10 +1624,9 @@ export class Checkpoints {
       // The target is raw bytes: never decode it.
       const target = readFileSync(item.extracted)
       if (cur.kind === 'absent') {
-        const why = this.lastCheck(ctx, item.file.path, cur)
-        if (why) return { kept: why }
         try {
-          write(() => symlinkSync(target as unknown as string, g.abs))
+          const why = checked(() => symlinkSync(target as unknown as string, g.abs))
+          if (why) return { kept: why }
         } catch (err) {
           if (errCode(err) === 'EEXIST') return { kept: 'you edited it since' }
           throw err
@@ -1633,9 +1637,8 @@ export class Checkpoints {
       symlinkSync(target as unknown as string, tmp)
       try {
         if (cur.kind === 'file' && (await this.openForWriting(g.abs))) return { kept: OPEN_WRITER }
-        const why = this.lastCheck(ctx, item.file.path, cur)
+        const why = checked(() => renameSync(tmp, g.abs))
         if (why) return { kept: why }
-        write(() => renameSync(tmp, g.abs))
       } finally {
         rmSync(tmp, { force: true })
       }
@@ -1653,12 +1656,11 @@ export class Checkpoints {
     try {
       if (EXEC_BITS_SUPPORTED) chmodSync(tmp, mode)
       if (cur.kind === 'file' && (await this.openForWriting(g.abs))) return { kept: OPEN_WRITER }
-      const why = this.lastCheck(ctx, item.file.path, cur)
-      if (why) return { kept: why }
       if (cur.kind === 'absent') {
         // A hard link is the only way to create the file complete and without ever replacing another one.
         try {
-          write(() => linkSync(tmp, g.abs))
+          const why = checked(() => linkSync(tmp, g.abs))
+          if (why) return { kept: why }
         } catch (err) {
           const code = errCode(err)
           if (code === 'EEXIST') return { kept: 'you edited it since' }
@@ -1667,7 +1669,10 @@ export class Checkpoints {
           }
           throw err
         }
-      } else write(() => renameSync(tmp, g.abs))
+      } else {
+        const why = checked(() => renameSync(tmp, g.abs))
+        if (why) return { kept: why }
+      }
     } finally {
       rmSync(tmp, { force: true })
     }
@@ -2004,19 +2009,22 @@ export class Checkpoints {
       for (const item of eligible) {
         try {
           const res = await this.applyOne(ctx, item, (change) => {
-            // The record comes first: a crash right after the write must still find it. Without it the file is not touched.
-            if (dir === 'rollback') record(item.file.path)
+            if (dir === 'redo') return change()
+            let written = false
             try {
-              change()
-            } catch (err) {
-              if (dir === 'rollback') {
+              // The record comes first: a crash right after the write must still find it. Without it the file is not touched.
+              record(item.file.path)
+              const why = change()
+              written = !why
+              return why
+            } finally {
+              if (!written) {
                 try {
                   record(item.file.path, true)
-                } catch (recordErr) {
-                  this.log('Could not take back the record of a refused rollback write', recordErr)
+                } catch (err) {
+                  this.log('Could not take back the record of a rollback write that did not happen', err)
                 }
               }
-              throw err
             }
           })
           if (res === 'applied') {

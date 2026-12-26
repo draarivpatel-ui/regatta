@@ -13,8 +13,10 @@ interface Ctl {
   fds: Map<number, string>
   /** Make the nth lstat of this exact path fail with EIO (1 based, counting from when it was set). */
   fault: { path: string; at: number; seen: number } | null
+  /** Runs once, right after something was appended to a file. */
+  afterAppend: (() => void) | null
 }
-const ctl = vi.hoisted(() => ({ events: [], fds: new Map(), fault: null }) as Ctl)
+const ctl = vi.hoisted(() => ({ events: [], fds: new Map(), fault: null, afterAppend: null }) as Ctl)
 
 vi.mock('node:fs', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs')>()
@@ -38,6 +40,12 @@ vi.mock('node:fs', async (importOriginal) => {
     renameSync: (a: string, b: string) => {
       c.events.push(`rename:${b}`)
       return real.renameSync(a, b)
+    },
+    appendFileSync: (...args: Parameters<typeof real.appendFileSync>) => {
+      real.appendFileSync(...args)
+      const then = c.afterAppend
+      c.afterAppend = null
+      then?.()
     },
     unlinkSync: (p: string) => {
       c.events.push(`unlink:${p}`)
@@ -92,6 +100,31 @@ describe('P1-4: the operation record is flushed, folder included, before any wor
     // The folder is synced again after the record is removed and after the history is replaced.
     const tail = ctl.events.slice(firstWorkspaceChange)
     expect(tail.filter((e) => e === `fsync:${shadow}`).length).toBeGreaterThanOrEqual(2)
+  })
+})
+
+describe('a save during a roll back', () => {
+  it.each([
+    ['an edited file', 'a.txt'],
+    ['a file the agent made', 'new.txt']
+  ])('is kept when it comes right after the record of the write (%s)', async (_name, file) => {
+    const { cwd, base, c } = setup({ 'a.txt': 'a original\n' })
+    const path = join(cwd, file)
+    await c.stepStart('s1', 'fake', cwd, 'edit')
+    writeFileSync(path, 'agent\n')
+    await c.stepEnd('s1')
+    const step = c.list('s1')[0]!
+    let recorded = ''
+    ctl.afterAppend = () => {
+      recorded = readFileSync(join(base, readdirSyncOne(base), 'op.applied'), 'utf8')
+      writeFileSync(path, 'user save\n')
+    }
+
+    const res = await c.rollback(step.id)
+
+    expect(recorded).toContain(file)
+    expect(res.files.find((f) => f.path === file)).toMatchObject({ action: 'kept', note: 'you edited it since' })
+    expect(readFileSync(path, 'utf8')).toBe('user save\n')
   })
 })
 
