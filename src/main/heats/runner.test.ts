@@ -762,3 +762,21 @@ it.each(['claude', 'codex'] as const)('counts a plain count of %s on stderr when
   expect(readings).toEqual([42])
   expect(result.tokens).toBe(42)
 })
+
+it('takes the count of the Codex stream over an earlier one on stderr', async () => {
+  const readings: number[] = []
+  const result = await runAgent({
+    agent: 'codex',
+    command: process.execPath,
+    baseArgs: ['-e', `console.error('tokens: 1000')
+      setTimeout(() => process.stdout.write(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 60, output_tokens: 40 } })), 100)`, '--'],
+    prompt: 'hello',
+    cwd: tmpdir(),
+    env: {},
+    allowCommands: false,
+    onActivity: () => {},
+    onTokens: (total) => readings.push(total)
+  }).done
+  expect(readings).toEqual([100])
+  expect(result.tokens).toBe(100)
+})

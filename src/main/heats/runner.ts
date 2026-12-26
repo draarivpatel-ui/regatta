@@ -287,8 +287,8 @@ export function runAgent(opts: RunOptions): RunHandle {
 
   let stopped = false
   let tokens: number | null = null
-  /** The JSON stream has given a count, which is better than one read from the diagnostics. */
-  let countedByStream = false
+  /** A plain count among the diagnostics, used at the end when the JSON stream gave none. */
+  let diagnosticTokens: number | null = null
   let child: ChildProcess | null = null
   let group: GroupSupervisor | null = null
   const pendingBash = new Map<string, string>()
@@ -316,7 +316,6 @@ export function runAgent(opts: RunOptions): RunHandle {
         if (parsed.commands && onCommand) {
           for (const cmd of parsed.commands) onCommand(cmd)
         }
-        if (parsed.tokens != null) countedByStream = true
         if (parsed.tokens != null && (parsed.final || parsed.tokens !== tokens)) {
           tokens = parsed.tokens
           onTokens(tokens, parsed.final ?? false)
@@ -333,7 +332,6 @@ export function runAgent(opts: RunOptions): RunHandle {
         if (parsed.command && onCommand) {
           onCommand(parsed.command)
         }
-        if (parsed.tokens != null) countedByStream = true
         if (parsed.tokens != null && parsed.tokens !== tokens) {
           tokens = parsed.tokens
           // `codex exec` runs one turn and counts it once, when the turn is over.
@@ -344,11 +342,8 @@ export function runAgent(opts: RunOptions): RunHandle {
 
       // These agents report commands only on their JSON stream, and usage too unless it gave none.
       if (agent === 'claude' || agent === 'codex') {
-        const only = countedByStream ? null : line.match(TOKENS_ONLY_REGEX)
-        if (only && Number(only[1]) !== tokens) {
-          tokens = Number(only[1])
-          onTokens(tokens)
-        }
+        const only = line.match(TOKENS_ONLY_REGEX)
+        if (only) diagnosticTokens = Number(only[1])
         const cleaned = cleanLine(line)
         if (cleaned) onActivity(cleaned)
         return
@@ -406,6 +401,11 @@ export function runAgent(opts: RunOptions): RunHandle {
     void group.done.then((code) => {
       if (stdoutBuffer) handleLine(stdoutBuffer, 'stdout')
       if (stderrBuffer) handleLine(stderrBuffer, 'stderr')
+      // Not earlier: a budget cannot take back a count that turns out to be too high.
+      if (tokens === null && diagnosticTokens !== null) {
+        tokens = diagnosticTokens
+        onTokens(tokens, true)
+      }
       resolve({ exitCode: code, durationMs: elapsed(), tokens, stopped, ...(group?.stuck ? { stuck: true } : {}) })
     })
   })
