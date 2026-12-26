@@ -3,16 +3,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { McpState } from '@shared/mcp'
 import { bridge } from '../../lib/bridge'
+import { cleanError } from '../../lib/format'
 import { Button } from '../../components/ui'
 import { Toggle } from './Toggle'
 import { SectionTitle } from './common'
 import { ConnectTabs } from './mcp/ConnectTabs'
 import { TokenRow } from './mcp/TokenRow'
-
-function cleanError(err: unknown): string {
-  const message = err instanceof Error ? err.message : String(err)
-  return message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
-}
 
 export function McpSection(): React.JSX.Element {
   const [state, setState] = useState<McpState | null>(null)

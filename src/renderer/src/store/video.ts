@@ -4,6 +4,7 @@
 import { create } from 'zustand'
 import type { NewVideo, PointNote, VideoProject } from '@shared/video'
 import { bridge } from '../lib/bridge'
+import { cleanError as message } from '../lib/format'
 
 /** The three tabs of the right column. */
 export type VideoTab = 'plan' | 'activity' | 'render'
@@ -48,12 +49,6 @@ interface VideoState {
 }
 
 let subscribed = false
-
-/** The bridge wraps main's throws in a long prefix; show the plain sentence. */
-function message(err: unknown): string {
-  const text = err instanceof Error ? err.message : String(err)
-  return text.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
-}
 
 function upsert(state: VideoState, video: VideoProject): Record<string, VideoProject> {
   return { ...state.videos, [video.id]: video }

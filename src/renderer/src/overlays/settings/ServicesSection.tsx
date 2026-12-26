@@ -5,14 +5,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import type { ServiceStatus } from '@shared/types'
 import { bridge } from '../../lib/bridge'
+import { clock } from '../../lib/format'
 import { Button } from '../../components/ui'
 import { ServiceRow } from './services/ServiceRow'
-
-/** "18:42" in local time, same style as the Usage section. */
-function clock(ms: number): string {
-  const d = new Date(ms)
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
 
 export function ServicesSection(): React.JSX.Element {
   const [rows, setRows] = useState<ServiceStatus[] | null>(null)

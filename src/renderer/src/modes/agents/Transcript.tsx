@@ -5,18 +5,12 @@ import type { Conversation, Teammate } from '@shared/chat'
 import { Wrench } from 'lucide-react'
 import { PixelAvatar } from './PixelAvatar'
 import { ApprovalCard } from './ApprovalCard'
+import { toolLabel } from '../../lib/format'
 import { StatusDot } from '../../components/marks'
 
 interface TranscriptProps {
   conversation: Conversation | null
   teammate: Teammate
-}
-
-function toolLabel(text: string): string {
-  if (text.startsWith('Edit ')) {
-    return `Edited ${text.slice(5)}`
-  }
-  return text
 }
 
 export function Transcript({

@@ -3,15 +3,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AGENT_TOOL_AGENTS, type AgentToolDraft, type AgentToolServer } from '@shared/agent-tools'
 import { bridge } from '../../lib/bridge'
+import { cleanError } from '../../lib/format'
 import { Button } from '../../components/ui'
 import { SectionTitle } from './common'
 import { ServerCard } from './agent-tools/ServerCard'
 import { ServerForm, type ServerFormValues } from './agent-tools/ServerForm'
-
-function cleanError(err: unknown): string {
-  const message = err instanceof Error ? err.message : String(err)
-  return message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
-}
 
 const EMPTY_FORM: ServerFormValues = {
   name: '',

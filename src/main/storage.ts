@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process'
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type { EmptyTrashResult, LeftoverWorktree, LicenseNotice, StorageItem, StorageReport } from '../shared/types'
-import { TRASH_DIR_NAME, TRASH_LOCK_REASON, emptyTrash, listTrash, sandboxGitArgs, trashOwnedWorktree, worktreeIdentity } from './heats/git-ops'
+import { TRASH_DIR_NAME, TRASH_LOCK_REASON, emptyTrash, listTrash, mapLimit, sandboxGitArgs, trashOwnedWorktree, worktreeIdentity } from './heats/git-ops'
 import { withRepoLock } from './heats/repo-lock'
 import { withoutRepoRouting } from './env'
 
@@ -152,19 +152,6 @@ async function isRealFolder(path: string): Promise<boolean> {
   } catch {
     return false
   }
-}
-
-/** Runs `task` over `items`, at most `limit` at a time, and keeps the order of the results. */
-async function mapLimit<T, R>(items: T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = new Array(items.length)
-  let next = 0
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    for (let i = next++; i < items.length; i = next++) {
-      results[i] = await task(items[i]!)
-    }
-  })
-  await Promise.all(workers)
-  return results
 }
 
 // Git.

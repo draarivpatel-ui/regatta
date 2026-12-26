@@ -275,7 +275,7 @@ describe('mcp bridge: the per-request protocol', () => {
   })
 
   it('refuses a missing header', async () => {
-    const { call, port, token } = await running()
+    const { port, token } = await running()
     const reply = await send(port, {
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, 'mcp-method': 'tools/list' },
       body: modernMessage('tools/list')

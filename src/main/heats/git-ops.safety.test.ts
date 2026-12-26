@@ -28,7 +28,6 @@ import {
   safeRefName,
   provideModules,
   readModulesClone,
-  readSetupLink,
   removeOwnedWorktree,
   sameWorktree,
   setGitOpsHooksSandbox,
@@ -685,13 +684,6 @@ describe('a node_modules the project tracks itself', () => {
     expect(sh(['show', 'HEAD:node_modules'], path)).toBe('README.md')
   }, 30000)
 })
-
-async function kept(record: OwnedWorktree, reasonPart: string): Promise<void> {
-  const result = await removeOwnedWorktree(record)
-  expect(result.status).toBe('kept')
-  expect(result.reason).toContain(reasonPart)
-  expect(existsSync(record.path)).toBe(true)
-}
 
 /** A fingerprint of a whole folder: names, file contents and link targets. */
 function treeHash(root: string): string {

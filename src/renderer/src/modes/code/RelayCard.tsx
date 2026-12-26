@@ -5,7 +5,7 @@ import { formatResetTime } from '@shared/reset-time'
 import type { SessionInfo } from '@shared/types'
 import { useSessions } from '../../store/sessions'
 import { AgentBadge } from '../../components/marks'
-import { Button, IconButton, MenuItem, MenuLabel, cx } from '../../components/ui'
+import { Button, IconButton, MenuItem, MenuLabel } from '../../components/ui'
 import { bridge } from '../../lib/bridge'
 
 /**

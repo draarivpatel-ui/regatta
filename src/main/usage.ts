@@ -7,7 +7,7 @@ import { join, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { AGENT_ORDER } from '../shared/agents'
 import type { AgentKind, SessionInfo } from '../shared/types'
-import type { AgentUsage, LiveLimits, UsageSummary } from '../shared/usage'
+import { DAILY_DAYS, dayKey, recentDays, type AgentUsage, type LiveLimits, type UsageSummary } from '../shared/usage'
 
 export interface UsageDeps {
   /** Sessions Regatta started (Claude sessions carry transcriptPath). */
@@ -18,9 +18,6 @@ export interface UsageDeps {
   codexHomes?: () => string[]
   now?: () => number
 }
-
-/** How many days the daily chart holds, oldest first. */
-const DAILY_DAYS = 14
 
 /** A reset time below this many seconds since 1970 is seconds, not milliseconds. */
 const SECONDS_CEILING = 1e11
@@ -60,26 +57,6 @@ function epochMs(value: unknown): number | null {
     if (Number.isFinite(parsed)) return parsed
   }
   return null
-}
-
-/** Local calendar day key, "YYYY-MM-DD". */
-function dayKey(ms: number): string {
-  const day = new Date(ms)
-  const month = String(day.getMonth() + 1).padStart(2, '0')
-  const date = String(day.getDate()).padStart(2, '0')
-  return `${day.getFullYear()}-${month}-${date}`
-}
-
-/** Day keys for the last `count` days ending today, oldest first. Steps a day at a time. */
-function recentDays(now: number, count: number): string[] {
-  const cursor = new Date(now)
-  cursor.setHours(0, 0, 0, 0)
-  const keys = [dayKey(cursor.getTime())]
-  for (let i = 1; i < count; i += 1) {
-    cursor.setDate(cursor.getDate() - 1)
-    keys.unshift(dayKey(cursor.getTime()))
-  }
-  return keys
 }
 
 function addTokens(days: Map<string, number>, key: string, tokens: number): void {

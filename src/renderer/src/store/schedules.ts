@@ -3,6 +3,7 @@
 import { create } from 'zustand'
 import type { NewSchedule, Schedule } from '@shared/schedules'
 import { bridge } from '../lib/bridge'
+import { cleanError as message } from '../lib/format'
 
 interface SchedulesState {
   schedules: Schedule[]
@@ -16,11 +17,6 @@ interface SchedulesState {
 }
 
 let subscribed = false
-
-function message(err: unknown): string {
-  const text = err instanceof Error ? err.message : String(err)
-  return text.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
-}
 
 function ensureSubscribed(): void {
   if (subscribed) return

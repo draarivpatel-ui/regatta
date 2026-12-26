@@ -1,26 +1,15 @@
 // Settings > Usage > Daily budgets: a token budget per agent.
 
 import { useEffect, useMemo, useState } from 'react'
-import { AGENTS, AGENT_ORDER } from '@shared/agents'
+import { AGENTS, agentOrder } from '@shared/agents'
 import type { BudgetLevel, BudgetPrefs, BudgetState } from '@shared/budgets'
 import type { AgentKind, DetectedAgent } from '@shared/types'
 import type { AgentUsage, UsageSummary } from '@shared/usage'
 import { bridge } from '../../../lib/bridge'
+import { formatTokens } from '../../../lib/format'
 import { useSessions } from '../../../store/sessions'
 import { AgentBadge } from '../../../components/marks'
 import { cx } from '../../../components/ui'
-
-/** "0", "942", "4.1k", "86.3k", "1.2m". */
-function formatTokens(tokens: number): string {
-  if (tokens < 1000) return String(Math.round(tokens))
-  if (tokens < 1_000_000) return `${(tokens / 1000).toFixed(1)}k`
-  return `${(tokens / 1_000_000).toFixed(1)}m`
-}
-
-function agentOrder(kind: AgentKind): number {
-  const index = AGENT_ORDER.indexOf(kind)
-  return index === -1 ? AGENT_ORDER.length : index
-}
 
 function levelBadge(level: BudgetLevel | null): { text: string; className: string } {
   if (level === 'over') {

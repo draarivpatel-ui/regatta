@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import type { Skill, Teammate } from '../../shared/chat'
-import { REASONING_LEVELS } from '../../shared/chat'
 import { chatArgs, teammateInstructions } from './args'
 
 describe('chatArgs', () => {

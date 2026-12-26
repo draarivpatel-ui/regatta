@@ -421,7 +421,3 @@ describe('ignoredCollisions', () => {
     expect(isCaseInsensitive(join(dir, 'nowhere'))).toBe(false)
   })
 })
-
-function readFile(path: string): string {
-  return execFileSync('/bin/cat', [path], { encoding: 'utf8' })
-}
