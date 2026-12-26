@@ -855,7 +855,7 @@ export async function deleteOwnedBranch(
     if (err instanceof HooksSandboxError) return keep(`Branch ${name} was kept: ${err.message}.`)
     return { deleted: false, reason: null }
   }
-  if (expectedSha !== null && tip !== expectedSha) return keep(`Branch ${name} was kept: it has commits Regatta did not make or test.`)
+  if (expectedSha !== null && tip !== expectedSha) return keep(`Branch ${name} was kept: it no longer points to the recorded commit.`)
   if (await branchCheckedOut(root, name)) return keep(`Branch ${name} was kept: it is checked out in a worktree.`)
 
   let other = null
