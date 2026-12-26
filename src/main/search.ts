@@ -201,6 +201,8 @@ function searchNode(root: string, query: SearchQuery): SearchResult {
     }
     const path = posix(relative(root, full))
     const lines = text.split(/\r?\n/)
+    // A final newline ends the last line; what follows it is not another one.
+    if (lines[lines.length - 1] === '') lines.pop()
     for (let i = 0; i < lines.length; i++) {
       const column = firstMatchColumn(lines[i] ?? '', query, re)
       if (column == null) continue

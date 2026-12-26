@@ -98,6 +98,31 @@ describe('runSearch: node fallback', () => {
     expect(result.matches[0]?.path).toBe('text.txt')
   })
 
+  it.each([
+    ['an empty file', '', []],
+    ['a final newline', 'one\n', []],
+    ['a blank last line', 'one\n\n', [2]],
+    ['only a newline', '\n', [1]],
+    ['a blank line and no final newline', 'one\n\ntwo', [2]]
+  ])('finds only real blank lines in %s', async (_name, text, lines) => {
+    for (const content of [text, text.replaceAll('\n', '\r\n')]) {
+      const root = makeRoot()
+      writeFileSync(join(root, 'one.txt'), content)
+      const result = await runSearch(root, { text: '^$', regex: true, limit: 1 }, noRgEnv)
+      expect(result.engine).toBe('node')
+      expect(result.matches.map((m) => m.line)).toEqual(lines)
+      expect(result.truncated).toBe(false)
+    }
+  })
+
+  it('finds the last line of a file with and without a final newline', async () => {
+    const root = makeRoot()
+    writeFileSync(join(root, 'a.txt'), 'one\ntwo')
+    writeFileSync(join(root, 'b.txt'), 'one\ntwo\n')
+    const result = await runSearch(root, { text: 'two' }, noRgEnv)
+    expect(result.matches.map((m) => [m.path, m.line])).toEqual([['a.txt', 2], ['b.txt', 2]])
+  })
+
   it('returns no matches for an empty query', async () => {
     const root = makeRoot()
     writeFileSync(join(root, 'a.txt'), 'needle\n')
