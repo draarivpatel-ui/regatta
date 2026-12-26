@@ -7,14 +7,10 @@ import { DICTATION_MAX_MS } from '@shared/dictation'
 import { bridge } from '../lib/bridge'
 import { recordAudio, type ActiveRecording } from '../dictation/recorder'
 import { MIC_OPEN_TIMEOUT_MS, MIC_OPEN_TIMEOUT_MESSAGE } from '../dictation/controller'
+import { formatElapsed } from '../lib/format'
 import { Button } from '../components/ui'
 
 type PillState = 'idle' | 'permission' | 'listening' | 'transcribing' | 'added' | 'cancelled' | 'error'
-
-function formatElapsed(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000))
-  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
-}
 
 export function AnywherePill(): React.JSX.Element | null {
   const [state, setState] = useState<PillState>('idle')

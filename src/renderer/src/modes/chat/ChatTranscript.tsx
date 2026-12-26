@@ -4,16 +4,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Conversation } from '@shared/chat'
 import { Wrench } from 'lucide-react'
+import { toolLabel } from '../../lib/format'
 import { StatusDot } from '../../components/marks'
 import { AssistantText } from '../../panels/thread/AssistantText'
 import { ChatWriteRequest } from './ChatWriteRequest'
-
-function toolLabel(text: string): string {
-  if (text.startsWith('Edit ')) {
-    return `Edited ${text.slice(5)}`
-  }
-  return text
-}
 
 export function ChatTranscript({
   conversation,

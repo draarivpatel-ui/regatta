@@ -128,3 +128,8 @@ export const AGENT_ORDER: AgentKind[] = [
   'aider',
   'shell'
 ]
+
+export function agentOrder(kind: AgentKind): number {
+  const index = AGENT_ORDER.indexOf(kind)
+  return index === -1 ? AGENT_ORDER.length : index
+}

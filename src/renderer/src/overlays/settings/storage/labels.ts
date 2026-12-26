@@ -18,12 +18,6 @@ export function storageBytesLabel(bytes: number | null): string {
   return formatBytes(bytes)
 }
 
-/** "18:40" in local time. */
-export function clock(ms: number): string {
-  const d = new Date(ms)
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
-
 /** "changed 3 days ago", "changed today", "changed just now", or "no change recorded". */
 export function changedLabel(at: number | null, now: number): string {
   if (at === null) return 'no change recorded'

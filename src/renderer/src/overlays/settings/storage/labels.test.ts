@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { bytesLabel, changedLabel, clock, movedLabel, removalResult, removeCommand, storageBytesLabel, upToBytesLabel } from './labels'
+import { clock } from '../../../lib/format'
+import { bytesLabel, changedLabel, movedLabel, removalResult, removeCommand, storageBytesLabel, upToBytesLabel } from './labels'
 
 describe('removeCommand', () => {
   it('builds the plain command', () => {
