@@ -36,7 +36,7 @@ export function StageNotice({
     >
       {icon}
       <p className="text-[13px] font-medium text-fg">{notice.title}</p>
-      {notice.line && <p className="max-w-[320px] text-[12px] leading-relaxed text-muted">{notice.line}</p>}
+      {notice.line && <p className="max-w-[320px] [overflow-wrap:anywhere] text-[12px] leading-relaxed text-muted">{notice.line}</p>}
       {notice.action === 'activity' && (
         <Button variant="subtle" size="sm" className="mt-1" data-testid="video-stage-activity" onClick={onActivity}>
           See what happened

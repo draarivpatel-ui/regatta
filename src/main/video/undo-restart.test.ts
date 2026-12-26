@@ -1,0 +1,279 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
+import { afterEach, expect, it, vi } from 'vitest'
+import { noticeFor } from '../../renderer/src/modes/video/notice'
+import { VideoEngine } from './engine'
+import { listSnapshots, recoverUndo, restoreSnapshot, snapshotFolder, trimSnapshots } from './store'
+
+// Keep the real disk state at the selected boundary. A dead process cannot run its catch or finally writes.
+let stopped = false
+let stopAfter: (from: string, to: string) => boolean = () => false
+let before: (from: string, to: string) => void = () => {}
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>()
+  const guard = <Args extends unknown[]>(fn: (...args: Args) => unknown) => (...args: Args) => {
+    if (stopped) throw new Error('stopped')
+    before(String(args[0]), String(args[1]))
+    const result = fn(...args)
+    if (stopAfter(String(args[0]), String(args[1]))) {
+      stopped = true
+      throw new Error('stopped')
+    }
+    return result
+  }
+  return {
+    ...fs, renameSync: guard(fs.renameSync), linkSync: guard(fs.linkSync), unlinkSync: guard(fs.unlinkSync),
+    rmSync: guard(fs.rmSync), writeFileSync: guard(fs.writeFileSync), copyFileSync: guard(fs.copyFileSync)
+  }
+})
+
+let dataDir: string
+afterEach(() => {
+  stopped = false
+  stopAfter = () => false
+  before = () => {}
+  rmSync(dataDir, { recursive: true, force: true })
+})
+
+function video() {
+  dataDir = mkdtempSync(join(tmpdir(), 'rg-undo-restart-'))
+  const folder = join(dataDir, 'videos', 'clip')
+  const history = join(folder, '.history')
+  mkdirSync(join(folder, 'assets'), { recursive: true })
+  writeFileSync(join(folder, 'video.json'), JSON.stringify({
+    id: 'clip', title: 'Clip', aspect: '16:9', agent: 'fake', status: 'ready', duration: 8,
+    scenes: [{ id: 'opening' }]
+  }))
+  const index = join(folder, 'index.html')
+  const logo = join(folder, 'assets', 'logo')
+  writeFileSync(index, 'old')
+  writeFileSync(logo, 'old logo')
+  writeFileSync(join(folder, 'old.txt'), 'only in the snapshot')
+  snapshotFolder(folder, '1')
+  rmSync(join(folder, 'old.txt'))
+  writeFileSync(index, 'current')
+  writeFileSync(logo, 'current logo')
+  writeFileSync(join(folder, 'new.txt'), 'only in the video')
+  const restart = () => new VideoEngine({
+    dataDir, resourcesDir: dataDir, root: () => '', env: () => ({}), agents: () => [],
+    emit: () => {}, emitRemoved: () => {},
+    run: () => { throw new Error('Unexpected agent turn') },
+    spawnRender: () => { throw new Error('Unexpected render') }
+  })
+  const undo = () => restoreSnapshot(folder, '1')
+  const scratch = () => join(history, readdirSync(history).find((name) => name.startsWith('.restore-'))!)
+  return { folder, history, index, logo, restart, undo, scratch }
+}
+
+function interrupt(run: () => unknown, at: typeof stopAfter): void {
+  stopAfter = at
+  try { run() } catch { /* The process stopped. */ }
+  expect(stopped).toBe(true)
+  stopped = false
+  stopAfter = () => false
+}
+
+it.each([1, 2, 3])('puts the current video back after moving original %i', (step) => {
+  const { folder, index, logo, restart, undo } = video()
+  interrupt(undo, (_, to) => basename(dirname(to)) === 'previous' && --step === 0)
+  restart()
+  expect(readFileSync(index, 'utf8')).toBe('current')
+  expect(readFileSync(logo, 'utf8')).toBe('current logo')
+  expect(readFileSync(join(folder, 'new.txt'), 'utf8')).toBe('only in the video')
+  expect(existsSync(join(folder, 'old.txt'))).toBe(false)
+  expect(listSnapshots(folder)).toEqual(['1'])
+  writeFileSync(index, 'later')
+  expect(restart().list()[0]?.canUndo).toBe(true)
+  expect(readFileSync(index, 'utf8')).toBe('later')
+})
+
+const committed = (_: string, to: string) => basename(to) === 'used'
+const published = (_: string, to: string) => basename(to).startsWith('.restore-')
+const originalsMoved = (_: string, to: string) => basename(to) === 'new.txt' && basename(dirname(to)) === 'previous'
+
+it.each(['copy', 'journal', 'publish'])('does not touch live files after a stop at %s', (step) => {
+  const { restart, undo, index, history } = video()
+  interrupt(undo, (from, to) => {
+    if (step === 'copy') return basename(dirname(to)) === 'staged'
+    if (step === 'journal') return basename(from) === 'op.json'
+    return published(from, to)
+  })
+  const pending = readdirSync(history).filter((name) => name.startsWith('.pending-'))
+  expect(restart().list()[0]?.canUndo).toBe(true)
+  expect(readFileSync(index, 'utf8')).toBe('current')
+  for (const name of pending) expect(existsSync(join(history, name))).toBe(true)
+})
+
+it.each(['decision', 'assets', 'index.html', 'old.txt', 'unlink', 'retire'])('finishes Undo once after a stop at %s', (step) => {
+  const { folder, index, logo, restart, undo } = video()
+  interrupt(undo, (from, to) => {
+    if (step === 'decision') return committed(from, to)
+    if (step === 'retire') return basename(to).startsWith('.recovered-')
+    if (step === 'unlink') return basename(from) === 'index.html' && to === 'undefined'
+    return dirname(to) === folder && basename(to) === step
+  })
+  expect(restart().list()[0]?.canUndo).toBe(false)
+  expect(readFileSync(index, 'utf8')).toBe('old')
+  expect(readFileSync(logo, 'utf8')).toBe('old logo')
+  expect(readFileSync(join(folder, 'old.txt'), 'utf8')).toBe('only in the snapshot')
+  expect(existsSync(join(folder, 'new.txt'))).toBe(false)
+  expect(listSnapshots(folder)).toEqual([])
+  writeFileSync(index, 'later')
+  restart()
+  expect(readFileSync(index, 'utf8')).toBe('later')
+})
+
+it.each([originalsMoved, committed])('can stop again during recovery from %s', (boundary) => {
+  const { folder, index, logo, restart, undo } = video()
+  interrupt(undo, boundary)
+  interrupt(restart, (_, to) => to === index)
+  const expected = boundary === committed ? 'old' : 'current'
+  restart()
+  expect(readFileSync(index, 'utf8')).toBe(expected)
+  expect(readFileSync(logo, 'utf8')).toBe(`${expected} logo`)
+  expect(listSnapshots(folder)).toEqual(boundary === committed ? [] : ['1'])
+})
+
+it.each(['retract', 'reverse decision', 'put back'])('recovers a stop during error handling at %s', (step) => {
+  const { folder, index, logo, restart, undo } = video()
+  let reversing = false
+  before = (_, to) => {
+    if (to === join(folder, 'old.txt') && !reversing) {
+      reversing = true
+      throw new Error('ENOSPC')
+    }
+  }
+  interrupt(undo, (from, to) => {
+    if (!reversing) return false
+    if (step === 'retract') return basename(dirname(to)) === 'staged'
+    if (step === 'reverse decision') return basename(from) === 'used'
+    return to === index
+  })
+  const expected = step === 'retract' ? 'old' : 'current'
+  expect(restart().list()[0]?.undoWarning).toBeUndefined()
+  expect(readFileSync(index, 'utf8')).toBe(expected)
+  expect(readFileSync(logo, 'utf8')).toBe(`${expected} logo`)
+  expect(listSnapshots(folder)).toEqual(step === 'retract' ? [] : ['1'])
+})
+
+it('does not overwrite a file created between the recovery scan and the write', () => {
+  const { index, restart, undo, scratch } = video()
+  interrupt(undo, committed)
+  before = (_, to) => {
+    if (to === index) writeFileSync(index, 'newer')
+  }
+  expect(restart().list()[0]?.undoWarning).toContain(scratch())
+  expect(readFileSync(index, 'utf8')).toBe('newer')
+  expect(readFileSync(join(scratch(), 'staged', 'index.html'), 'utf8')).toBe('old')
+})
+
+it('does not reuse passing checks for the old video after the engine commits Undo', async () => {
+  const { restart, index } = video()
+  const engine = restart()
+  stopAfter = committed
+  await expect(engine.undo('clip')).rejects.toThrow()
+  expect(stopped).toBe(true)
+  stopped = false
+  stopAfter = () => false
+  const loaded = restart().list()[0]!
+  expect(loaded.status).toBe('failed')
+  expect(loaded.duration).toBeNull()
+  expect(loaded.undoWarning).toBeUndefined()
+  expect(readFileSync(index, 'utf8')).toBe('old')
+})
+
+it.each(['new file', 'same name', 'nested edit', 'link', 'second swap', 'bad journal', 'lost snapshot'])(
+  'keeps every file and shows the location for %s', async (problem) => {
+    const { folder, index, logo, restart, undo, history, scratch } = video()
+    interrupt(undo, problem === 'nested edit' ? (_, to) => to === join(folder, 'assets') : originalsMoved)
+    const dir = scratch()
+    const original = join(dir, 'previous', 'index.html')
+    const extra = join(folder, 'my-notes')
+    switch (problem) {
+      case 'new file': writeFileSync(extra, 'new'); break
+      case 'same name': writeFileSync(index, 'newer'); break
+      case 'nested edit': writeFileSync(logo, 'new logo'); break
+      case 'link': symlinkSync(join(folder, 'absent'), index); break
+      case 'second swap': mkdirSync(join(history, '.restore-other')); break
+      case 'bad journal': writeFileSync(join(dir, 'op.json'), '{'); break
+      case 'lost snapshot': renameSync(join(history, '1'), join(history, '2')); break
+    }
+    const engine = restart()
+    const project = engine.list()[0]!
+    expect(project.status).toBe('failed')
+    expect(project.canUndo).toBe(false)
+    expect(project.duration).toBeNull()
+    const notice = noticeFor(project, false, 'ready')
+    expect(notice?.title).toBe('Undo needs attention')
+    expect(notice?.line).toContain(problem === 'second swap' ? history : dir)
+    await expect(engine.savePlan('clip', 'unsafe', false)).rejects.toThrow(history)
+    await expect(engine.undo('clip')).rejects.toThrow(history)
+    expect(readFileSync(original, 'utf8')).toBe('current')
+    if (problem === 'new file') expect(readFileSync(extra, 'utf8')).toBe('new')
+    if (problem === 'same name') expect(readFileSync(index, 'utf8')).toBe('newer')
+    if (problem === 'nested edit') expect(readFileSync(logo, 'utf8')).toBe('new logo')
+    expect(existsSync(join(folder, 'new.txt'))).toBe(false)
+  }
+)
+
+it('keeps legacy and pending folders even when history is trimmed', () => {
+  const { folder, history, restart } = video()
+  const legacy = join(history, '.restore-old', 'previous')
+  const pending = join(history, '.pending-old')
+  for (const dir of [legacy, pending]) {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'notes'), 'mine')
+  }
+  trimSnapshots(folder, 0)
+  expect(restart().list()[0]?.undoWarning).toContain(dirname(legacy))
+  for (const dir of [legacy, pending]) expect(readFileSync(join(dir, 'notes'), 'utf8')).toBe('mine')
+})
+
+it('leaves the original video and snapshot alone if the journal cannot be written', () => {
+  const { folder, history, index, undo } = video()
+  before = (file) => { if (basename(file) === 'op.json') throw new Error('ENOSPC') }
+  expect(undo).toThrow('ENOSPC')
+  expect(readFileSync(index, 'utf8')).toBe('current')
+  expect(readdirSync(history)).toEqual(['1'])
+  expect(listSnapshots(folder)).toEqual(['1'])
+})
+
+it('never cleans up another folder that took the old staging name', () => {
+  const { undo, index } = video()
+  let pending = ''
+  before = (from, to) => {
+    if (published(from, to)) pending = from
+    if (committed(from, to)) {
+      mkdirSync(pending)
+      writeFileSync(join(pending, 'notes'), 'mine')
+      throw new Error('EIO')
+    }
+  }
+  expect(undo).toThrow('EIO')
+  expect(readFileSync(join(pending, 'notes'), 'utf8')).toBe('mine')
+  expect(readFileSync(index, 'utf8')).toBe('current')
+})
+
+it.each(['EROFS', 'ENOSPC'])('retries after a recovery write failed with %s', (code) => {
+  const { restart, undo, index, scratch } = video()
+  interrupt(undo, originalsMoved)
+  before = (_, to) => { if (to === index) throw new Error(code) }
+  expect(restart().list()[0]?.undoWarning).toContain(scratch())
+  expect(readFileSync(join(scratch(), 'previous', 'index.html'), 'utf8')).toBe('current')
+  before = () => {}
+  expect(restart().list()[0]?.canUndo).toBe(true)
+  expect(readFileSync(index, 'utf8')).toBe('current')
+})
+
+it('does not recreate a missing video or follow a replacement history link', () => {
+  const { folder, history, undo, restart } = video()
+  interrupt(undo, originalsMoved)
+  const moved = join(dataDir, 'moved')
+  renameSync(history, moved)
+  symlinkSync(moved, history)
+  expect(restart().list()[0]?.undoWarning).toContain(history)
+  renameSync(folder, join(dataDir, 'gone'))
+  expect(recoverUndo(folder)).toContain(folder)
+  expect(existsSync(folder)).toBe(false)
+})

@@ -1,0 +1,224 @@
+// A Video Undo has one decision point. While the snapshot is numbered, put the originals
+// back. Once it has moved to "used", finish putting the staged files in the video instead.
+
+import { createHash } from 'node:crypto'
+import {
+  closeSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync,
+  renameSync, rmSync, unlinkSync, writeFileSync
+} from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+
+interface Journal {
+  v: 1
+  name: string
+  roots: string
+  snapshot: string
+  before: string
+  after: string
+}
+
+export class UndoRecoveryError extends Error {
+  constructor(location: string, cause?: unknown) {
+    super(`Undo could not finish safely, so check the video files in ${location}`, { cause })
+  }
+}
+
+function check(ok: boolean): void {
+  if (!ok) throw new Error('The video files have changed.')
+}
+
+function syncDir(dir: string): void {
+  const fd = openSync(dir, 'r')
+  try {
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function directory(path: string): string {
+  const stat = lstatSync(path, { bigint: true })
+  check(stat.isDirectory())
+  return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`
+}
+
+// Renames change ctime. Compare identity, size, mode and modification time instead,
+// including children so an edit inside assets/ counts too. Never follow a link.
+function stamp(path: string): string {
+  const stat = lstatSync(path, { bigint: true })
+  check(stat.isDirectory() || stat.isFile())
+  const hash = createHash('sha256')
+  hash.update(`${stat.dev}:${stat.ino}:${stat.birthtimeNs}:${stat.mode}:${stat.size}:${stat.mtimeNs}`)
+  if (stat.isDirectory()) hash.update(inventory(path))
+  return hash.digest('hex')
+}
+
+function names(dir: string, skip?: ReadonlySet<string>): string[] {
+  return readdirSync(dir).filter((name) => !skip?.has(name)).sort()
+}
+
+// During either half of the swap one tree is split across two folders. A file can be in
+// both only if the process stopped between making a hard link and removing its old name.
+function inventory(dir: string, live?: string, skip?: ReadonlySet<string>): string {
+  const entries = new Map<string, string>()
+  for (const name of names(dir, skip)) entries.set(name, stamp(join(dir, name)))
+  if (live) {
+    for (const name of names(live, skip)) {
+      const id = stamp(join(live, name))
+      check(!entries.has(name) || entries.get(name) === id)
+      entries.set(name, id)
+    }
+  }
+  return JSON.stringify([...entries.keys()].sort().map((name) => [name, entries.get(name)]))
+}
+
+function absent(path: string): boolean {
+  return !lstatSync(path, { throwIfNoEntry: false })
+}
+
+// Never rename a regular file over a name that may have been taken since the scan.
+function put(from: string, to: string, own: boolean): void {
+  const src = lstatSync(from, { bigint: true })
+  if (src.isDirectory()) {
+    check(absent(to))
+    renameSync(from, to)
+  } else {
+    check(src.isFile())
+    const dest = lstatSync(to, { bigint: true, throwIfNoEntry: false })
+    if (dest) check(dest.dev === src.dev && dest.ino === src.ino)
+    else linkSync(from, to)
+    // On restart leave the spare link with the record. Recovery never unlinks a file.
+    if (own) unlinkSync(from)
+  }
+}
+
+function paths(folder: string, scratch: string, name: string) {
+  const history = dirname(scratch)
+  const previous = join(scratch, 'previous')
+  const staged = join(scratch, 'staged')
+  const roots = [folder, history, scratch, previous, staged].map(directory).join('/')
+  return { roots, previous, staged, source: join(history, name), used: join(scratch, 'used') }
+}
+
+function verify(folder: string, scratch: string, journal: Journal, skip: ReadonlySet<string>) {
+  check(journal.v === 1 && typeof journal.name === 'string' && /^\d+$/.test(journal.name))
+  const p = paths(folder, scratch, journal.name)
+  check(p.roots === journal.roots)
+  const installing = !absent(p.used)
+  check(absent(p.source) === installing)
+  check(stamp(installing ? p.used : p.source) === journal.snapshot)
+  const expected = ['op.json', 'previous', 'staged']
+  if (installing) expected.push('used')
+  check(JSON.stringify(names(scratch)) === JSON.stringify(expected))
+  for (const dir of [p.previous, p.staged]) check(names(dir).every((name) => !skip.has(name)))
+  check(inventory(p.previous, installing ? undefined : folder, skip) === journal.before)
+  check(inventory(p.staged, installing ? folder : undefined, skip) === journal.after)
+  return { ...p, installing }
+}
+
+// Retire the whole record atomically. Only the process that started the swap may clean
+// up its own scratch. After a restart, keep the spare copies out of numbered history.
+function retire(folder: string, scratch: string, own: boolean): void {
+  const history = dirname(scratch)
+  const done = join(history, `.recovered-${basename(scratch).slice('.restore-'.length)}`)
+  syncDir(folder)
+  syncDir(scratch)
+  check(absent(done))
+  renameSync(scratch, done)
+  try {
+    syncDir(history)
+    if (own) rmSync(done, { recursive: true, force: true })
+  } catch {
+    // Already retired. A later startup must not clean up by prefix.
+  }
+}
+
+function finish(folder: string, scratch: string, journal: Journal, skip: ReadonlySet<string>, own: boolean): void {
+  const { installing, staged, previous } = verify(folder, scratch, journal, skip)
+  const from = installing ? staged : previous
+  let failed = false
+  for (const name of names(from)) {
+    try {
+      put(join(from, name), join(folder, name), own)
+    } catch (err) {
+      if (installing && own) throw err
+      failed = true // Still put back the other originals if one file is busy.
+    }
+  }
+  check(!failed)
+  syncDir(from)
+  verify(folder, scratch, journal, skip)
+  check(inventory(folder, undefined, skip) === (installing ? journal.after : journal.before))
+  retire(folder, scratch, own)
+}
+
+export function recoverSwap(folder: string, history: string, skip: ReadonlySet<string>): void {
+  let location = history
+  try {
+    directory(folder)
+    if (absent(history)) return
+    directory(history)
+    const swaps = names(history).filter((name) => name.startsWith('.restore-'))
+    if (!swaps.length) return
+    check(swaps.length === 1)
+    const scratch = join(history, swaps[0]!)
+    location = scratch
+    directory(scratch)
+    const file = join(scratch, 'op.json')
+    check(lstatSync(file).isFile())
+    const journal = JSON.parse(readFileSync(file, 'utf8')) as Journal
+    finish(folder, scratch, journal, skip, false)
+  } catch (err) {
+    throw new UndoRecoveryError(location, err)
+  }
+}
+
+export function swapSnapshot(folder: string, source: string, pending: string, skip: ReadonlySet<string>): void {
+  const history = dirname(source)
+  const scratch = join(history, `.restore-${basename(pending).slice('.pending-'.length)}`)
+  const name = basename(source)
+  mkdirSync(join(pending, 'previous'))
+  const journal: Journal = {
+    v: 1, name, roots: paths(folder, pending, name).roots, snapshot: stamp(source),
+    before: inventory(folder, undefined, skip), after: inventory(join(pending, 'staged'))
+  }
+  // Publish the prepared folder and its flushed journal together, before the first live move.
+  writeFileSync(join(pending, 'op.json'), JSON.stringify(journal), { flag: 'wx', flush: true })
+  syncDir(pending)
+  check(absent(scratch))
+  renameSync(pending, scratch)
+  const previous = join(scratch, 'previous')
+  try {
+    const { used } = paths(folder, scratch, name)
+    syncDir(history)
+    for (const file of names(folder, skip)) {
+      check(absent(join(previous, file)))
+      renameSync(join(folder, file), join(previous, file))
+    }
+    syncDir(previous)
+    syncDir(folder)
+    check(absent(used))
+    renameSync(source, used)
+    syncDir(scratch)
+    syncDir(history)
+    finish(folder, scratch, journal, skip, true)
+  } catch (err) {
+    // A caught I/O error, unlike a crash, can still give Undo back to the user. Reverse
+    // the decision only after every installed entry is safely back in staging.
+    try {
+      const { installing, staged, used } = verify(folder, scratch, journal, skip)
+      if (installing) {
+        for (const file of names(folder, skip)) {
+          check(absent(join(staged, file)))
+          renameSync(join(folder, file), join(staged, file))
+        }
+        check(absent(source))
+        renameSync(used, source)
+      }
+      finish(folder, scratch, journal, skip, true)
+    } catch {
+      throw new UndoRecoveryError(previous, err)
+    }
+    throw err
+  }
+}
