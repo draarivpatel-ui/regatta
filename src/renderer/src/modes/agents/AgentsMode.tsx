@@ -78,6 +78,7 @@ export function AgentsMode(): React.JSX.Element {
     currentChats.find((c) => c.id === selectedChatId) ??
     currentChats[currentChats.length - 1] ??
     null
+  const draftId = activeChat?.id ?? `crew:${selectedTeammateId}`
 
   const handleNewChat = async (): Promise<void> => {
     if (!selectedTeammate) return
@@ -109,6 +110,8 @@ export function AgentsMode(): React.JSX.Element {
     }
     if (chatId) {
       await send(chatId, text, 'read')
+    } else {
+      useChat.getState().keepUnsent(draftId, text)
     }
   }
 
@@ -340,6 +343,7 @@ export function AgentsMode(): React.JSX.Element {
 
             {/* Composer */}
             <Composer
+              chatId={draftId}
               teammate={selectedTeammate}
               isRunning={activeChat?.status === 'running'}
               onSend={handleSend}

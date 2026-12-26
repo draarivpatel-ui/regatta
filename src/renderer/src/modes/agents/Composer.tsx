@@ -2,13 +2,15 @@
 // Placeholder "Ask <name>…", input with data-testid="crew-input",
 // and "<Agent name> · reads first, asks before editing" under the input.
 
-import { useState, type KeyboardEvent } from 'react'
+import type { KeyboardEvent } from 'react'
 import type { Teammate } from '@shared/chat'
 import { AGENTS } from '@shared/agents'
 import { Send, Square } from 'lucide-react'
 import { Button, IconButton } from '../../components/ui'
+import { useChatDraft } from '../chat/useChatDraft'
 
 interface ComposerProps {
+  chatId: string
   teammate: Teammate
   isRunning: boolean
   onSend: (text: string) => Promise<void>
@@ -16,12 +18,13 @@ interface ComposerProps {
 }
 
 export function Composer({
+  chatId,
   teammate,
   isRunning,
   onSend,
   onStop
 }: ComposerProps): React.JSX.Element {
-  const [text, setText] = useState('')
+  const [text, setText] = useChatDraft(chatId)
   const agentName = AGENTS[teammate.agent]?.name ?? teammate.agent
 
   const handleSend = async (): Promise<void> => {

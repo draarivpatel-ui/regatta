@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
-import type { Conversation } from '@shared/chat'
+import type { Conversation, Teammate } from '@shared/chat'
 import { ChatComposer } from './ChatComposer'
+import { Composer } from '../agents/Composer'
 import { useChat } from '../../store/chat'
 
 let draft = ''
@@ -54,4 +55,23 @@ it('gives a rejected message back in its own chat only', async () => {
   draft = ''
   show('a')
   expect(draft).toBe('For A')
+})
+
+it('restores a refused crew message once in its own conversation, ahead of new typing', async () => {
+  const crew = (chatId: string) => Composer({
+    chatId, teammate: { agent: 'claude', name: 'Ada', id: 'ada' } as Teammate,
+    isRunning: false, onStop: vi.fn(), onSend: (text) => useChat.getState().send(chatId, text, 'read')
+  })
+  draft = 'For Ada'
+  crew('first').props.children.props.children[0].props.onKeyDown({ key: 'Enter', preventDefault: vi.fn() })
+  expect(draft).toBe('')
+  await settle()
+  draft = 'Other chat'
+  crew('second')
+  expect(draft).toBe('Other chat')
+  draft = 'More'
+  crew('first')
+  crew('first')
+  expect(draft).toBe('For Ada\nMore')
+  expect(useChat.getState().unsent.first).toBeUndefined()
 })
