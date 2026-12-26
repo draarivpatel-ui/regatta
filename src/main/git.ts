@@ -200,17 +200,17 @@ async function addPaneWorktree(root: string, folder: string): Promise<WorktreeIn
 
     try {
       await git(['worktree', 'add', path, branch], root, undefined, ADD_TIMEOUT_MS)
+      const prefix = (await git(['rev-parse', '--show-prefix'], root)).replace(/\r?\n$/, '')
+      const cwd = join(path, prefix)
+      // A project folder git does not track yet is not in the new worktree.
+      mkdirSync(cwd, { recursive: true })
+      return { path, cwd: resolve(cwd), branch }
     } catch (err) {
       const said = err instanceof Error ? err.message : String(err)
       // What went wrong first is what the person needs to know, also when clearing up fails.
       const cleared = await clearFailedWorktree(root, path, branch, base, true).catch(() => `${path} may have been left behind.`)
       throw new Error(cleared ? `${said.replace(/\.$/, '')}. ${cleared}` : said)
     }
-    const prefix = (await git(['rev-parse', '--show-prefix'], root)).replace(/\r?\n$/, '')
-    const cwd = join(path, prefix)
-    // A project folder git does not track yet is not in the new worktree.
-    mkdirSync(cwd, { recursive: true })
-    return { path, cwd: resolve(cwd), branch }
   }
   throw new Error(`Could not find a free worktree name for ${folder}.`)
 }

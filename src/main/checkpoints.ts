@@ -119,6 +119,8 @@ interface StoredStep extends CheckpointStep {
   cwd: string
   shadowDir: string
   rewoundPaths?: string[]
+  /** Completed redo writes, distinct from files that were never rewound. */
+  restoredPaths?: string[]
   /** Files of this step that were on disk when it began but not recorded (ignored): rollback never deletes them. */
   existedPaths?: string[]
   /** Which operation was left unfinished while `partial` is set. */
@@ -915,6 +917,7 @@ export class Checkpoints {
       shadowDir
     }
     if (rewoundPaths) step.rewoundPaths = rewoundPaths
+    if (Array.isArray(r['restoredPaths'])) step.restoredPaths = r['restoredPaths'].filter(isSafeRelativePath)
     if (existedPaths.length > 0) step.existedPaths = existedPaths
     if (r['shared'] === true) step.shared = true
     if (r['partial'] === true) step.partial = true
@@ -1750,6 +1753,7 @@ export class Checkpoints {
       direction: dir
     })
     const rewound = new Set(step.rewoundPaths ?? [])
+    const restored = new Set(step.partialDirection === 'redo' ? step.restoredPaths : undefined)
     const existed = new Set(step.existedPaths ?? [])
 
     if (step.failed || step.unprotected) return refuse(step.blockedReason ?? step.failed ?? step.unprotected ?? 'This step cannot be restored.')
@@ -1820,8 +1824,7 @@ export class Checkpoints {
     const candidates: StepFile[] = []
     for (const f of step.files) {
       if (dir === 'rollback' || !step.rewoundPaths || rewound.has(f.path)) candidates.push(f)
-      // After a partly finished redo, the files that are not listed any more were already restored.
-      else if (step.partial && step.partialDirection === 'redo') note(f, 'restored', '')
+      else if (restored.has(f.path)) note(f, 'restored', '')
       else note(f, 'kept', 'you edited it since')
     }
 
@@ -1997,6 +2000,8 @@ export class Checkpoints {
       // ---- bookkeeping ----
       const partialNow = failed > 0 || unverified.size > 0 || busy.size > 0
       const doneNow = step.files.filter((f) => outcome.get(f.path)?.action === verb).map((f) => f.path)
+      if (dir === 'redo' && partialNow) step.restoredPaths = doneNow.filter((path) => !unverified.has(path))
+      else delete step.restoredPaths
       if (dir === 'rollback') {
         if (doneNow.length > 0) {
           step.rolledBack = true

@@ -228,6 +228,31 @@ describe('P2-6: retry continues the unfinished direction', () => {
     })
   })
 
+  it('counts only files actually restored across redo retries', async () => {
+    const cwd = workspace()
+    const { c, base } = make()
+    const step = await turn(c, 's1', cwd, 'edit and create', () => {
+      for (const path of ['a.txt', 'b.txt', 'c.txt']) writeFileSync(join(cwd, path), 'agent\n')
+    })
+    writeFileSync(join(cwd, 'c.txt'), 'my edit\n')
+    await withFakeCommand('lsof', '#!/bin/sh\nexit 1\n', async () => {
+      expect((await c.rollback(step.id)).verified).toBe(true)
+    })
+    // Only a.txt has a writer. Redo creates b.txt and leaves the user's c.txt alone.
+    await withFakeCommand('lsof', "#!/bin/sh\nprintf 'p123\\nf3\\naw\\n'\n", async () => {
+      const first = await c.redo(step.id)
+      expect(first.verified).toBe(false)
+      expect(first.files.find((f) => f.path === 'b.txt')?.action).toBe('restored')
+    })
+    const restarted = make({}, base).c
+    await withFakeCommand('lsof', '#!/bin/sh\nexit 1\n', async () => {
+      const retry = await restarted.redo(step.id)
+      expect(readFileSync(join(cwd, 'c.txt'), 'utf8')).toBe('my edit\n')
+      expect(retry.files.find((f) => f.path === 'c.txt')?.action).toBe('kept')
+      expect(retry.summary).toContain('Restored 2 of 3 files')
+    })
+  })
+
   it('keeps "redo" as the direction of a partly finished redo, also after a restart', async () => {
     if (typeof process.getuid === 'function' && process.getuid() === 0) return
     const cwd = workspace({ 'a.txt': 'a original\n' })

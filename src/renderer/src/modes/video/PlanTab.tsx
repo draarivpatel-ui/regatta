@@ -57,7 +57,7 @@ export function PlanTab({ video }: { video: VideoProject }): React.JSX.Element {
       <div className="flex shrink-0 items-center justify-between">
         <span className="font-mono text-[11px] text-faint">PLAN.md</span>
         <span className="text-[11px] text-faint" data-testid="video-plan-state">
-          {writing ? 'The agent is writing' : dirty ? 'Not saved' : 'Saved'}
+          {writing ? 'The agent is writing' : !loaded ? 'Loading' : dirty ? 'Not saved' : 'Saved'}
         </span>
       </div>
 
@@ -71,7 +71,7 @@ export function PlanTab({ video }: { video: VideoProject }): React.JSX.Element {
           data-testid="video-plan"
           value={text}
           spellCheck={false}
-          readOnly={writing}
+          readOnly={!loaded || writing}
           placeholder={writing ? '' : 'What the video should show, scene by scene.'}
           onChange={(e) => setDraft(video.id, e.target.value === saved ? null : e.target.value)}
         />
@@ -99,14 +99,14 @@ export function PlanTab({ video }: { video: VideoProject }): React.JSX.Element {
       )}
 
       <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-        <Button variant="subtle" size="sm" data-testid="video-plan-save" disabled={busy} onClick={() => void save(false)}>
+        <Button variant="subtle" size="sm" data-testid="video-plan-save" disabled={!loaded || busy} onClick={() => void save(false)}>
           Save
         </Button>
         <Button
           variant="subtle"
           size="sm"
           data-testid="video-plan-tell"
-          disabled={busy || text.trim().length === 0}
+          disabled={!loaded || busy || text.trim().length === 0}
           onClick={() => void save(true)}
         >
           Save and tell the agent

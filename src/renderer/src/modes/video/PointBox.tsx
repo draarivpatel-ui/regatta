@@ -26,6 +26,7 @@ export function PointBox({
   spot,
   region,
   note,
+  busy,
   onNote,
   onSend,
   onCancel
@@ -33,6 +34,7 @@ export function PointBox({
   spot: PointSpot
   region: { width: number; height: number }
   note: string
+  busy: boolean
   onNote: (text: string) => void
   onSend: () => void
   onCancel: () => void
@@ -70,7 +72,7 @@ export function PointBox({
           onChange={(e) => onNote(e.target.value)}
           onKeyDown={(e) => {
             // Cmd or Ctrl and Enter sends, as in the other message boxes.
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && note.trim().length > 0) {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !busy && note.trim().length > 0) {
               e.preventDefault()
               onSend()
             }
@@ -80,7 +82,7 @@ export function PointBox({
           <Button variant="ghost" size="sm" data-testid="video-note-cancel" onClick={onCancel}>
             Cancel
           </Button>
-          <Button variant="accent" size="sm" data-testid="video-note-send" disabled={note.trim().length === 0} onClick={onSend}>
+          <Button variant="accent" size="sm" data-testid="video-note-send" disabled={busy || note.trim().length === 0} onClick={onSend}>
             Ask for this change
           </Button>
         </div>

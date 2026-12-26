@@ -182,6 +182,7 @@ interface Released {
 
 export class FlowEngine {
   private flowList: Flow[] = []
+  private flowsUnreadable = false
   private runList: FlowRun[] = []
   private readonly runtimes = new Map<string, Runtime>()
   /** What isolated runs created and have not released yet, by run id. Saved inside each run's file. */
@@ -390,7 +391,19 @@ export class FlowEngine {
     registered()
     // Saved even if the app has just started to quit: the worktree exists, and its record must too.
     runtime.lastEmit = performance.now()
-    this.saveRun(run)
+    try {
+      this.saveRun(run)
+    } catch (err) {
+      // No pipeline will start. Keep any checkout visible so Discard can still retire it.
+      run.status = 'failed'
+      run.endedAt = Date.now()
+      for (const step of run.steps) step.status = 'skipped'
+      this.addIssue(run, `The run could not start because its history could not be saved: ${messageOf(err)}`)
+      this.runtimes.delete(id)
+      runtime.settleFinished()
+      this.emitRun(run)
+      throw err
+    }
     this.emitRun(run)
 
     // The pipeline starts on a later tick so the run this returns still has every step pending.
@@ -1181,6 +1194,9 @@ export class FlowEngine {
   }
 
   private writeFlows(flows: Flow[]): void {
+    if (this.flowsUnreadable) {
+      throw new Error('Regatta could not read flows.json. Repair or restore the file and restart Regatta before saving flows.')
+    }
     mkdirSync(this.deps.dataDir, { recursive: true })
     writeFileAtomic(this.flowsFile(), JSON.stringify(flows, null, 2))
     this.flowList = flows
@@ -1189,10 +1205,13 @@ export class FlowEngine {
   private readFlows(): Flow[] {
     try {
       const parsed: unknown = JSON.parse(readFileSync(this.flowsFile(), 'utf8'))
-      return Array.isArray(parsed) ? (parsed as Flow[]) : []
-    } catch {
-      return []
+      if (Array.isArray(parsed)) return parsed as Flow[]
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
     }
+    // A save replaces the whole list. Only a missing file is safe to start from scratch.
+    this.flowsUnreadable = true
+    return []
   }
 
   private readRuns(): FlowRun[] {

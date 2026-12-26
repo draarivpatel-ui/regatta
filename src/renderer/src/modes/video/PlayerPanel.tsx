@@ -10,7 +10,7 @@ import type { VideoProject } from '@shared/video'
 import { Button, IconButton, cx } from '../../components/ui'
 import { StatusDot } from '../../components/marks'
 import { useVideo } from '../../store/video'
-import { fitRect, formatClock, formatMeta, sceneAtTime, STATUS_WORDS, videoDotState } from './common'
+import { fitRect, formatClock, formatMeta, isRunning, sceneAtTime, STATUS_WORDS, videoDotState } from './common'
 import { PointBox, type PointSpot } from './PointBox'
 import { noticeFor } from './notice'
 import { StageNotice } from './StageNotice'
@@ -36,6 +36,7 @@ export function PlayerPanel({ video }: { video: VideoProject }): React.JSX.Eleme
 
   const src = `regatta-video://${video.id}/index.html?mode=player`
   const hasVideo = video.duration !== null && video.scenes.length > 0
+  const busy = isRunning(video.status) || video.renders.some((r) => r.status === 'rendering')
   const usable = hasVideo && phase === 'ready'
   const notice = noticeFor(video, hasVideo, phase)
   // Where the picture is inside the area: what is left over is the black bars, which are not the frame. The page draws
@@ -112,7 +113,7 @@ export function PlayerPanel({ video }: { video: VideoProject }): React.JSX.Eleme
   }
 
   const sendChange = async (): Promise<void> => {
-    if (!spot) return
+    if (!spot || busy) return
     const wish = note.trim()
     if (wish.length === 0) return
     const request = {
@@ -195,6 +196,7 @@ export function PlayerPanel({ video }: { video: VideoProject }): React.JSX.Eleme
             spot={spot}
             region={regionSize}
             note={note}
+            busy={busy}
             onNote={setNote}
             onSend={() => void sendChange()}
             onCancel={closePoint}
