@@ -78,8 +78,10 @@ async function eachJsonLine(file: string, mtime: number, totals: Totals, onLine:
   const stream = nodeFs.createReadStream(file, { encoding: 'utf8' })
   fileReadCount += 1
   const lines = createInterface({ input: stream, crlfDelay: Infinity })
+  let opened = false
   try {
     for await (const text of lines) {
+      opened = true
       const trimmed = text.trim()
       if (!trimmed) continue
       let parsed: unknown
@@ -92,7 +94,9 @@ async function eachJsonLine(file: string, mtime: number, totals: Totals, onLine:
       if (value) onLine(value, mtime)
     }
   } catch (error) {
-    recordReadError(totals, error, dirname(file))
+    // Lines already counted make the totals partial, also when the file is gone by now.
+    if (opened) totals.unreadable ??= dirname(file)
+    else recordReadError(totals, error, dirname(file))
     return false
   } finally {
     lines.close()

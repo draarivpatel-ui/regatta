@@ -7,7 +7,7 @@ import type { SessionInfo } from '../shared/types'
 import { BudgetGuard } from './budgets'
 import { readUsage } from './usage'
 
-const disk = vi.hoisted(() => ({ unreadable: '', removeOnOpen: '' }))
+const disk = vi.hoisted(() => ({ unreadable: '', code: 'EIO', removeOnOpen: '' }))
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>()
   return {
@@ -18,7 +18,7 @@ vi.mock('node:fs', async (original) => {
       // The file exists and stat works, but the read fails before the token record.
       return Readable.from((async function* () {
         yield '{}\n'
-        throw Object.assign(new Error('read failed'), { code: 'EIO' })
+        throw Object.assign(new Error('read failed'), { code: disk.code })
       })())
     }
   }
@@ -27,11 +27,14 @@ vi.mock('node:fs', async (original) => {
 let home: string
 afterEach(() => {
   disk.unreadable = ''
+  disk.code = 'EIO'
   disk.removeOnOpen = ''
   rmSync(home, { recursive: true, force: true })
 })
 
-it.each(['claude', 'codex'] as const)('refuses a budgeted %s start on a read error and retries the same file', async (agent) => {
+// ENOENT after the first line: the file went away while it was read, for example on a network volume.
+it.each([['claude', 'EIO'], ['codex', 'EIO'], ['claude', 'ENOENT'], ['codex', 'ENOENT']] as const)('refuses a budgeted %s start on a read error (%s) and retries the same file', async (agent, code) => {
+  disk.code = code
   home = mkdtempSync(join(tmpdir(), 'regatta-usage-budget-'))
   const now = new Date(2026, 5, 15, 12).getTime()
   const folder = join(home, '.codex', 'sessions', '2026', '06', '15')
