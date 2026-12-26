@@ -22,12 +22,13 @@ export function AccountPicker({ session }: AccountPickerProps): React.JSX.Elemen
   const currentAccount = cliAccounts.find((a) => a.id === session.account) ?? cliAccounts.find((a) => a.isDefault)
   const isWorking = session.status.state === 'working'
 
-  const handlePick = async (accountId: string): Promise<void> => {
+  const handlePick = (accountId: string, close: () => void): void => {
     if (isWorking && accountId !== session.account) {
       setConfirming(accountId)
       return
     }
-    await switchAccount(accountId)
+    void switchAccount(accountId)
+    close()
   }
 
   const handleConfirm = async (): Promise<void> => {
@@ -75,7 +76,7 @@ export function AccountPicker({ session }: AccountPickerProps): React.JSX.Elemen
               label={<span className="truncate">{acc.name}</span>}
               hint={acc.isDefault ? 'Default' : acc.id === session.account && !acc.isDefault ? 'current' : undefined}
               icon={acc.isDefault ? <Check size={12} className="text-accent" /> : undefined}
-              onClick={() => { handlePick(acc.id); close(); }}
+              onClick={() => handlePick(acc.id, close)}
               disabled={confirming !== null && confirming !== acc.id}
             />
           ))}
