@@ -81,12 +81,9 @@ export function ChatMode(): React.JSX.Element {
   const earlierChats = useMemo(() => chats.filter((c) => !isActive(c)), [chats])
 
   useEffect(() => {
-    if (chats.length === 0) {
-      setSelectedId(null)
-      return
-    }
     if (!selectedId || !chats.some((c) => c.id === selectedId)) {
-      setSelectedId(chats[0]!.id)
+      // Chats of deleted crew members are listed, but only opened when picked.
+      setSelectedId(chats.find((c) => !c.teammateId)?.id ?? null)
     }
   }, [chats, selectedId])
 
