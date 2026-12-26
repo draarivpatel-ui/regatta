@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { VideoProject } from '@shared/video'
 import { PlanTab } from './PlanTab'
 
-const state = vi.hoisted(() => ({ plans: {} as Record<string, string>, drafts: {} }))
+const state = vi.hoisted(() => ({ plans: {} as Record<string, string>, planErrors: {}, drafts: {} }))
 vi.mock('../../store/video', () => ({ useVideo: (select: (s: typeof state) => unknown) => select(state) }))
 
 describe('Plan tab', () => {

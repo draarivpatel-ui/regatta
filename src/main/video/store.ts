@@ -142,8 +142,9 @@ export function indexPath(folder: string): string {
 export function readPlan(folder: string): string {
   try {
     return readFileSync(planPath(folder), 'utf8')
-  } catch {
-    return ''
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return ''
+    throw new Error('Could not read PLAN.md. Check that it is a file you can open.')
   }
 }
 
@@ -152,7 +153,12 @@ export function writePlan(folder: string, text: string): void {
 }
 
 export function planIsFilled(folder: string): boolean {
-  return readPlan(folder).trim().length > 0
+  try {
+    return readPlan(folder).trim().length > 0
+  } catch {
+    // An unreadable plan cannot complete an agent turn.
+    return false
+  }
 }
 
 // What a video.json may hold. Anything outside these lists is dropped when it is read, so a file
