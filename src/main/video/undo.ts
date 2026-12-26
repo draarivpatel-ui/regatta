@@ -3,7 +3,7 @@
 
 import { createHash } from 'node:crypto'
 import {
-  closeSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync,
+  closeSync, type Dirent, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync,
   renameSync, rmSync, unlinkSync, writeFileSync
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
@@ -48,14 +48,22 @@ function stamp(path: string): string {
   const stat = lstatSync(path, { bigint: true })
   check(stat.isDirectory() || stat.isFile() || stat.isSymbolicLink())
   const hash = createHash('sha256')
-  hash.update(`${stat.dev}:${stat.ino}:${stat.birthtimeNs}:${stat.mode}:${stat.size}:${stat.mtimeNs}`)
+  hash.update(`${stat.dev}:${stat.ino}:${stat.birthtimeNs}:${stat.mode}`)
+  // Finder can change a directory's size and mtime just by viewing it.
   if (stat.isDirectory()) hash.update(inventory(path))
+  else hash.update(`:${stat.size}:${stat.mtimeNs}`)
   if (stat.isSymbolicLink()) hash.update(readlinkSync(path, { encoding: 'buffer' }))
   return hash.digest('hex')
 }
 
+function finderFile(entry: Dirent): boolean {
+  return entry.isFile() && (entry.name === '.DS_Store' || entry.name.startsWith('._'))
+}
+
 function names(dir: string, skip?: ReadonlySet<string>): string[] {
-  return readdirSync(dir).filter((name) => !skip?.has(name)).sort()
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => !skip?.has(entry.name) && !finderFile(entry))
+    .map((entry) => entry.name).sort()
 }
 
 // During either half of the swap one tree is split across two folders. A file can be in
@@ -142,7 +150,10 @@ function retire(folder: string, scratch: string, own: boolean): void {
   move(scratch, done)
   try {
     syncDir(history)
-    if (own) rmSync(done, { recursive: true, force: true })
+    // Ignored sidecars can still belong to the user, including under previous/assets.
+    if (own && !readdirSync(done, { recursive: true, withFileTypes: true }).some(finderFile)) {
+      rmSync(done, { recursive: true, force: true })
+    }
   } catch {
     // Already retired. A later startup must not clean up by prefix.
   }

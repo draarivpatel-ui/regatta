@@ -138,6 +138,40 @@ it('records symlinks without following them and can return them after a stop', (
   expect(readFileSync(outside, 'utf8')).toBe('untouched')
 })
 
+it.each(['.DS_Store', '._index.html'])('leaves Finder file %s in place during Undo', (name) => {
+  const { folder, index, undo } = video()
+  stopAfter = (from, to) => {
+    if (published(from, to)) writeFileSync(join(folder, name), 'mine')
+    return false
+  }
+  undo()
+  expect(readFileSync(index, 'utf8')).toBe('old')
+  expect(readFileSync(join(folder, name), 'utf8')).toBe('mine')
+})
+
+it.each([originalsMoved, committed])('ignores nested Finder files on restart at %s', (at) => {
+  const { index, restart, scratch, undo } = video()
+  interrupt(undo, at)
+  const dir = scratch()
+  const side = at === committed ? 'staged' : 'previous'
+  writeFileSync(join(dir, '.DS_Store'), 'finder')
+  writeFileSync(join(dir, side, 'assets', '._logo'), 'mine')
+  expect(restart().list()[0]?.undoWarning).toBeUndefined()
+  expect(readFileSync(join(dirname(index), 'assets', '._logo'), 'utf8')).toBe('mine')
+  expect(readFileSync(index, 'utf8')).toBe(at === committed ? 'old' : 'current')
+})
+
+it('keeps a sidecar that arrived inside the originals during a successful Undo', () => {
+  const { history, index, undo } = video()
+  before = (from, to) => {
+    if (committed(from, to)) writeFileSync(join(dirname(to), 'previous', 'assets', '._logo'), 'mine')
+  }
+  undo()
+  const saved = readdirSync(history).find((name) => name.startsWith('.recovered-'))!
+  expect(readFileSync(join(history, saved, 'previous', 'assets', '._logo'), 'utf8')).toBe('mine')
+  expect(readFileSync(index, 'utf8')).toBe('old')
+})
+
 it.each(['copy', 'journal', 'publish'])('does not touch live files after a stop at %s', (step) => {
   const { restart, undo, index, history } = video()
   interrupt(undo, (from, to) => {
