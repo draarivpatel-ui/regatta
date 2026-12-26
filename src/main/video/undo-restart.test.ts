@@ -1,4 +1,4 @@
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -119,6 +119,23 @@ it('treats a linked file as installed even if removing its staging name fails', 
   expect(readFileSync(index, 'utf8')).toBe('old')
   expect(listSnapshots(folder)).toEqual([])
   expect(restart().list()[0]?.undoWarning).toBeUndefined()
+})
+
+it('records symlinks without following them and can return them after a stop', () => {
+  const { folder, index, restart, undo } = video()
+  const outside = join(dataDir, 'outside')
+  writeFileSync(outside, 'untouched')
+  const link = join(folder, 'alias')
+  const loop = join(folder, 'assets', 'loop')
+  symlinkSync(outside, link)
+  symlinkSync('loop', loop)
+  interrupt(undo, originalsMoved)
+  expect(restart().list()[0]?.undoWarning).toBeUndefined()
+  expect(readlinkSync(link)).toBe(outside)
+  expect(readlinkSync(loop)).toBe('loop')
+  undo()
+  expect(readFileSync(index, 'utf8')).toBe('old')
+  expect(readFileSync(outside, 'utf8')).toBe('untouched')
 })
 
 it.each(['copy', 'journal', 'publish'])('does not touch live files after a stop at %s', (step) => {

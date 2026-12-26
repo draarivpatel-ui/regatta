@@ -3,7 +3,7 @@
 
 import { createHash } from 'node:crypto'
 import {
-  closeSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync,
+  closeSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync,
   renameSync, rmSync, unlinkSync, writeFileSync
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
@@ -46,10 +46,11 @@ function directory(path: string): string {
 // including children so an edit inside assets/ counts too. Never follow a link.
 function stamp(path: string): string {
   const stat = lstatSync(path, { bigint: true })
-  check(stat.isDirectory() || stat.isFile())
+  check(stat.isDirectory() || stat.isFile() || stat.isSymbolicLink())
   const hash = createHash('sha256')
   hash.update(`${stat.dev}:${stat.ino}:${stat.birthtimeNs}:${stat.mode}:${stat.size}:${stat.mtimeNs}`)
   if (stat.isDirectory()) hash.update(inventory(path))
+  if (stat.isSymbolicLink()) hash.update(readlinkSync(path, { encoding: 'buffer' }))
   return hash.digest('hex')
 }
 
@@ -85,7 +86,7 @@ function move(from: string, to: string): void {
 // renaming, as for a directory. A collision is never a reason to try a rename.
 function put(from: string, to: string, own: boolean): void {
   const src = lstatSync(from, { bigint: true })
-  if (src.isDirectory()) return move(from, to)
+  if (src.isDirectory() || src.isSymbolicLink()) return move(from, to)
   check(src.isFile())
   const dest = lstatSync(to, { bigint: true, throwIfNoEntry: false })
   if (dest) return check(dest.dev === src.dev && dest.ino === src.ino)
