@@ -1,6 +1,7 @@
 // The panel docked to the left of the pane grid (Files, Find, Git, Thread, Flows, Device).
 
 import { X } from 'lucide-react'
+import { useSessions } from '../store/sessions'
 import { useUi, type SidePanel as PanelId } from '../store/ui'
 import { IconButton } from '../components/ui'
 import { DevicePanel } from './DevicePanel'
@@ -22,6 +23,8 @@ const TITLES: Record<PanelId, string> = {
 
 export function SidePanel({ panel }: { panel: PanelId }): React.JSX.Element {
   const toggle = useUi((s) => s.toggleSidePanel)
+  // Paths in the tree and search results are relative. Unsaved text lives in the Files store.
+  const root = useSessions((s) => s.workspace?.root)
   return (
     <section
       data-testid={`side-panel-${panel}`}
@@ -34,8 +37,8 @@ export function SidePanel({ panel }: { panel: PanelId }): React.JSX.Element {
         </IconButton>
       </header>
       <div className="min-h-0 flex-1 overflow-hidden">
-        {panel === 'files' && <FilesPanel />}
-        {panel === 'find' && <FindPanel />}
+        {panel === 'files' && <FilesPanel key={root} />}
+        {panel === 'find' && <FindPanel key={root} />}
         {panel === 'git' && <GitPanel />}
         {panel === 'thread' && <ThreadPanel />}
         {panel === 'flows' && <FlowsPanel />}
