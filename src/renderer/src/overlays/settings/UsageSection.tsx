@@ -92,7 +92,17 @@ function LimitRow({
   )
 }
 
-function AgentCard({ agent, usage }: { agent: DetectedAgent; usage: AgentUsage | null }): React.JSX.Element {
+function AgentCard({
+  agent,
+  usage,
+  partial,
+  unreadable
+}: {
+  agent: DetectedAgent
+  usage: AgentUsage | null
+  partial: boolean
+  unreadable?: string
+}): React.JSX.Element {
   return (
     <div data-testid="usage-card" data-agent={agent.kind} className="rounded-lg border border-line bg-panel px-3 py-2.5">
       <div className="flex items-center gap-2.5">
@@ -111,7 +121,12 @@ function AgentCard({ agent, usage }: { agent: DetectedAgent; usage: AgentUsage |
           <DailyBars daily={usage.daily} />
         </>
       ) : (
-        <p className="mt-1.5 text-[12px] text-muted">Not reported by this CLI</p>
+        !partial && <p className="mt-1.5 text-[12px] text-muted">Not reported by this CLI</p>
+      )}
+      {partial && (
+        <p data-testid="usage-partial" className="mt-1.5 break-words text-[11.5px] leading-relaxed text-st-waiting">
+          Could not read all usage. The real total may be higher.{unreadable ? ` Check the folder ${unreadable}` : ''}
+        </p>
       )}
     </div>
   )
@@ -175,7 +190,13 @@ export function UsageSection(): React.JSX.Element {
 
       <div className="mt-3 space-y-1.5" data-testid="usage-cards">
         {cards.map((card) => (
-          <AgentCard key={card.agent.kind} agent={card.agent} usage={card.usage} />
+          <AgentCard
+            key={card.agent.kind}
+            agent={card.agent}
+            usage={card.usage}
+            partial={summary?.incomplete?.includes(card.agent.kind) ?? false}
+            unreadable={summary?.unreadable?.[card.agent.kind]}
+          />
         ))}
       </div>
 
