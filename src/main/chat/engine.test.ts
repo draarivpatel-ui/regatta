@@ -1089,3 +1089,21 @@ describe('the wiring', () => {
     }
   })
 })
+
+it('keeps Claude replies separate when a new message reuses block zero', async () => {
+  const start = (id: string) => jsonLine({ type: 'stream_event', event: { type: 'message_start', message: { id } } })
+  const delta = (text: string) =>
+    jsonLine({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } } })
+  const script = stubScript('claude-replies', [
+    start('msg_1'),
+    delta('Checking.'),
+    jsonLine({ type: 'assistant', message: { content: [{ type: 'text', text: 'Checking.' }, { type: 'tool_use', name: 'Read' }] } }),
+    start('msg_2'),
+    delta('Done.'),
+    jsonLine({ type: 'assistant', message: { content: [{ type: 'text', text: 'Done.' }] } })
+  ])
+  const h = harness({ agents: [testAgent({ kind: 'claude', args: [script] })] })
+  const { id } = h.engine.create({ agent: 'claude' })
+  await h.engine.send(id, 'check the file')
+  expect(messages(byId(h, id), 'assistant').map((m) => m.text)).toEqual(['Checking.\n\nDone.'])
+})

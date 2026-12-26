@@ -5,6 +5,7 @@
 import type { ChatAgent } from '../../shared/chat'
 
 export type TurnEvent =
+  | { kind: 'message-start' }
   /** The CLI's own session id, so the next turn can continue the same conversation. */
   | { kind: 'session'; id: string }
   /** A piece of the assistant message as it streams in. */
@@ -40,6 +41,7 @@ export function parseClaudeLine(line: string): TurnEvent[] {
 
   if (type === 'stream_event') {
     const event = record(data['event'])
+    if (event?.['type'] === 'message_start') return [{ kind: 'message-start' }]
     const delta = record(event?.['delta'])
     if (text(event?.['type']) === 'content_block_delta' && text(delta?.['type']) === 'text_delta') {
       const piece = rawText(delta?.['text'])
