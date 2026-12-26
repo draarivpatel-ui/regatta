@@ -365,7 +365,10 @@ export class BudgetGuard {
         }
 
         if (budget !== undefined && summary.incomplete?.includes(agent)) {
-          const line = `Not started: Regatta could not read all usage for ${this.deps.agentName(agent)} to check its daily budget. Try again.`
+          const folder = summary.unreadable?.[agent]
+          const line =
+            `Not started: Regatta could not read all usage for ${this.deps.agentName(agent)} to check its daily budget. ` +
+            (folder ? `Check the folder ${folder} and try again.` : 'Try again.')
           onActivity(line)
           return { exitCode: null, durationMs: 0, tokens: null, stopped: true, refused: line }
         }

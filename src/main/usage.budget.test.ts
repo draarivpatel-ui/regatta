@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { SessionInfo } from '../shared/types'
@@ -61,6 +61,7 @@ it.each(['claude', 'codex'] as const)('refuses a budgeted %s start on a read err
   const result = await start()
   expect(run).not.toHaveBeenCalled()
   expect(result.refused).toMatch(/could not read/i)
+  expect(result.refused).toContain(dirname(path))
   const other = agent === 'claude' ? 'codex' : 'claude'
   guard.set(other, 1000)
   expect((await start(other)).stopped).toBe(false)
@@ -80,7 +81,9 @@ it('distinguishes missing history from inaccessible transcripts and saved Codex 
   expect((await scan()).incomplete).toBeUndefined()
   // A file in place of the parent folder makes stat and readdir fail even when run as root.
   writeFileSync(folder, '')
-  expect((await scan()).incomplete).toEqual(['claude', 'codex'])
+  const broken = await scan()
+  expect(broken.incomplete).toEqual(['claude', 'codex'])
+  expect(broken.unreadable).toEqual({ claude: folder, codex: join(folder, 'sessions') })
 })
 
 it.each(['claude', 'codex'] as const)('does not count a %s transcript deleted just before it is opened as unreadable', async (agent) => {
