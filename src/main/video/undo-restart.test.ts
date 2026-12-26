@@ -166,6 +166,58 @@ it.each([originalsMoved, committed])('ignores desktop metadata on either side of
   expect(readFileSync(join(folder, 'Thumbs.db'), 'utf8')).toBe('thumbs')
 })
 
+it.each(['publish', 'install', 'rollback'])('keeps a late file in the live folder during %s', (step) => {
+  const { folder, index, undo } = video()
+  const notes = join(folder, 'my notes')
+  stopAfter = (from, to) => {
+    if (step === 'publish' ? published(from, to) : committed(from, to)) writeFileSync(notes, 'later')
+    return false
+  }
+  if (step === 'rollback') {
+    before = (_, to) => { if (to === join(folder, 'old.txt')) throw new Error('EIO') }
+    expect(undo).toThrow('EIO')
+  } else undo()
+  expect(readFileSync(notes, 'utf8')).toBe('later')
+  expect(readFileSync(index, 'utf8')).toBe(step === 'rollback' ? 'current' : 'old')
+})
+
+it.each([originalsMoved, committed])('returns missing files beside a late file on restart at %s', (at) => {
+  const { folder, index, logo, restart, undo } = video()
+  interrupt(undo, at)
+  const notes = join(folder, 'my notes')
+  writeFileSync(notes, 'later')
+  expect(restart().list()[0]?.undoWarning).toBeUndefined()
+  expect(readFileSync(notes, 'utf8')).toBe('later')
+  expect(readFileSync(index, 'utf8')).toBe(at === committed ? 'old' : 'current')
+  expect(readFileSync(logo, 'utf8')).toBe(at === committed ? 'old logo' : 'current logo')
+})
+
+it.each([originalsMoved, committed])('fills other gaps without replacing a late file with the same name at %s', (at) => {
+  const { folder, index, logo, restart, scratch, undo } = video()
+  interrupt(undo, at)
+  writeFileSync(index, 'newer')
+  const dir = scratch()
+  for (let i = 0; i < 2; i++) {
+    expect(restart().list()[0]?.undoWarning).toContain(dir)
+    expect(readFileSync(index, 'utf8')).toBe('newer')
+    expect(readFileSync(logo, 'utf8')).toBe(at === committed ? 'old logo' : 'current logo')
+    expect(readFileSync(join(folder, at === committed ? 'old.txt' : 'new.txt'), 'utf8')).toMatch(/only in/)
+    expect(readFileSync(join(dir, 'previous', 'index.html'), 'utf8')).toBe('current')
+  }
+})
+
+it.each(['staged', 'used'])('leaves a late file in %s without leaving the live video empty', (side) => {
+  const { index, logo, scratch, undo } = video()
+  stopAfter = (from, to) => {
+    if (committed(from, to)) writeFileSync(join(dirname(to), side, 'a-note'), 'mine')
+    return false
+  }
+  expect(undo).toThrow('Undo could not finish safely')
+  expect(readFileSync(join(scratch(), side, 'a-note'), 'utf8')).toBe('mine')
+  expect(readFileSync(index, 'utf8')).toBe('old')
+  expect(readFileSync(logo, 'utf8')).toBe('old logo')
+})
+
 it.each([originalsMoved, committed])('ignores nested Finder files on restart at %s', (at) => {
   const { index, restart, scratch, undo } = video()
   interrupt(undo, at)
@@ -292,15 +344,13 @@ it('does not reuse passing checks for the old video after the engine commits Und
   expect(readFileSync(index, 'utf8')).toBe('old')
 })
 
-it.each(['new file', 'same name', 'nested edit', 'link', 'second swap', 'bad journal', 'lost snapshot'])(
+it.each(['same name', 'nested edit', 'link', 'second swap', 'bad journal', 'lost snapshot'])(
   'keeps every file and shows the location for %s', async (problem) => {
     const { folder, index, logo, restart, undo, history, scratch } = video()
     interrupt(undo, problem === 'nested edit' ? (_, to) => to === join(folder, 'assets') : originalsMoved)
     const dir = scratch()
     const original = join(dir, 'previous', 'index.html')
-    const extra = join(folder, 'my-notes')
     switch (problem) {
-      case 'new file': writeFileSync(extra, 'new'); break
       case 'same name': writeFileSync(index, 'newer'); break
       case 'nested edit': writeFileSync(logo, 'new logo'); break
       case 'link': symlinkSync(join(folder, 'absent'), index); break
@@ -319,10 +369,10 @@ it.each(['new file', 'same name', 'nested edit', 'link', 'second swap', 'bad jou
     await expect(engine.savePlan('clip', 'unsafe', false)).rejects.toThrow(history)
     await expect(engine.undo('clip')).rejects.toThrow(history)
     expect(readFileSync(original, 'utf8')).toBe('current')
-    if (problem === 'new file') expect(readFileSync(extra, 'utf8')).toBe('new')
     if (problem === 'same name') expect(readFileSync(index, 'utf8')).toBe('newer')
     if (problem === 'nested edit') expect(readFileSync(logo, 'utf8')).toBe('new logo')
-    expect(existsSync(join(folder, 'new.txt'))).toBe(false)
+    if (problem === 'same name' || problem === 'link') expect(readFileSync(join(folder, 'new.txt'), 'utf8')).toBe('only in the video')
+    if (problem === 'nested edit') expect(readFileSync(index, 'utf8')).toBe('old')
   }
 )
 
