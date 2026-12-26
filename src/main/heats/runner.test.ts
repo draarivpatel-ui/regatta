@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach, afterEach } from 'vitest'
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtemp, rm, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -703,6 +703,29 @@ describe('stopping an agent', () => {
       await rm(dir, { recursive: true, force: true })
     }
   }, 30000)
+})
+
+it('measures race time even when the clock moves back during a run', async () => {
+  const earlier = Date.now() - 3_600_000
+  const clock = vi.spyOn(Date, 'now')
+  try {
+    const result = await runAgent({
+      agent: 'fake',
+      command: process.execPath,
+      baseArgs: ['-e', "console.log('working')", '--'],
+      prompt: 'hello',
+      cwd: tmpdir(),
+      env: {},
+      allowCommands: false,
+      onActivity: () => { clock.mockReturnValue(earlier) },
+      onTokens: () => {}
+    }).done
+    expect(Date.now()).toBe(earlier)
+    expect(result.exitCode).toBe(0)
+    expect(result.durationMs).toBeGreaterThan(0)
+  } finally {
+    clock.mockRestore()
+  }
 })
 
 it('keeps diagnostic token limits out of Codex usage', async () => {

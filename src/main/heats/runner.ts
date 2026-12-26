@@ -289,7 +289,8 @@ export function runAgent(opts: RunOptions): RunHandle {
   let group: GroupSupervisor | null = null
   const pendingBash = new Map<string, string>()
   const replies = new Map<string, number>()
-  const startTime = Date.now()
+  const startTime = performance.now()
+  const elapsed = (): number => Math.round(performance.now() - startTime)
 
   const donePromise = new Promise<RunResult>((resolve) => {
     child = spawn(command, args, {
@@ -387,14 +388,14 @@ export function runAgent(opts: RunOptions): RunHandle {
 
     child.on('error', (err) => {
       onActivity(`Spawn error: ${err.message}`)
-      resolve({ exitCode: null, durationMs: Date.now() - startTime, tokens, stopped })
+      resolve({ exitCode: null, durationMs: elapsed(), tokens, stopped })
     })
 
     // Done only once the agent and every process of its group are gone.
     void group.done.then((code) => {
       if (stdoutBuffer) handleLine(stdoutBuffer, 'stdout')
       if (stderrBuffer) handleLine(stderrBuffer, 'stderr')
-      resolve({ exitCode: code, durationMs: Date.now() - startTime, tokens, stopped, ...(group?.stuck ? { stuck: true } : {}) })
+      resolve({ exitCode: code, durationMs: elapsed(), tokens, stopped, ...(group?.stuck ? { stuck: true } : {}) })
     })
   })
 
