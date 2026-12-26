@@ -6,7 +6,7 @@ Regatta is a macOS desktop app I built with Electron, React, TypeScript, and `no
 
 ## Download and Try It
 
-* **Download macOS Release (v0.1.2 DMG & ZIP):** [https://github.com/draarivpatel-ui/regatta/releases/tag/v0.1.2](https://github.com/draarivpatel-ui/regatta/releases/tag/v0.1.2)
+* **Download macOS Release (v0.1.3 DMG & ZIP):** [https://github.com/draarivpatel-ui/regatta/releases/tag/v0.1.3](https://github.com/draarivpatel-ui/regatta/releases/tag/v0.1.3)
 * **Video Walkthrough:** [https://aariv.xyz/regatta/docs/demo-720p.mp4](https://aariv.xyz/regatta/docs/demo-720p.mp4)
 
 ### Opening the Downloaded App on macOS
@@ -40,7 +40,7 @@ So I built Regatta around two main ideas: a live multi-pane terminal grid that t
 ## What Is Inside
 
 * **Multi-pane terminal grid (`1` to `16` panes):** Real PTY terminals (`@lydell/node-pty` + `@xterm/xterm`) with a layout picker, a Fleet sidebar that groups panes by what they need (`Waiting on you`, `Working`, `Quiet`, `Ready for a prompt`, `Finished`), and a cross-project Inbox.
-* **Worktree Heats and Checkpoints:** Spin up 2 to 4 isolated git worktrees to test different approaches on the same task, run your project's test/lint commands against each lane, and only fast-forward merge when your branch hasn't moved and checks pass.
+* **Worktree Heats and Checkpoints:** Spin up 2 to 4 isolated git worktrees to test different approaches on the same task, run your project's test/lint commands against each lane, and merge the winning lane. If your branch has advanced, Regatta builds the merge in a temporary worktree first. It stops if the branch changes after you ask to merge.
 * **Non-destructive Worktree Trash (`.regatta-trash`):** Instead of running `rm -rf` on finished worktrees, Regatta saves unmerged commits under `refs/regatta/discarded/*`, checks `lsof` so it never moves or empties a directory with an open process, and keeps trashed worktrees in `Settings > Storage` until you explicitly empty them.
 * **Built-in Git, Files, Find, and Preview panels:** Inspect diffs, search files, and preview a local dev server beside your terminal panes. The Git panel runs git with an empty hooks folder (`-c core.hooksPath=...`) and every remote protocol switched off (`GIT_ALLOW_PROTOCOL`), so background status checks never trigger unexpected hooks or contact remotes.
 
@@ -63,7 +63,7 @@ Other scripts in `package.json`:
 npm test        # run unit tests with Vitest
 npm run check   # run TypeScript typecheck + unit tests
 npm run e2e     # build and run the Playwright Electron end-to-end test suite
-npm run dist    # package dist/Regatta-0.1.2-arm64.dmg and .zip via electron-builder
+npm run dist    # package dist/Regatta-0.1.3-arm64.dmg and .zip via electron-builder
 ```
 
 ## Repository Layout
