@@ -46,3 +46,18 @@ it('waits for the crew list before showing a crew chat received during loading',
   useChat.setState({ loaded: true })
   expect(renderToStaticMarkup(createElement(ChatMode))).toContain(crew.title)
 })
+
+it('hides empty chats of deleted members but keeps messages, requests and refused text', () => {
+  const empty = { id: 'empty', title: 'Unused chat', teammateId: 'gone', messages: [], pending: null } as Conversation
+  const history = { ...empty, id: 'history', title: 'Past work', messages: [{ text: 'Hello' }] } as Conversation
+  const pending = { ...empty, id: 'pending', title: 'Needs approval', pending: { id: 'request' } } as Conversation
+  const draft = { ...empty, id: 'draft', title: 'Refused message' }
+  useChat.setState({
+    loaded: true, teammates: [], conversations: { empty, history, pending, draft }, unsent: { draft: 'Try again' }
+  })
+  const result = renderToStaticMarkup(createElement(ChatMode))
+  expect(result).toContain(history.title)
+  expect(result).toContain(pending.title)
+  expect(result).toContain(draft.title)
+  expect(result).not.toContain(empty.title)
+})
