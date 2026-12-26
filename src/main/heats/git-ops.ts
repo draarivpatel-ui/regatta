@@ -802,7 +802,7 @@ async function otherRefContaining(root: string, ref: string, tip: string): Promi
     'refs/heads', 'refs/remotes', 'refs/tags'
   ], root)
   // Git can skip broken refs with a warning and still exit successfully.
-  if (stderr.trim()) return null
+  if (stderr.trim()) throw new Error(stderr.trim().split('\n', 1)[0])
   let foundLane = false
   let other = null
   for (const line of stdout.split('\n')) {

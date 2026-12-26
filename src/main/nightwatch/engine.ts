@@ -1475,8 +1475,8 @@ export class NightWatch {
    * Retires the worktree and branch this night created for a run and has not released yet. Safe to
    * call again: a released run is forgotten, so a worktree or branch someone recreated under the
    * same name is never touched. A run worktree is moved to Regatta's trash while it is still the one
-   * we made and nothing is using it (trashOwnedWorktree), and its branch stays until Empty trash
-   * deletes it; a folder a process could not be stopped in is never removed. Callers hold the
+   * we made and nothing is using it (trashOwnedWorktree), and Empty trash checks whether it can
+   * delete the branch. A folder a process could not be stopped in is never removed. Callers hold the
    * repository lock.
    */
   private async cleanupRun(runtime: NightRuntime, run: NightTaskRun): Promise<{ worktrees: number; branches: number; kept: string[]; copies: string[] }> {
@@ -1497,7 +1497,7 @@ export class NightWatch {
         if (result.status === 'trashed') {
           worktrees++
           copies.push(
-            `Moved its worktree to Regatta's trash (${result.trashPath}). Its branch ${own.branch} stays until you empty the trash in Settings > Storage.`
+            `Moved its worktree to Regatta's trash (${result.trashPath}). Its branch ${own.branch} was kept. When you empty the trash in Settings > Storage, Regatta checks whether it can delete that branch.`
           )
           if (result.keepRef) {
             const name = await this.restoreName(root, run.id)

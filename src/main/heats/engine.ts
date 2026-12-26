@@ -1138,7 +1138,7 @@ export class HeatEngine {
         if (result.status === 'trashed') {
           worktrees++
           kept.push(
-            `Moved its worktree to Regatta's trash (${result.trashPath}). Its branch ${own.branch} stays until you empty the trash in Settings > Storage.`
+            `Moved its worktree to Regatta's trash (${result.trashPath}). Its branch ${own.branch} was kept. When you empty the trash in Settings > Storage, Regatta checks whether it can delete that branch.`
           )
           if (result.keepRef) {
             let restored = `heat-${runtime.heat.id}-${lane.id}-restored`

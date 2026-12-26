@@ -837,6 +837,10 @@ describe('what an agent said reaches the next step as it was said', () => {
 })
 
 describe('dependencies are copied into a worktree, never linked', () => {
+  // Only tests that need a successful copy require APFS clonefile on macOS.
+  // Linux filesystems may not support reflinks. Still test removal, reinstall and refusal there.
+  const offMac = process.platform !== 'darwin'
+
   /** A project with a package.json, a lockfile that needs no download, and a node_modules worth protecting. Returns its fingerprint. */
   function withModules(h: Harness): string {
     commit(
@@ -858,7 +862,7 @@ describe('dependencies are copied into a worktree, never linked', () => {
   }
 
   /** What a careless script does to node_modules, each with a test that it really happened in the folder it ran in. */
-  function harms(): { name: string; command: string; proof: string }[] {
+  function harms(): { name: string; command: string; proof: string; needsCopy?: boolean }[] {
     // npm runs with a home of its own, so it reads and writes nothing of the real one.
     const home = temp('regatta-flow-home-')
     return [
@@ -870,6 +874,7 @@ describe('dependencies are copied into a worktree, never linked', () => {
       },
       {
         name: 'a write through node_modules',
+        needsCopy: true,
         command: 'echo changed > node_modules/dep/index.js && rm -rf node_modules/dep/lib && rm node_modules/.bin/tool',
         proof: 'test ! -e node_modules/dep/lib'
       }
@@ -877,7 +882,7 @@ describe('dependencies are copied into a worktree, never linked', () => {
   }
 
   for (const harm of harms()) {
-    it(`a check that runs ${harm.name} leaves the project's own node_modules as it was`, async () => {
+    it.skipIf(offMac && harm.needsCopy === true)(`a check that runs ${harm.name} leaves the project's own node_modules as it was`, async () => {
       const h = writerHarness()
       const before = withModules(h)
       const run = await endedRun(h, { steps: [agentStep('s1'), checkStep('s2', `${harm.command} && ${harm.proof}`)] })
@@ -887,7 +892,7 @@ describe('dependencies are copied into a worktree, never linked', () => {
       expect(digest(join(h.repo, 'node_modules'))).toBe(before)
     }, LONG)
 
-    it(`an agent that runs ${harm.name} in an isolated run leaves the project's own node_modules as it was`, async () => {
+    it.skipIf(offMac && harm.needsCopy === true)(`an agent that runs ${harm.name} in an isolated run leaves the project's own node_modules as it was`, async () => {
       const proofs: (number | null)[] = []
       const careless = (cwd: string): void => {
         execFileSync('/bin/sh', ['-c', harm.command], { cwd, stdio: 'ignore' })
@@ -908,7 +913,7 @@ describe('dependencies are copied into a worktree, never linked', () => {
     }, LONG)
   }
 
-  it('moves a run worktree that holds only its own copy of the dependencies to the trash, on merge and on discard', async () => {
+  it.skipIf(offMac)('moves a run worktree that holds only its own copy of the dependencies to the trash, on merge and on discard', async () => {
     for (const how of ['merge', 'discard'] as const) {
       const h = writerHarness()
       const before = withModules(h)
@@ -931,7 +936,7 @@ describe('dependencies are copied into a worktree, never linked', () => {
     }
   }, LONG)
 
-  it('does not commit the copy when the repository does not ignore node_modules, and still moves the worktree to the trash', async () => {
+  it.skipIf(offMac)('does not commit the copy when the repository does not ignore node_modules, and still moves the worktree to the trash', async () => {
     const h = writerHarness()
     // The repository stops ignoring it: git would add the whole copy with everything else.
     commit(h.repo, { '.gitignore': 'local/\n' }, 'stop ignoring node_modules')
@@ -946,7 +951,7 @@ describe('dependencies are copied into a worktree, never linked', () => {
     expect(digest(join(h.repo, 'node_modules'))).toBe(before)
   }, LONG)
 
-  it('preserves a run worktree whose node_modules was replaced inside the trash', async () => {
+  it.skipIf(offMac)('preserves a run worktree whose node_modules was replaced inside the trash', async () => {
     const h = writerHarness()
     withModules(h)
     const run = await endedRun(h)
@@ -976,7 +981,7 @@ describe('dependencies are copied into a worktree, never linked', () => {
     expect(existsSync(run.worktree!)).toBe(false)
   }, LONG)
 
-  it('puts the copy where Node finds it from a project folder below the top: at the top of the worktree', async () => {
+  it.skipIf(offMac)('puts the copy where Node finds it from a project folder below the top: at the top of the worktree', async () => {
     const h = makeHarness({ claude: SCENARIOS['writer']! })
     commit(h.repo, { 'pkg/package.json': '{"name":"pkg","version":"1.0.0","private":true,"scripts":{"test":"mytool"}}\n' }, 'add pkg')
     mkdirSync(join(h.repo, 'pkg', 'node_modules', 'fake-dep'), { recursive: true })

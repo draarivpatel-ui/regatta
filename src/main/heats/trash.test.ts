@@ -994,12 +994,26 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
       expect(o.status).toBe('deleted')
       expect(o.branchDeleted).toBe(false)
     }
+    expect(sh(['rev-parse', 'refs/heads/' + absBranch], repo).trim()).toBe(absCommit)
+    expect(sh(['rev-parse', 'refs/heads/' + relBranch], repo).trim()).toBe(relCommit)
     expect(existsSync(absTrashPath)).toBe(false)
     expect(existsSync(absGitDir)).toBe(false)
     expect(existsSync(relTrashPath)).toBe(false)
     expect(existsSync(relGitDir)).toBe(false)
     expect(sh(['rev-list', 'refs/regatta/discarded/unrepaired-lost-abs'], repo)).toContain(absCommit)
     expect(sh(['rev-list', 'refs/regatta/discarded/unrepaired-lost-rel'], repo)).toContain(relCommit)
+  })
+
+  it('shows the Git warning that kept a branch when checking other branches and tags', async () => {
+    const { repo, worktreesDir, branch, record } = await makeLane('warning')
+    const tip = sh(['rev-parse', 'HEAD'], repo).trim()
+    expect((await trashOwnedWorktree(record)).status).toBe('trashed')
+    // A sync tool left a second copy of the main ref with an invalid name.
+    writeFileSync(join(repo, '.git', 'refs', 'heads', 'main 2'), tip + '\n')
+    const { outcomes } = await emptyTrash(worktreesDir)
+    expect(outcomes).toMatchObject([{ status: 'deleted', branch, branchDeleted: false }])
+    expect(sh(['rev-parse', 'refs/heads/' + branch], repo).trim()).toBe(tip)
+    expect(outcomes[0]!.reason).toContain('main 2')
   })
 
   it('explains a changed recorded tip without guessing who made the commit', async () => {

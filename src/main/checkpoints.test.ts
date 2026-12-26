@@ -7,8 +7,6 @@ import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { Checkpoints, parseNumstat } from './checkpoints'
 
-const IDENTITY = ['-c', 'user.name=Regatta Test', '-c', 'user.email=test@regatta.local', '-c', 'commit.gpgsign=false']
-
 function git(args: string[], cwd: string): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 15_000 })
 }
@@ -24,10 +22,12 @@ function temp(prefix: string): string {
 function makeRepo(): string {
   const dir = temp('regatta-chk-repo-')
   git(['init', '-b', 'main'], dir)
+  git(['config', 'user.name', 'Regatta Test'], dir)
+  git(['config', 'user.email', 'test@regatta.local'], dir)
   writeFileSync(join(dir, 'a.txt'), 'a original\n')
   writeFileSync(join(dir, 'c.txt'), 'c original\n')
   git(['add', '.'], dir)
-  git([...IDENTITY, 'commit', '-m', 'initial commit'], dir)
+  git(['-c', 'commit.gpgsign=false', 'commit', '-m', 'initial commit'], dir)
   return dir
 }
 
@@ -62,6 +62,7 @@ describe('parseNumstat', () => {
 })
 
 describe('Checkpoints', () => {
+  // Rollback and redo run real Git and lsof processes, which can take over five seconds in parallel CI.
   it('records steps, rolls back, and redoes without modifying project git', async () => {
     const baseDir = temp('regatta-chk-base-')
     const cwd = makeRepo()
@@ -156,7 +157,7 @@ describe('Checkpoints', () => {
     const branchAfterRedo = git(['rev-parse', '--abbrev-ref', 'HEAD'], cwd).trim()
     expect(headAfterRedo).toBe(headBefore)
     expect(branchAfterRedo).toBe(branchBefore)
-  })
+  }, 30_000)
 
   it('drops a step with no changes', async () => {
     const baseDir = temp('regatta-chk-base-')
@@ -203,7 +204,7 @@ describe('Checkpoints', () => {
     const res = await instance2.rollback(loaded[0]!.id)
     expect(res.verified).toBe(true)
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a original\n')
-  })
+  }, 30_000)
 
   it('ends open step if a second stepStart is called before stepEnd', async () => {
     const baseDir = temp('regatta-chk-base-')

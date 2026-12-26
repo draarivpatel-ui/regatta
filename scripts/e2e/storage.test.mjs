@@ -94,8 +94,8 @@ export default async function storage() {
       t.check('the kept row has Show in Finder and Copy command', (await dirtyRow.locator('[data-testid=storage-leftover-reveal]').count()) === 1 && (await dirtyRow.locator('[data-testid=storage-leftover-copy]').count()) === 1)
       t.check('the removable row has no reason', (await cleanRow.locator('[data-testid=storage-leftover-reason]').count()) === 0)
       t.check(
-        'the hint says selected worktrees move to trash and branches stay until trash is emptied',
-        (await text(win.locator('[data-testid=storage-hint]'))) === "Selected worktrees move into Regatta's trash with their files and commits kept. Branches stay until you empty the trash."
+        'the hint explains when Regatta checks whether it can delete branches',
+        (await text(win.locator('[data-testid=storage-hint]'))) === "Selected worktrees move into Regatta's trash with their files and commits kept. When you empty the trash, Regatta checks which branches it can delete."
       )
       t.check('Move to trash waits for a pick', await win.locator('[data-testid=storage-remove]').isDisabled())
       await scrollContent(true)
@@ -152,7 +152,7 @@ export default async function storage() {
       const confirmText = await text(win.locator('[data-testid=storage-confirm-panel]'))
       t.check(
         'the confirmation states the count and trash behavior',
-        confirmText.includes("Move 1 worktree to Regatta's trash? Its folder moves into .regatta-trash; its branch stays until you empty the trash."),
+        confirmText.includes("Move 1 worktree to Regatta's trash? Its folder moves into .regatta-trash. Emptying the trash may also delete its branch."),
         confirmText
       )
       await scrollContent(true)

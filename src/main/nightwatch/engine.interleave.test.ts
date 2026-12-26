@@ -264,7 +264,7 @@ describe('a branch that moves after the merge was checked', () => {
     expect(moved).not.toBe('')
     expect(sh(['rev-parse', run.branch!], repo).trim()).toBe(moved)
     expect(result.summary).toContain('Removed 1 worktree and 0 branches.')
-    expect(result.summary).toContain(`Its branch ${run.branch} stays until you empty the trash in Settings > Storage.`)
+    expect(result.summary).toContain(`Its branch ${run.branch} was kept. When you empty the trash in Settings > Storage, Regatta checks whether it can delete that branch.`)
   }, 90000)
 })
 
