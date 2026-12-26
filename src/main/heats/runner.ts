@@ -45,6 +45,8 @@ export interface ParsedCommand {
 
 const ANSI_REGEX = /[\u001b\u009b][[\]()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g
 const TOKENS_LINE_REGEX = /tokens:\s*(\d+)/i
+/** A line that is only a count, unlike a diagnostic such as `max_tokens: 8192`. */
+const TOKENS_ONLY_REGEX = /^\s*tokens:\s*(\d+)\s*$/i
 const FAKE_COMMAND_REGEX = /^ran:\s*(.+?)\s*\(exit\s+(-?\d+)\)(?:\s(.*))?$/
 const MAX_COMMAND_OUTPUT = 4096
 
@@ -285,11 +287,14 @@ export function runAgent(opts: RunOptions): RunHandle {
 
   let stopped = false
   let tokens: number | null = null
+  /** A plain count among the diagnostics, used at the end when the JSON stream gave none. */
+  let diagnosticTokens: number | null = null
   let child: ChildProcess | null = null
   let group: GroupSupervisor | null = null
   const pendingBash = new Map<string, string>()
   const replies = new Map<string, number>()
-  const startTime = Date.now()
+  const startTime = performance.now()
+  const elapsed = (): number => Math.round(performance.now() - startTime)
 
   const donePromise = new Promise<RunResult>((resolve) => {
     child = spawn(command, args, {
@@ -332,6 +337,15 @@ export function runAgent(opts: RunOptions): RunHandle {
           // `codex exec` runs one turn and counts it once, when the turn is over.
           onTokens(tokens, parsed.final ?? false)
         }
+        return
+      }
+
+      // These agents report commands only on their JSON stream, and usage too unless it gave none.
+      if (agent === 'claude' || agent === 'codex') {
+        const only = line.match(TOKENS_ONLY_REGEX)
+        if (only) diagnosticTokens = Number(only[1])
+        const cleaned = cleanLine(line)
+        if (cleaned) onActivity(cleaned)
         return
       }
 
@@ -380,14 +394,19 @@ export function runAgent(opts: RunOptions): RunHandle {
 
     child.on('error', (err) => {
       onActivity(`Spawn error: ${err.message}`)
-      resolve({ exitCode: null, durationMs: Date.now() - startTime, tokens, stopped })
+      resolve({ exitCode: null, durationMs: elapsed(), tokens, stopped })
     })
 
     // Done only once the agent and every process of its group are gone.
     void group.done.then((code) => {
       if (stdoutBuffer) handleLine(stdoutBuffer, 'stdout')
       if (stderrBuffer) handleLine(stderrBuffer, 'stderr')
-      resolve({ exitCode: code, durationMs: Date.now() - startTime, tokens, stopped, ...(group?.stuck ? { stuck: true } : {}) })
+      // Not earlier: a budget cannot take back a count that turns out to be too high.
+      if (tokens === null && diagnosticTokens !== null) {
+        tokens = diagnosticTokens
+        onTokens(tokens, true)
+      }
+      resolve({ exitCode: code, durationMs: elapsed(), tokens, stopped, ...(group?.stuck ? { stuck: true } : {}) })
     })
   })
 

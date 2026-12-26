@@ -5,6 +5,7 @@
 import type { ChatAgent } from '../../shared/chat'
 
 export type TurnEvent =
+  | { kind: 'message-start' }
   /** The CLI's own session id, so the next turn can continue the same conversation. */
   | { kind: 'session'; id: string }
   /** A piece of the assistant message as it streams in. */
@@ -40,6 +41,7 @@ export function parseClaudeLine(line: string): TurnEvent[] {
 
   if (type === 'stream_event') {
     const event = record(data['event'])
+    if (event?.['type'] === 'message_start') return [{ kind: 'message-start' }]
     const delta = record(event?.['delta'])
     if (text(event?.['type']) === 'content_block_delta' && text(delta?.['type']) === 'text_delta') {
       const piece = rawText(delta?.['text'])
@@ -94,6 +96,13 @@ export function parseCodexLine(line: string): TurnEvent[] {
   const tokens = findTokens(data)
   if (tokens !== null) events.push({ kind: 'tokens', tokens })
 
+  const msg = record(data['msg']) ?? record(data['data'])
+  const reasoning = [data, msg, record(data['item'])].some((part) => {
+    const type = text(part?.['type'])
+    return type === 'reasoning' || type?.startsWith('agent_reasoning')
+  })
+  if (reasoning) return events
+
   const refusal = findRefusal(refusable(data))
   if (refusal) events.push({ kind: 'write-request', summary: truncate(refusal, SUMMARY_LENGTH) })
 
@@ -128,7 +137,6 @@ function codexActivity(data: Record<string, unknown>): TurnEvent[] {
     const line = Array.isArray(command) ? command.map((part) => text(part) ?? '').join(' ') : text(command)
     if (line) return [{ kind: 'tool', text: `Bash ${truncate(line, DETAIL_LENGTH)}` }]
   }
-  if (msgType.startsWith('agent_reasoning') || itemType.startsWith('agent_reasoning')) return []
 
   if (isMessageDelta(msgType) || isMessageDelta(itemType)) {
     const piece = deltaText(msg) ?? deltaText(item)
@@ -172,7 +180,6 @@ function codexMessage(
   if (msgType === 'task_complete' || itemType === 'task_complete') {
     return text(msg?.['last_agent_message']) ?? text(msg?.['message']) ?? text(msg?.['text']) ?? text(item?.['text'])
   }
-  if (msgType === 'agent_reasoning' || msgType === 'agent_reasoning_section_break' || msgType.startsWith('agent_reasoning')) return null
   if (msgType === 'error' || msgType === 'stream_error' || msgType === 'turn_failed') return null
   return text(data['message']) ?? text(data['text']) ?? text(msg?.['message']) ?? text(msg?.['text']) ?? null
 }
