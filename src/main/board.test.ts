@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Decision, HeatState, LaneState } from '@shared/heats'
+import type { Decision, LaneState } from '@shared/heats'
 import type { FlowRun } from '@shared/flows'
 import type { NightState, NightTaskRun } from '@shared/nightwatch'
 import type { AgentKind, SessionInfo } from '@shared/types'

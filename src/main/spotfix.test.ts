@@ -628,7 +628,7 @@ describe('SpotFixEngine undo', () => {
     const { engine, project } = makeHarness({
       apply: (cwd) => writeFileSync(join(cwd, 'a.txt'), 'a edited by agent\n'),
       checkpoints: {
-        end: async (sessionId) => {
+        end: async () => {
           ends += 1
           if (ends === 2) throw new Error('the end snapshot failed')
         }

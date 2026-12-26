@@ -33,7 +33,6 @@ function makeDeps(
   session: SessionInfo,
   opts: { notifications?: boolean; windowFocused?: boolean; now?: () => number } = {}
 ) {
-  const c = opts.now ? clock(1_000_000) : null
   return {
     prefs: () => ({ notifications: opts.notifications ?? true }),
     session: (id: string) => (id === session.id ? session : undefined),

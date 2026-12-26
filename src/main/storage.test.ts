@@ -4,12 +4,12 @@
 import { removalSummary } from '../renderer/src/overlays/settings/storage/labels'
 import { execFileSync, spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import type { LeftoverWorktree, StorageReport } from '../shared/types'
-import { COPY_MARKER, provideModules, setGitOpsHooksSandbox } from './heats/git-ops'
+import { provideModules, setGitOpsHooksSandbox } from './heats/git-ops'
 import { emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, type StorageDeps } from './storage'
 
 const IDENTITY = ['-c', 'user.name=Regatta Test', '-c', 'user.email=test@regatta.local', '-c', 'commit.gpgsign=false']
@@ -164,14 +164,6 @@ function wrapGit(prelude: string): { stop: () => void } {
       process.env['PATH'] = saved
     }
   }
-}
-
-/** Writes into `folder` the marker provideModules leaves in a copy of node_modules: the folder's own inode and creation time. */
-function markFolder(folder: string, content?: string): string {
-  const stat = lstatSync(folder)
-  const text = content ?? `${stat.ino}:${stat.birthtimeMs}\n`
-  writeFileSync(join(folder, COPY_MARKER), text)
-  return text
 }
 
 /** Runs `fn` with an environment variable set, then puts it back. */

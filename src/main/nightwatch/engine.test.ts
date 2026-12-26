@@ -4,11 +4,10 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { AGENTS } from '../../shared/agents'
-import type { CheckSpec, CheckResult, GateResult, TestCounts } from '../../shared/heats'
+import type { CheckSpec, GateResult } from '../../shared/heats'
 import type { NightState, NightTaskRun } from '../../shared/nightwatch'
-import type { MergeResult } from '../../shared/ipc'
 import type { AgentKind, DetectedAgent } from '../../shared/types'
 import { NightWatch as RealNightWatch } from './engine'
 import { emptyTrash, listTrash } from '../heats/git-ops'
@@ -193,14 +192,6 @@ function night(harness: Harness, id: string) {
   const found = harness.engine.state().nights.find((n) => n.id === id)
   if (!found) throw new Error(`Night ${id} is not in the list`)
   return found
-}
-
-function runOf(state: NightState, runId: string): NightTaskRun {
-  for (const n of state.nights) {
-    const found = n.runs.find((r) => r.id === runId)
-    if (found) return found
-  }
-  throw new Error(`No run ${runId}`)
 }
 
 function gate(run: NightTaskRun, id: GateResult['id']): GateResult {

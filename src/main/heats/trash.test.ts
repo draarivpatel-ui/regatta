@@ -281,7 +281,6 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
     const fd = openSync(logPath, 'a')
 
     const readyFile = join(path, 'child-ready')
-    const goFile = join(path, 'child-go')
     const childScript = [
       'const fs = require("node:fs");',
       'fs.writeFileSync("child-ready", "ready");',

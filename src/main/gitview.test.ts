@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { errorLine, gitCommit, gitEnv, gitDiff, gitLog, gitOverview, gitStage, gitUnstage, gitWorktrees, hooksFor, hooksFromPaths, setHooksSandbox } from './gitview'
-import { createWorktree, worktreesDir } from './git'
+import { createWorktree } from './git'
 
 const IDENTITY = ['-c', 'user.name=Regatta Test', '-c', 'user.email=test@regatta.local', '-c', 'commit.gpgsign=false']
 

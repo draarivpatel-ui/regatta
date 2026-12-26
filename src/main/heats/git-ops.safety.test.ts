@@ -685,13 +685,6 @@ describe('a node_modules the project tracks itself', () => {
   }, 30000)
 })
 
-async function kept(record: OwnedWorktree, reasonPart: string): Promise<void> {
-  const result = await removeOwnedWorktree(record)
-  expect(result.status).toBe('kept')
-  expect(result.reason).toContain(reasonPart)
-  expect(existsSync(record.path)).toBe(true)
-}
-
 /** A fingerprint of a whole folder: names, file contents and link targets. */
 function treeHash(root: string): string {
   const hash = createHash('sha1')

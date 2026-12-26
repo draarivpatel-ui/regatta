@@ -132,7 +132,6 @@ describe('tail', () => {
 
 describe('runCheck', () => {
   const done: CheckSpec = { name: 'done', command: 'test -f DONE.txt', kind: 'required' }
-  const guard: CheckSpec = { name: 'guard', command: 'test -f GUARD.txt', kind: 'guard' }
 
   it('passes and fails with the exit code of the command', async () => {
     const dir = temp()
