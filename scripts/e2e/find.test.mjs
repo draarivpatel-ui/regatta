@@ -33,6 +33,19 @@ export default async function find() {
     await t.shot('02-results')
   })
 
+  await t.step('editing keeps the submitted highlight and clearing resets Find', async () => {
+    const input = win.locator('[data-testid=find-input]')
+    const row = win.locator('[data-testid=find-result]')
+    await input.fill('const')
+    t.check('the original match is still highlighted', await row.getByText('answer', { exact: true }).count() === 1)
+    await input.fill('')
+    t.check('no old results remain', await row.count() === 0)
+    t.check('the idle message returns', await win.locator('[data-testid=find-status]').innerText() === 'Search every text file in the project.')
+    await input.fill('42')
+    await input.press('Enter')
+    await row.getByText('42', { exact: true }).waitFor({ timeout: 15000 })
+  })
+
   await t.step('clicking a result opens the Files panel', async () => {
     await win.locator('[data-testid=find-result]').first().click()
     await win.waitForSelector('[data-testid=side-panel-files]', { timeout: 5000 })

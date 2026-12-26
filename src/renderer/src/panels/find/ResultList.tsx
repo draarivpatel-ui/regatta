@@ -18,19 +18,14 @@ export function groupByFile(matches: SearchMatch[]): FileGroup[] {
   return [...byPath.entries()].map(([path, group]) => ({ path, matches: group }))
 }
 
-interface Query {
-  text: string
-  regex: boolean
-  caseSensitive: boolean
-}
-
 interface Span {
   start: number
   end: number
 }
 
 /** Start and end offsets of every occurrence of the query inside one line. */
-function matchSpans(line: string, query: Query): Span[] {
+function matchSpans(line: string, query: SearchQuery): Span[] {
+  if (!query.text) return []
   const spans: Span[] = []
   if (query.regex) {
     let re: RegExp
@@ -47,13 +42,13 @@ function matchSpans(line: string, query: Query): Span[] {
   }
   const hay = query.caseSensitive ? line : line.toLowerCase()
   const needle = query.caseSensitive ? query.text : query.text.toLowerCase()
-  for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + Math.max(needle.length, 1))) {
+  for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + needle.length)) {
     spans.push({ start: at, end: at + needle.length })
   }
   return spans
 }
 
-function HighlightedLine({ text, query }: { text: string; query: Query }): React.JSX.Element {
+function HighlightedLine({ text, query }: { text: string; query: SearchQuery }): React.JSX.Element {
   const spans = matchSpans(text, query)
   const parts: React.JSX.Element[] = []
   let pos = 0
@@ -70,7 +65,7 @@ function HighlightedLine({ text, query }: { text: string; query: Query }): React
   return <>{parts}</>
 }
 
-function ResultRow({ match, query }: { match: SearchMatch; query: Query }): React.JSX.Element {
+function ResultRow({ match, query }: { match: SearchMatch; query: SearchQuery }): React.JSX.Element {
   return (
     <button
       type="button"
@@ -88,7 +83,7 @@ function ResultRow({ match, query }: { match: SearchMatch; query: Query }): Reac
   )
 }
 
-export function ResultList({ matches, query }: { matches: SearchMatch[]; query: Query }): React.JSX.Element {
+export function ResultList({ matches, query }: { matches: SearchMatch[]; query: SearchQuery }): React.JSX.Element {
   const groups = groupByFile(matches)
   return (
     <div>
