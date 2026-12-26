@@ -129,6 +129,25 @@ describe('a save during a roll back', () => {
 })
 
 describe('P2-5: disk errors are not conflicts', () => {
+  it('can be retried when the record of a write is refused', async () => {
+    const { cwd, c } = setup({ 'a.txt': 'a original\n' })
+    const path = join(cwd, 'a.txt')
+    await c.stepStart('s1', 'fake', cwd, 'delete')
+    rmSync(path)
+    await c.stepEnd('s1')
+    const step = c.list('s1')[0]!
+    ctl.afterAppend = () => {
+      throw Object.assign(new Error('EPERM: operation not permitted, open'), { code: 'EPERM' })
+    }
+
+    const res = await c.rollback(step.id)
+
+    expect(res.verified).toBe(false)
+    expect(res.files[0]).toMatchObject({ error: true, note: expect.stringMatching(/could not be written/) })
+    expect((await c.rollback(step.id)).verified).toBe(true)
+    expect(readFileSync(path, 'utf8')).toBe('a original\n')
+  })
+
   it('refuses the whole operation when a path cannot be read while planning', async () => {
     const { cwd, c } = setup({ 'a.txt': 'a original\n', 'c.txt': 'c original\n' })
     await c.stepStart('s1', 'fake', cwd, 'edit')

@@ -1582,12 +1582,8 @@ export class Checkpoints {
       throw err
     }
     if (!entryMatches(cur, item.from)) return { kept: 'you edited it since' }
-    const checked = (change: () => void): string | null =>
-      write(() => {
-        const why = this.lastCheck(ctx, item.file.path, cur)
-        if (!why) change()
-        return why
-      })
+    const checked = (change: () => string | void): string | null =>
+      write(() => this.lastCheck(ctx, item.file.path, cur) ?? (change() || null))
 
     const to = item.to
     if (to.kind === 'absent') {
@@ -1624,14 +1620,15 @@ export class Checkpoints {
       // The target is raw bytes: never decode it.
       const target = readFileSync(item.extracted)
       if (cur.kind === 'absent') {
-        try {
-          const why = checked(() => symlinkSync(target as unknown as string, g.abs))
-          if (why) return { kept: why }
-        } catch (err) {
-          if (errCode(err) === 'EEXIST') return { kept: 'you edited it since' }
-          throw err
-        }
-        return 'applied'
+        const why = checked(() => {
+          try {
+            symlinkSync(target as unknown as string, g.abs)
+          } catch (err) {
+            if (errCode(err) === 'EEXIST') return 'you edited it since'
+            throw err
+          }
+        })
+        return why ? { kept: why } : 'applied'
       }
       const tmp = join(dirname(g.abs), `.regatta-${randomBytes(6).toString('hex')}.tmp`)
       symlinkSync(target as unknown as string, tmp)
@@ -1658,17 +1655,19 @@ export class Checkpoints {
       if (cur.kind === 'file' && (await this.openForWriting(g.abs))) return { kept: OPEN_WRITER }
       if (cur.kind === 'absent') {
         // A hard link is the only way to create the file complete and without ever replacing another one.
-        try {
-          const why = checked(() => linkSync(tmp, g.abs))
-          if (why) return { kept: why }
-        } catch (err) {
-          const code = errCode(err)
-          if (code === 'EEXIST') return { kept: 'you edited it since' }
-          if (code === 'EPERM' || code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS' || code === 'EXDEV' || code === 'EMLINK') {
-            return { kept: NO_HARD_LINKS }
+        const why = checked(() => {
+          try {
+            linkSync(tmp, g.abs)
+          } catch (err) {
+            const code = errCode(err)
+            if (code === 'EEXIST') return 'you edited it since'
+            if (code === 'EPERM' || code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS' || code === 'EXDEV' || code === 'EMLINK') {
+              return NO_HARD_LINKS
+            }
+            throw err
           }
-          throw err
-        }
+        })
+        if (why) return { kept: why }
       } else {
         const why = checked(() => renameSync(tmp, g.abs))
         if (why) return { kept: why }
