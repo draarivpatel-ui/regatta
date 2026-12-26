@@ -293,7 +293,8 @@ describe('checks in a temporary worktree', () => {
     expect(sh(['rev-list', '--count', `main..${run.branch}`], h.repo).trim()).toBe('1')
   }, LONG)
 
-  it('gives the check and the run each their own copy of the project node_modules, never a link', async () => {
+  // This needs the APFS clonefile copy on macOS. Linux filesystems may not support reflinks.
+  it.skipIf(process.platform !== 'darwin')('gives the check and the run each their own copy of the project node_modules, never a link', async () => {
     const h = writerHarness()
     mkdirSync(join(h.repo, 'node_modules'))
     writeFileSync(join(h.repo, 'node_modules', 'marker.txt'), 'installed\n')
