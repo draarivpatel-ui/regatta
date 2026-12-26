@@ -96,8 +96,15 @@ function put(from: string, to: string, own: boolean): void {
     if (!['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV', 'EMLINK'].includes(code ?? '')) throw err
     return move(from, to)
   }
-  // On restart leave the spare link with the record. Recovery never unlinks a file.
-  if (own) unlinkSync(from)
+  // The live name is installed. A busy staging name can stay until retirement, just
+  // like a spare link left by a restart. The final inventory checks both names.
+  if (own) {
+    try {
+      unlinkSync(from)
+    } catch {
+      check(stamp(from) === stamp(to))
+    }
+  }
 }
 
 function paths(folder: string, scratch: string, name: string) {

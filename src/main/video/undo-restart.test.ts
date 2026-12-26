@@ -110,6 +110,17 @@ it.each(['undo', 'recover before', 'recover after', 'roll back'])('can %s on a v
   expect(listSnapshots(folder)).toEqual(installed ? [] : ['1'])
 })
 
+it('treats a linked file as installed even if removing its staging name fails', () => {
+  const { folder, index, restart, undo } = video()
+  before = (from, to) => {
+    if (basename(from) === 'index.html' && to === 'undefined') throw new Error('EBUSY')
+  }
+  undo()
+  expect(readFileSync(index, 'utf8')).toBe('old')
+  expect(listSnapshots(folder)).toEqual([])
+  expect(restart().list()[0]?.undoWarning).toBeUndefined()
+})
+
 it.each(['copy', 'journal', 'publish'])('does not touch live files after a stop at %s', (step) => {
   const { restart, undo, index, history } = video()
   interrupt(undo, (from, to) => {
