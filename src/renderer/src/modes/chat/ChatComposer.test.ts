@@ -1,12 +1,14 @@
 import { expect, it, vi } from 'vitest'
-import type { Conversation } from '@shared/chat'
+import type { Conversation, Teammate } from '@shared/chat'
 import { ChatComposer } from './ChatComposer'
+import { Composer } from '../agents/Composer'
 import { useChat } from '../../store/chat'
 
 let draft = ''
 vi.mock('react', async (original) => ({
   ...await original<typeof import('react')>(),
   useEffect: (effect: () => void) => { effect() },
+  useRef: (current: unknown) => ({ current }),
   useState: (value: unknown) => value === ''
     ? [draft, (next: string | ((old: string) => string)) => { draft = typeof next === 'function' ? next(draft) : next }]
     : [value, () => {}]
@@ -54,4 +56,33 @@ it('gives a rejected message back in its own chat only', async () => {
   draft = ''
   show('a')
   expect(draft).toBe('For A')
+})
+
+it('restores a refused crew message once in its own conversation, ahead of new typing', async () => {
+  const crew = (chatId: string) => Composer({
+    chatId, teammate: { agent: 'claude', name: 'Ada', id: 'ada' } as Teammate,
+    isRunning: false, onStop: vi.fn(), onSend: (text) => useChat.getState().send(chatId, text, 'read')
+  })
+  draft = 'For Ada'
+  crew('first').props.children.props.children[0].props.onKeyDown({ key: 'Enter', preventDefault: vi.fn() })
+  expect(draft).toBe('')
+  await settle()
+  draft = 'Other chat'
+  crew('second')
+  expect(draft).toBe('Other chat')
+  draft = 'More'
+  crew('first')
+  crew('first')
+  expect(draft).toBe('For Ada\nMore')
+  expect(useChat.getState().unsent.first).toBeUndefined()
+})
+
+it('accepts only one Enter before the pending send renders', async () => {
+  draft = 'Only once'
+  const composer = show('pending')
+  press(composer)
+  press(composer)
+  await settle()
+  show('pending')
+  expect(draft).toBe('Only once')
 })

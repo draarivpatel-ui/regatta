@@ -56,6 +56,9 @@ it('keeps the last saved preference and explains a refused change', async () => 
   const screen = render()
   expect(find(screen, 'role', 'alert')?.children).toContain('Disk full')
   expect(find(screen, 'onPatch')?.prefs).toEqual({ quietAfterSec: 8 })
+  const openAbout = find(screen, 'data-testid', 'settings-nav-about')!.onClick as () => void
+  openAbout()
+  expect(find(render(), 'role', 'alert')).toBeUndefined()
 })
 
 it('keeps the skill editor open when deletion cannot be saved', async () => {

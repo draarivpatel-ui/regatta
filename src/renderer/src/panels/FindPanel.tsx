@@ -1,7 +1,7 @@
 // Find beside the panes.
 
 import { useCallback, useState } from 'react'
-import type { SearchResult } from '@shared/types'
+import type { SearchQuery, SearchResult } from '@shared/types'
 import { bridge } from '../lib/bridge'
 import { Button } from '../components/ui'
 import { ResultList } from './find/ResultList'
@@ -9,7 +9,7 @@ import { ResultList } from './find/ResultList'
 type Status =
   | { kind: 'idle' }
   | { kind: 'loading' }
-  | { kind: 'done'; result: SearchResult }
+  | { kind: 'done'; result: SearchResult; query: SearchQuery }
   | { kind: 'error'; message: string }
 
 function statusText(status: Status): string {
@@ -38,12 +38,16 @@ export function FindPanel(): React.JSX.Element {
 
   const run = useCallback(async () => {
     if (!text) return
-    setStatus({ kind: 'loading' })
+    const query = { text, regex, caseSensitive, limit: 500 }
+    const loading = { kind: 'loading' } as const
+    setStatus(loading)
+    // Clearing the input or starting another search replaces this request's loading state.
+    const finish = (next: Status) => setStatus((current) => current === loading ? next : current)
     try {
-      const result = await bridge.invoke('search:run', { text, regex, caseSensitive, limit: 500 })
-      setStatus({ kind: 'done', result })
+      const result = await bridge.invoke('search:run', query)
+      finish({ kind: 'done', result, query })
     } catch (err) {
-      setStatus({ kind: 'error', message: err instanceof Error ? err.message : String(err) })
+      finish({ kind: 'error', message: err instanceof Error ? err.message : String(err) })
     }
   }, [text, regex, caseSensitive])
 
@@ -54,7 +58,10 @@ export function FindPanel(): React.JSX.Element {
           <input
             data-testid="find-input"
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value)
+              if (!e.target.value) setStatus({ kind: 'idle' })
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') void run()
             }}
@@ -88,7 +95,7 @@ export function FindPanel(): React.JSX.Element {
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto py-1">
-        {status.kind === 'done' && <ResultList matches={status.result.matches} query={{ text, regex, caseSensitive }} />}
+        {status.kind === 'done' && <ResultList matches={status.result.matches} query={status.query} />}
       </div>
     </div>
   )

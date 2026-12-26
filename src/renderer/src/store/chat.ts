@@ -57,8 +57,10 @@ export const useChat = create<ChatState>((set, get) => {
         bridge.on('chat:removed', ({ id }) =>
           set((s) => {
             const next = { ...s.conversations }
+            const unsent = { ...s.unsent }
             delete next[id]
-            return { conversations: next }
+            delete unsent[id]
+            return { conversations: next, unsent }
           })
         )
         bridge.on('teammates:changed', (teammates) => set({ teammates }))
@@ -73,9 +75,11 @@ export const useChat = create<ChatState>((set, get) => {
       return c
     },
     send: async (id, text, access) => {
+      const hadChat = !!get().conversations[id]
       try {
         await bridge.invoke('chat:send', id, text, access)
       } catch (err) {
+        if (hadChat && !get().conversations[id]) return
         set({ error: message(err) })
         get().keepUnsent(id, text)
       }

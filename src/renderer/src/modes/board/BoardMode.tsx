@@ -10,6 +10,7 @@ import type { Prefs, AgentKind } from '@shared/types'
 import type { BoardAction, BoardCard } from '@shared/board'
 import { BOARD_COLUMNS, buildBoard } from '@shared/board'
 import { bridge } from '../../lib/bridge'
+import { savePreference } from '../../lib/savePreference'
 import { Button } from '../../components/ui'
 import { Modal } from '../../components/overlay'
 import { useSessions } from '../../store/sessions'
@@ -46,7 +47,7 @@ function useLabs(): { prefs: Prefs | null; enableBoard: () => void } {
   }, [])
   const enableBoard = (): void => {
     if (!prefs) return
-    void bridge.invoke('prefs:set', { labs: { ...prefs.labs, board: true } }).catch(() => undefined)
+    savePreference({ labs: { ...prefs.labs, board: true } }, 'Could not turn on Board.')
   }
   return { prefs, enableBoard }
 }
@@ -188,8 +189,11 @@ export function BoardMode(): React.JSX.Element {
       </header>
 
       {saveError && (
-        <p role="alert" data-testid="board-error" className="mx-6 mt-3 rounded-lg border border-st-failed/40 bg-st-failed/10 px-3 py-2 text-[12px] text-st-failed">
-          {saveError}
+        <p role="alert" data-testid="board-error" className="mx-6 mt-3 flex items-center gap-3 rounded-lg border border-st-failed/40 bg-st-failed/10 px-3 py-2 text-[12px] text-st-failed">
+          <span className="min-w-0 flex-1 break-words">{saveError}</span>
+          <button type="button" onClick={clearError} aria-label="Dismiss error" className="shrink-0 text-muted hover:text-fg">
+            Dismiss
+          </button>
         </p>
       )}
 

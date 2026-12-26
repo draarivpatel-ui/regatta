@@ -74,7 +74,7 @@ const NAV: { id: SectionId; label: string; icon: React.JSX.Element; render: (p: 
 export function SettingsScreen({ onClose }: { onClose: () => void }): React.JSX.Element {
   const [section, setSection] = useState<SectionId>('general')
   const [prefs, setPrefs] = useState<Prefs | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ section: SectionId | null; message: string } | null>(null)
 
   useEffect(() => {
     let alive = true
@@ -85,7 +85,7 @@ export function SettingsScreen({ onClose }: { onClose: () => void }): React.JSX.
         if (alive) setPrefs(next)
       })
       .catch(() => {
-        if (alive) setError('Could not load settings. Close Settings and try again.')
+        if (alive) setError({ section: null, message: 'Could not load settings. Close Settings and try again.' })
       })
     return () => {
       alive = false
@@ -100,7 +100,7 @@ export function SettingsScreen({ onClose }: { onClose: () => void }): React.JSX.
       .then(setPrefs)
       .catch((err) => {
         const message = err instanceof Error ? err.message : String(err)
-        setError(`Could not save settings. ${message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`)
+        setError({ section, message: `Could not save settings. ${message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}` })
       })
   }
 
@@ -128,7 +128,9 @@ export function SettingsScreen({ onClose }: { onClose: () => void }): React.JSX.
           ))}
         </nav>
         <div className="min-w-0 flex-1 overflow-y-auto pr-1 pl-5">
-          {error && <p role="alert" className="mb-3 text-[12px] text-st-failed">{error}</p>}
+          {error && (error.section === null || error.section === section) && (
+            <p role="alert" className="mb-3 text-[12px] text-st-failed">{error.message}</p>
+          )}
           {NAV.find((item) => item.id === section)?.render({ prefs, onPatch: patchPrefs })}
         </div>
       </div>

@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Clapperboard } from 'lucide-react'
 import type { Prefs } from '@shared/types'
 import { bridge } from '../../lib/bridge'
+import { savePreference } from '../../lib/savePreference'
 import { Button } from '../../components/ui'
 import { useSessions } from '../../store/sessions'
 import { useVideo } from '../../store/video'
@@ -34,7 +35,7 @@ function useLabs(): { prefs: Prefs | null; enableVideo: () => void } {
   }, [])
   const enableVideo = (): void => {
     if (!prefs) return
-    void bridge.invoke('prefs:set', { labs: { ...prefs.labs, video: true } }).catch(() => undefined)
+    savePreference({ labs: { ...prefs.labs, video: true } }, 'Could not turn on Video.')
   }
   return { prefs, enableVideo }
 }
