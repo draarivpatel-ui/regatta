@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -23,13 +23,14 @@ vi.mock('node:fs', async (original) => {
     return result
   }
   return {
-    ...fs, renameSync: guard(fs.renameSync), linkSync: guard(fs.linkSync), unlinkSync: guard(fs.unlinkSync),
+    ...fs, renameSync: guard(fs.renameSync), linkSync: vi.fn(guard(fs.linkSync)), unlinkSync: guard(fs.unlinkSync),
     rmSync: guard(fs.rmSync), writeFileSync: guard(fs.writeFileSync), copyFileSync: guard(fs.copyFileSync)
   }
 })
 
 let dataDir: string
 afterEach(() => {
+  vi.mocked(linkSync).mockReset()
   stopped = false
   stopAfter = () => false
   before = () => {}
@@ -91,6 +92,23 @@ it.each([1, 2, 3])('puts the current video back after moving original %i', (step
 const committed = (_: string, to: string) => basename(to) === 'used'
 const published = (_: string, to: string) => basename(to).startsWith('.restore-')
 const originalsMoved = (_: string, to: string) => basename(to) === 'new.txt' && basename(dirname(to)) === 'previous'
+
+it.each(['undo', 'recover before', 'recover after', 'roll back'])('can %s on a volume without hard links', (step) => {
+  const { folder, index, logo, restart, undo } = video()
+  vi.mocked(linkSync).mockImplementation(() => {
+    throw Object.assign(new Error('No hard links'), { code: 'EOPNOTSUPP' })
+  })
+  if (step === 'undo') undo()
+  else if (step === 'roll back') {
+    before = (_, to) => { if (to === join(folder, 'old.txt')) throw new Error('EIO') }
+    expect(undo).toThrow('EIO')
+  } else interrupt(undo, step === 'recover before' ? originalsMoved : committed)
+  const installed = step === 'undo' || step === 'recover after'
+  expect(restart().list()[0]?.undoWarning).toBeUndefined()
+  expect(readFileSync(index, 'utf8')).toBe(installed ? 'old' : 'current')
+  expect(readFileSync(logo, 'utf8')).toBe(installed ? 'old logo' : 'current logo')
+  expect(listSnapshots(folder)).toEqual(installed ? [] : ['1'])
+})
 
 it.each(['copy', 'journal', 'publish'])('does not touch live files after a stop at %s', (step) => {
   const { restart, undo, index, history } = video()

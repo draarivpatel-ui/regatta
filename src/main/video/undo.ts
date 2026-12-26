@@ -76,20 +76,28 @@ function absent(path: string): boolean {
   return !lstatSync(path, { throwIfNoEntry: false })
 }
 
-// Never rename a regular file over a name that may have been taken since the scan.
+function move(from: string, to: string): void {
+  check(absent(to))
+  renameSync(from, to)
+}
+
+// Prefer exclusive creation. On volumes without links, recheck the name just before
+// renaming, as for a directory. A collision is never a reason to try a rename.
 function put(from: string, to: string, own: boolean): void {
   const src = lstatSync(from, { bigint: true })
-  if (src.isDirectory()) {
-    check(absent(to))
-    renameSync(from, to)
-  } else {
-    check(src.isFile())
-    const dest = lstatSync(to, { bigint: true, throwIfNoEntry: false })
-    if (dest) check(dest.dev === src.dev && dest.ino === src.ino)
-    else linkSync(from, to)
-    // On restart leave the spare link with the record. Recovery never unlinks a file.
-    if (own) unlinkSync(from)
+  if (src.isDirectory()) return move(from, to)
+  check(src.isFile())
+  const dest = lstatSync(to, { bigint: true, throwIfNoEntry: false })
+  if (dest) return check(dest.dev === src.dev && dest.ino === src.ino)
+  try {
+    linkSync(from, to)
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (!['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV', 'EMLINK'].includes(code ?? '')) throw err
+    return move(from, to)
   }
+  // On restart leave the spare link with the record. Recovery never unlinks a file.
+  if (own) unlinkSync(from)
 }
 
 function paths(folder: string, scratch: string, name: string) {
@@ -123,8 +131,7 @@ function retire(folder: string, scratch: string, own: boolean): void {
   const done = join(history, `.recovered-${basename(scratch).slice('.restore-'.length)}`)
   syncDir(folder)
   syncDir(scratch)
-  check(absent(done))
-  renameSync(scratch, done)
+  move(scratch, done)
   try {
     syncDir(history)
     if (own) rmSync(done, { recursive: true, force: true })
@@ -139,7 +146,9 @@ function finish(folder: string, scratch: string, journal: Journal, skip: Readonl
   let failed = false
   for (const name of names(from)) {
     try {
-      put(join(from, name), join(folder, name), own)
+      // A failed install may have lost the ability to link. Undo our own moves by rename.
+      if (own && !installing) move(join(from, name), join(folder, name))
+      else put(join(from, name), join(folder, name), own)
     } catch (err) {
       if (installing && own) throw err
       failed = true // Still put back the other originals if one file is busy.
@@ -185,20 +194,15 @@ export function swapSnapshot(folder: string, source: string, pending: string, sk
   // Publish the prepared folder and its flushed journal together, before the first live move.
   writeFileSync(join(pending, 'op.json'), JSON.stringify(journal), { flag: 'wx', flush: true })
   syncDir(pending)
-  check(absent(scratch))
-  renameSync(pending, scratch)
+  move(pending, scratch)
   const previous = join(scratch, 'previous')
   try {
     const { used } = paths(folder, scratch, name)
     syncDir(history)
-    for (const file of names(folder, skip)) {
-      check(absent(join(previous, file)))
-      renameSync(join(folder, file), join(previous, file))
-    }
+    for (const file of names(folder, skip)) move(join(folder, file), join(previous, file))
     syncDir(previous)
     syncDir(folder)
-    check(absent(used))
-    renameSync(source, used)
+    move(source, used)
     syncDir(scratch)
     syncDir(history)
     finish(folder, scratch, journal, skip, true)
@@ -208,12 +212,8 @@ export function swapSnapshot(folder: string, source: string, pending: string, sk
     try {
       const { installing, staged, used } = verify(folder, scratch, journal, skip)
       if (installing) {
-        for (const file of names(folder, skip)) {
-          check(absent(join(staged, file)))
-          renameSync(join(folder, file), join(staged, file))
-        }
-        check(absent(source))
-        renameSync(used, source)
+        for (const file of names(folder, skip)) move(join(folder, file), join(staged, file))
+        move(used, source)
       }
       finish(folder, scratch, journal, skip, true)
     } catch {
