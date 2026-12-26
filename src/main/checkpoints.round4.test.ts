@@ -252,6 +252,23 @@ exit 1
     })
   })
 
+  it('recovers the writes of a rollback that follows a crash in the middle of a record', async () => {
+    const cwd = workspace()
+    const { c, base } = make()
+    const step = await turn(c, 's1', cwd, 'edit', () => writeFileSync(join(cwd, 'a.txt'), 'agent\n'))
+    const dir = shadowDirOf(base)
+    writeFileSync(join(dir, 'op.applied'), '["old","c.txt"]')
+    const blocked = join(dir, 'steps.json.tmp')
+    mkdirSync(blocked)
+    await withFakeCommand('lsof', '#!/bin/sh\nexit 1\n', async () => {
+      expect((await c.rollback(step.id)).summary).toContain('history could not be saved')
+      rmSync(blocked, { recursive: true })
+      const redo = await make({}, base).c.redo(step.id)
+      expect(redo.files.find((f) => f.path === 'a.txt')?.action).not.toBe('kept')
+      expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('agent\n')
+    })
+  })
+
   it('never deletes a manually restored file on redo after a partial rollback', async () => {
     const cwd = workspace()
     const { c, base } = make()

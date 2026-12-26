@@ -1673,6 +1673,8 @@ export class Checkpoints {
 
   /** Writes the intent of a roll back or redo to disk before anything is touched. Throws on failure. */
   private writeJournal(shadowDir: string, journal: Journal): void {
+    // Completed writes that an earlier operation left behind do not belong to this one.
+    rmSync(join(shadowDir, 'op.applied'), { force: true })
     const file = this.journalPath(shadowDir)
     const tmp = `${file}.tmp`
     const fd = openSync(tmp, 'w')
@@ -1991,7 +1993,8 @@ export class Checkpoints {
             if (dir === 'rollback') {
               try {
                 const record = JSON.stringify([opId, item.file.path])
-                appendFileSync(join(step.shadowDir, 'op.applied'), `${record}\n`, { flush: true })
+                // The line break in front keeps a line that a crash cut short from joining this one.
+                appendFileSync(join(step.shadowDir, 'op.applied'), `\n${record}\n`, { flush: true })
               } catch (err) {
                 // The file was written. The final history save still records it.
                 this.log('Could not record a completed rollback write', err)
