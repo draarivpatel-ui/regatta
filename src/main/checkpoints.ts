@@ -601,6 +601,11 @@ interface PlanItem {
 
 interface Registration extends OpenStep {}
 
+/** A line in op.applied: a rollback is about to write this path or, with `refused`, did not write it after all. */
+function writeRecord(opId: string | undefined, path: string, refused = false): string {
+  return JSON.stringify(refused ? [opId, path, 'refused'] : [opId, path])
+}
+
 export class Checkpoints {
   private readonly queues = new Map<string, ShadowQueue>()
   /** Steps whose start was requested and whose end has not finished: pending or open. */
@@ -1560,8 +1565,9 @@ export class Checkpoints {
   /**
    * Puts `item.to` in place of the current file, after re-checking that the file is still what we planned for.
    * Returns a conflict (the user's file is kept) or throws on an operational failure.
+   * Every change goes through `write`, which can refuse it by throwing first.
    */
-  private async applyOne(ctx: Ctx, item: PlanItem): Promise<'applied' | { kept: string }> {
+  private async applyOne(ctx: Ctx, item: PlanItem, write: (change: () => void) => void): Promise<'applied' | { kept: string }> {
     const g = this.gate(ctx.root, ctx.base, item.file.path)
     if (!g.ok) {
       if (g.operational) throw new Error(g.reason)
@@ -1578,11 +1584,14 @@ export class Checkpoints {
 
     const to = item.to
     if (to.kind === 'absent') {
-      if (cur.kind === 'absent') return 'applied'
+      if (cur.kind === 'absent') {
+        write(() => {})
+        return 'applied'
+      }
       if (cur.kind === 'file' && (await this.openForWriting(g.abs))) return { kept: OPEN_WRITER }
       const why = this.lastCheck(ctx, item.file.path, cur)
       if (why) return { kept: why }
-      unlinkSync(g.abs)
+      write(() => unlinkSync(g.abs))
       return 'applied'
     }
     if (to.kind !== 'file' && to.kind !== 'symlink') return { kept: 'not touched: this is a folder or nested repository' }
@@ -1613,7 +1622,7 @@ export class Checkpoints {
         const why = this.lastCheck(ctx, item.file.path, cur)
         if (why) return { kept: why }
         try {
-          symlinkSync(target as unknown as string, g.abs)
+          write(() => symlinkSync(target as unknown as string, g.abs))
         } catch (err) {
           if (errCode(err) === 'EEXIST') return { kept: 'you edited it since' }
           throw err
@@ -1626,7 +1635,7 @@ export class Checkpoints {
         if (cur.kind === 'file' && (await this.openForWriting(g.abs))) return { kept: OPEN_WRITER }
         const why = this.lastCheck(ctx, item.file.path, cur)
         if (why) return { kept: why }
-        renameSync(tmp, g.abs)
+        write(() => renameSync(tmp, g.abs))
       } finally {
         rmSync(tmp, { force: true })
       }
@@ -1649,7 +1658,7 @@ export class Checkpoints {
       if (cur.kind === 'absent') {
         // A hard link is the only way to create the file complete and without ever replacing another one.
         try {
-          linkSync(tmp, g.abs)
+          write(() => linkSync(tmp, g.abs))
         } catch (err) {
           const code = errCode(err)
           if (code === 'EEXIST') return { kept: 'you edited it since' }
@@ -1658,7 +1667,7 @@ export class Checkpoints {
           }
           throw err
         }
-      } else renameSync(tmp, g.abs)
+      } else write(() => renameSync(tmp, g.abs))
     } finally {
       rmSync(tmp, { force: true })
     }
@@ -1684,7 +1693,7 @@ export class Checkpoints {
     }
     renameSync(tmp, file)
     fsyncDir(shadowDir)
-    // Completed writes of an earlier operation do not belong to this one. They go only now: until the new record is
+    // Recorded writes of an earlier operation do not belong to this one. They go only now: until the new record is
     // in place the earlier one still needs them. Each line names its operation, so a leftover is never mixed in.
     try {
       rmSync(join(shadowDir, 'op.applied'), { force: true })
@@ -1746,8 +1755,8 @@ export class Checkpoints {
       step.partial = true
       step.partialDirection = journal.kind
       if (journal.kind === 'rollback') {
-        // Older journals only recorded the plan. New ones also record each completed
-        // write, so a path the user restored during rollback never becomes ours to delete.
+        // Older journals only recorded the plan. New ones also record each write just before it
+        // happens, so a path the user restored during rollback never becomes ours to delete.
         let applied = journal.paths
         if (journal.v === 2) {
           const records = new Set<string>()
@@ -1755,9 +1764,9 @@ export class Checkpoints {
             const lines = readFileSync(join(shadowDir, 'op.applied'), 'utf8').split('\n')
             for (const line of lines.slice(0, -1)) records.add(line)
           } catch (err) {
-            if (errCode(err) !== 'ENOENT') this.log('Could not read completed rollback writes', err)
+            if (errCode(err) !== 'ENOENT') this.log('Could not read the recorded rollback writes', err)
           }
-          applied = journal.paths.filter((path) => records.has(JSON.stringify([journal.opId, path])))
+          applied = journal.paths.filter((path) => records.has(writeRecord(journal.opId, path)) && !records.has(writeRecord(journal.opId, path, true)))
         }
         step.rewoundPaths = [...new Set([...(step.rewoundPaths ?? []), ...applied])]
       } else step.rewoundPaths = journal.rewoundBefore
@@ -1989,22 +1998,30 @@ export class Checkpoints {
       let failed = 0
       const applied: PlanItem[] = []
       const failedPaths = new Set<string>()
+      // The line break in front keeps a line that a crash cut short from joining this one.
+      const record = (path: string, refused = false): void =>
+        appendFileSync(join(step.shadowDir, 'op.applied'), `\n${writeRecord(opId, path, refused)}\n`, { flush: true })
       for (const item of eligible) {
         try {
-          const res = await this.applyOne(ctx, item)
+          const res = await this.applyOne(ctx, item, (change) => {
+            // The record comes first: a crash right after the write must still find it. Without it the file is not touched.
+            if (dir === 'rollback') record(item.file.path)
+            try {
+              change()
+            } catch (err) {
+              if (dir === 'rollback') {
+                try {
+                  record(item.file.path, true)
+                } catch (recordErr) {
+                  this.log('Could not take back the record of a refused rollback write', recordErr)
+                }
+              }
+              throw err
+            }
+          })
           if (res === 'applied') {
             applied.push(item)
             note(item.file, verb, '')
-            if (dir === 'rollback') {
-              try {
-                const record = JSON.stringify([opId, item.file.path])
-                // The line break in front keeps a line that a crash cut short from joining this one.
-                appendFileSync(join(step.shadowDir, 'op.applied'), `\n${record}\n`, { flush: true })
-              } catch (err) {
-                // The file was written. The final history save still records it.
-                this.log('Could not record a completed rollback write', err)
-              }
-            }
           } else {
             note(item.file, 'kept', res.kept)
             if (res.kept === OPEN_WRITER) busy.add(item.file.path)

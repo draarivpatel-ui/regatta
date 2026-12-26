@@ -203,7 +203,10 @@ describe('P1-4: durability settings', () => {
 })
 
 describe('P2-6: retry continues the unfinished direction', () => {
-  it('ignores incomplete or stale rollback writes after a crash', async () => {
+  it.each([
+    ['incomplete or stale', '["old","c.txt"]\n["new","c.txt"]'],
+    ['refused', '\n["new","c.txt"]\n\n["new","c.txt","refused"]\n']
+  ])('ignores %s rollback writes after a crash', async (_name, lines) => {
     const cwd = workspace()
     const { c, base } = make()
     const manual = join(cwd, 'c.txt')
@@ -212,7 +215,7 @@ describe('P2-6: retry continues the unfinished direction', () => {
     writeFileSync(join(dir, 'op.json'), JSON.stringify({
       v: 2, kind: 'rollback', stepId: step.id, opId: 'new', paths: ['c.txt'], rewoundBefore: [], pre: step.end, startedAt: 1
     }))
-    writeFileSync(join(dir, 'op.applied'), '["old","c.txt"]\n["new","c.txt"]')
+    writeFileSync(join(dir, 'op.applied'), lines)
     writeFileSync(manual, 'c original\n')
     const restarted = make({}, base).c
     await withFakeCommand('lsof', '#!/bin/sh\nexit 1\n', async () => {
@@ -267,6 +270,44 @@ exit 1
       expect(redo.files.find((f) => f.path === 'a.txt')?.action).not.toBe('kept')
       expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('agent\n')
     })
+  })
+
+  it('does not touch a file whose write cannot be recorded first', async () => {
+    const cwd = workspace()
+    const { c, base } = make()
+    const step = await turn(c, 's1', cwd, 'edit', () => writeFileSync(join(cwd, 'a.txt'), 'agent\n'))
+    const blocked = join(shadowDirOf(base), 'op.applied')
+    mkdirSync(blocked)
+    await withFakeCommand('lsof', '#!/bin/sh\nexit 1\n', async () => {
+      const res = await c.rollback(step.id)
+      expect(res.files.find((f) => f.path === 'a.txt')?.note).toMatch(/could not be written/)
+      expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('agent\n')
+      rmSync(blocked, { recursive: true })
+      expect((await c.rollback(step.id)).verified).toBe(true)
+      expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a original\n')
+    })
+  })
+
+  it('has the record of a rollback write before the file changes', async () => {
+    const cwd = workspace()
+    const { c, base } = make()
+    const step = await turn(c, 's1', cwd, 'edit', () => {
+      writeFileSync(join(cwd, 'a.txt'), 'agent\n')
+      writeFileSync(join(cwd, 'c.txt'), 'agent c\n')
+    })
+    const dir = shadowDirOf(base)
+    const killed = join(workspace(), 'copy')
+    // The second file is checked for writers after the first one was written: keep the state on disk at that moment.
+    await withFakeCommand('lsof', `#!/bin/sh
+if test -f "${join(dir, 'op.json')}" && grep -q original "${join(cwd, 'a.txt')}" && ! test -d "${killed}"; then
+  mkdir "${killed}"; cp "${join(dir, 'op.json')}" "${join(dir, 'op.applied')}" "${killed}/"
+fi
+exit 1
+`, async () => {
+      await c.rollback(step.id)
+    })
+    expect(readFileSync(join(killed, 'op.applied'), 'utf8')).toContain('"a.txt"]')
+    expect(readFileSync(join(killed, 'op.applied'), 'utf8')).not.toContain('"c.txt"]')
   })
 
   it('keeps the writes of an unrecorded rollback when the next record cannot be written', async () => {
