@@ -11,6 +11,7 @@ import { buildTurnPrompt, turnNote, type TurnKind } from './prompt'
 import type { RenderJob } from './render-child'
 import { checksOf, parseReport, thumbName, type RenderReport } from './report'
 import * as store from './store'
+import { UndoRecoveryError } from './undo'
 
 /** Every video runs at this frame rate. */
 export const VIDEO_FPS = 30
@@ -58,6 +59,7 @@ interface VideoState {
   project: VideoProject
   folder: string
   removed: boolean
+  undoWarning?: string
 }
 
 /** Something running for one video: a turn, the checks, or a render. Stopping it is idempotent. */
@@ -142,7 +144,10 @@ export class VideoEngine {
     for (const folder of store.listVideoFolders(this.deps.dataDir)) {
       const loaded = store.readProject(folder)
       if (!loaded) continue
+      const undoWarning = store.recoverUndo(folder)
       const project = store.settleAfterRestart(loaded, this.now())
+      this.videos.set(project.id, { project, folder, removed: false, undoWarning })
+      if (undoWarning) continue
       for (const render of loaded.renders) {
         if (render.status !== 'rendering') continue
         try {
@@ -158,22 +163,23 @@ export class VideoEngine {
           // It is written again at the next save.
         }
       }
-      this.videos.set(project.id, { project, folder, removed: false })
     }
   }
 
   /** A copy of a video for the renderer, with the fields that are derived from the folder. */
   private view(state: VideoState): VideoProject {
     const project = state.project
-    return {
+    const view: VideoProject = {
       ...project,
       scenes: project.scenes.map((scene) => ({ ...scene })),
       turns: project.turns.map((turn) => ({ ...turn })),
       checks: project.checks.map((check) => ({ ...check })),
       renders: project.renders.map((render) => ({ ...render })),
       thumbnails: { ...project.thumbnails },
-      canUndo: store.listSnapshots(state.folder).length > 0
+      canUndo: !state.undoWarning && store.listSnapshots(state.folder).length > 0
     }
+    if (!state.undoWarning) return view
+    return { ...view, status: 'failed', duration: null, scenes: [], thumbnails: {}, checks: [], undoWarning: state.undoWarning }
   }
 
   /** Writes video.json and tells the renderer. Never throws: a disk that is full must not stop a turn. */
@@ -205,6 +211,8 @@ export class VideoEngine {
 
   private checkIdle(id: string): void {
     if (this.ops.has(id)) throw new Error('This video is busy.')
+    const warning = this.videos.get(id)?.undoWarning
+    if (warning) throw new Error(warning)
   }
 
   list(): VideoProject[] {
@@ -350,9 +358,19 @@ export class VideoEngine {
     const names = store.listSnapshots(state.folder)
     const newest = names[names.length - 1]
     if (!newest) throw new Error('Nothing to undo.')
-    store.restoreSnapshot(state.folder, newest)
-    store.copyRuntimeFiles(this.deps.resourcesDir, state.folder)
-    this.save(state)
+    // A restart after the swap must not show the old video's checks as passing.
+    const checking: VideoProject = { ...state.project, status: 'checking', duration: null, checks: [], scenes: [], thumbnails: {} }
+    store.writeProject(state.folder, checking)
+    try {
+      store.restoreSnapshot(state.folder, newest)
+    } catch (err) {
+      if (err instanceof UndoRecoveryError) {
+        state.undoWarning = err.message
+        this.deps.emit(this.view(state))
+      } else this.save(state)
+      throw err
+    }
+    state.project = checking
     await this.runChecks(state, { allowFix: false, turn: null })
     return this.view(state)
   }

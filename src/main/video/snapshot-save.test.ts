@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, linkSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { expect, it, vi } from 'vitest'
@@ -6,7 +6,7 @@ import { listSnapshots, restoreSnapshot, snapshotFolder } from './store'
 
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>()
-  return { ...fs, copyFileSync: vi.fn(fs.copyFileSync), renameSync: vi.fn(fs.renameSync) }
+  return { ...fs, copyFileSync: vi.fn(fs.copyFileSync), linkSync: vi.fn(fs.linkSync), renameSync: vi.fn(fs.renameSync) }
 })
 
 it('does not offer a failed snapshot for Undo after reopening the video', () => {
@@ -60,10 +60,8 @@ it('rolls back an interrupted swap after installing part of the snapshot', async
     writeFileSync(index, 'second')
     writeFileSync(plan, 'second plan')
     const fs = await vi.importActual<typeof import('node:fs')>('node:fs')
-    vi.mocked(renameSync)
-      .mockImplementationOnce(fs.renameSync)
-      .mockImplementationOnce(fs.renameSync)
-      .mockImplementationOnce(fs.renameSync)
+    vi.mocked(linkSync)
+      .mockImplementationOnce(fs.linkSync)
       .mockImplementationOnce(() => { throw new Error('EIO') })
     expect(() => restoreSnapshot(folder, '1')).toThrow(/EIO/)
     expect(readFileSync(index, 'utf8')).toBe('second')
@@ -84,18 +82,20 @@ it('puts back the other files and names the folder when one file cannot go back'
     snapshotFolder(folder, '1')
     writeFileSync(index, 'second')
     writeFileSync(plan, 'second plan')
-    const fs = await vi.importActual<typeof import('node:fs')>('node:fs')
     // Both files are moved away, the first new one fails, and so does the first move back.
-    vi.mocked(renameSync)
-      .mockImplementationOnce(fs.renameSync)
-      .mockImplementationOnce(fs.renameSync)
-      .mockImplementationOnce(() => { throw new Error('EIO') })
-      .mockImplementationOnce(() => { throw new Error('EBUSY') })
+    const fs = await vi.importActual<typeof import('node:fs')>('node:fs')
+    vi.mocked(linkSync).mockImplementationOnce(() => { throw new Error('EIO') })
+    vi.mocked(renameSync).mockImplementation((from, to) => {
+      if (to === plan) throw new Error('EBUSY')
+      fs.renameSync(from, to)
+    })
     let message = ''
     try {
       restoreSnapshot(folder, '1')
     } catch (err) {
       message = (err as Error).message
+    } finally {
+      vi.mocked(renameSync).mockReset()
     }
     const previous = message.slice(message.indexOf(folder))
     const [left, back] = existsSync(index) ? [plan, index] : [index, plan]
