@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -7,12 +7,13 @@ import type { SessionInfo } from '../shared/types'
 import { BudgetGuard } from './budgets'
 import { readUsage } from './usage'
 
-const disk = vi.hoisted(() => ({ unreadable: '' }))
+const disk = vi.hoisted(() => ({ unreadable: '', removeOnOpen: '' }))
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>()
   return {
     ...fs,
     createReadStream(path: string, options: BufferEncoding) {
+      if (path === disk.removeOnOpen) fs.rmSync(path)
       if (path !== disk.unreadable) return fs.createReadStream(path, options)
       // The file exists and stat works, but the read fails before the token record.
       return Readable.from((async function* () {
@@ -26,6 +27,7 @@ vi.mock('node:fs', async (original) => {
 let home: string
 afterEach(() => {
   disk.unreadable = ''
+  disk.removeOnOpen = ''
   rmSync(home, { recursive: true, force: true })
 })
 
@@ -79,4 +81,21 @@ it('distinguishes missing history from inaccessible transcripts and saved Codex 
   // A file in place of the parent folder makes stat and readdir fail even when run as root.
   writeFileSync(folder, '')
   expect((await scan()).incomplete).toEqual(['claude', 'codex'])
+})
+
+it.each(['claude', 'codex'] as const)('does not count a %s transcript deleted just before it is opened as unreadable', async (agent) => {
+  home = mkdtempSync(join(tmpdir(), 'regatta-usage-budget-'))
+  const now = new Date(2026, 5, 15, 12).getTime()
+  const folder = join(home, '.codex', 'sessions', '2026', '06', '15')
+  mkdirSync(folder, { recursive: true })
+  const path = agent === 'claude' ? join(home, 'session.jsonl') : join(folder, 'rollout-test.jsonl')
+  writeFileSync(path, '{}\n')
+  // Listing and stat still see the file. It is gone when the read opens it.
+  disk.removeOnOpen = path
+  const summary = await readUsage({
+    home: () => home, now: () => now,
+    sessions: () => agent === 'claude' ? [{ agent, transcriptPath: path } as SessionInfo] : []
+  })
+  expect(existsSync(path)).toBe(false)
+  expect(summary.incomplete).toBeUndefined()
 })

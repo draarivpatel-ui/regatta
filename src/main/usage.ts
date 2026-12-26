@@ -73,7 +73,7 @@ function recordReadError(totals: Totals, error: unknown): void {
 }
 
 /** Stream large transcripts. A failed read can still contribute lines to the display, but never to the cache. */
-async function eachJsonLine(file: string, mtime: number, onLine: LineHandler): Promise<boolean> {
+async function eachJsonLine(file: string, mtime: number, totals: Totals, onLine: LineHandler): Promise<boolean> {
   const stream = nodeFs.createReadStream(file, { encoding: 'utf8' })
   fileReadCount += 1
   const lines = createInterface({ input: stream, crlfDelay: Infinity })
@@ -90,7 +90,8 @@ async function eachJsonLine(file: string, mtime: number, onLine: LineHandler): P
       const value = record(parsed)
       if (value) onLine(value, mtime)
     }
-  } catch {
+  } catch (error) {
+    recordReadError(totals, error)
     return false
   } finally {
     lines.close()
@@ -236,9 +237,8 @@ async function readClaudeFileCached(path: string, totals: Totals): Promise<Claud
   }
   const messages = new Map<string, ClaudeUsageEntry>()
   const loose: Array<[string, number]> = []
-  const read = await eachJsonLine(path, mtimeMs, claudeLineToUsage(messages, loose))
+  const read = await eachJsonLine(path, mtimeMs, totals, claudeLineToUsage(messages, loose))
   if (!read) {
-    totals.incomplete = true
     usageFileCache.delete(path)
     return { messages, loose, ok: false }
   }
@@ -285,7 +285,7 @@ async function readCodexFileCached(
   const days = new Map<string, number>()
   let before = 0
   const readings: LimitsReading[] = []
-  const read = await eachJsonLine(path, mtimeMs, (line, mtime) => {
+  const read = await eachJsonLine(path, mtimeMs, totals, (line, mtime) => {
     const payload = record(line['payload'])
     const info = (payload ? record(payload['info']) : null) ?? record(line['info'])
     const total = info ? record(info['total_token_usage']) : null
@@ -309,7 +309,6 @@ async function readCodexFileCached(
     })
   })
   if (!read) {
-    totals.incomplete = true
     usageFileCache.delete(path)
     return { days, readings, ok: false }
   }
