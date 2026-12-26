@@ -335,6 +335,13 @@ export function runAgent(opts: RunOptions): RunHandle {
         return
       }
 
+      // These agents report usage and commands only on their JSON stream.
+      if (agent === 'claude' || agent === 'codex') {
+        const cleaned = cleanLine(line)
+        if (cleaned) onActivity(cleaned)
+        return
+      }
+
       const tokenMatch = line.match(TOKENS_LINE_REGEX)
       if (tokenMatch) {
         const total = Number(tokenMatch[1])

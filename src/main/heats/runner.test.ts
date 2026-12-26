@@ -704,3 +704,21 @@ describe('stopping an agent', () => {
     }
   }, 30000)
 })
+
+it('keeps diagnostic token limits out of Codex usage', async () => {
+  const readings: number[] = []
+  const result = await runAgent({
+    agent: 'codex',
+    command: process.execPath,
+    baseArgs: ['-e', `console.error('max_tokens: 8192')
+      process.stdout.write(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 30, output_tokens: 12 } }))`, '--'],
+    prompt: 'hello',
+    cwd: tmpdir(),
+    env: {},
+    allowCommands: false,
+    onActivity: () => {},
+    onTokens: (total) => readings.push(total)
+  }).done
+  expect(readings).toEqual([42])
+  expect(result.tokens).toBe(42)
+})
