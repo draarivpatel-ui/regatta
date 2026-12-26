@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { FolderOpen, LayoutGrid } from 'lucide-react'
 import type { SessionState, SessionStatus } from '@shared/types'
-import { bridge } from '../lib/bridge'
+import { savePreference } from '../lib/savePreference'
 import { useSessions } from '../store/sessions'
 import { useUi } from '../store/ui'
 import { useNow } from '../lib/useNow'
@@ -141,7 +141,7 @@ export function OnboardingSheet({ onClose }: { onClose: () => void }): React.JSX
   const now = useNow()
 
   const dismiss = useCallback(() => {
-    void bridge.invoke('prefs:set', { welcomeSeen: true }).catch(() => undefined)
+    savePreference({ welcomeSeen: true }, 'Could not save this choice. Welcome may open again.')
     onClose()
   }, [onClose])
 

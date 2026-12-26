@@ -10,6 +10,7 @@ import type { Prefs, AgentKind } from '@shared/types'
 import type { BoardAction, BoardCard } from '@shared/board'
 import { BOARD_COLUMNS, buildBoard } from '@shared/board'
 import { bridge } from '../../lib/bridge'
+import { savePreference } from '../../lib/savePreference'
 import { Button } from '../../components/ui'
 import { Modal } from '../../components/overlay'
 import { useSessions } from '../../store/sessions'
@@ -46,7 +47,7 @@ function useLabs(): { prefs: Prefs | null; enableBoard: () => void } {
   }, [])
   const enableBoard = (): void => {
     if (!prefs) return
-    void bridge.invoke('prefs:set', { labs: { ...prefs.labs, board: true } }).catch(() => undefined)
+    savePreference({ labs: { ...prefs.labs, board: true } }, 'Could not turn on Board.')
   }
   return { prefs, enableBoard }
 }
