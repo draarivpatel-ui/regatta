@@ -213,7 +213,7 @@ export default async function storage() {
       await win.click('[data-testid=storage-empty-trash]')
       await win.waitForSelector('[data-testid=storage-empty-trash-confirm-panel]', { timeout: 8000 })
       const willDelete = await text(win.locator('[data-testid=storage-empty-trash-will-delete]'))
-      t.check('Empty trash confirmation lists both trashed entries and their branches', willDelete.includes('Will delete (2):') && willDelete.includes('clean (regatta/clean)') && willDelete.includes('heat-7-claude (regatta/heat-7-claude)'), willDelete)
+      t.check('Empty trash confirmation lists both trashed entries and their branches', willDelete.includes('Folders to delete (2)') && willDelete.includes('clean (regatta/clean)') && willDelete.includes('heat-7-claude (regatta/heat-7-claude)'), willDelete)
       await win.click('[data-testid=storage-empty-trash-confirm]')
       await win.waitForSelector('[data-testid=storage-empty-trash-result]', { timeout: 60000 })
       t.check('trash is empty after confirming', (await win.locator('[data-testid=storage-trash-empty]').count()) === 1 && (await win.locator('[data-testid=storage-trash-entry]').count()) === 0)

@@ -717,6 +717,112 @@ describe('removeWorktrees', () => {
     expect(existsSync(path)).toBe(true)
   }, 30000)
 
+  it('keeps the only lane holding two commits after main moves back', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-only-')
+    const d = deps({ worktreesDir })
+    for (const message of ['first', 'second']) sh([...IDENTITY, 'commit', '--allow-empty', '-m', message], repo)
+    const mine = sh(['rev-parse', 'HEAD'], repo).trim()
+    const lane = addWorktree(repo, worktreesDir, '', 'mine')
+    sh(['reset', '--hard', 'HEAD~2'], repo)
+    await removeWorktrees(d, [lane])
+
+    const { outcomes } = await emptyStorageTrash(d)
+    expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: false }])
+    expect(sh(['rev-parse', 'refs/heads/regatta/mine'], repo).trim()).toBe(mine)
+  }, 30000)
+
+  it('deletes a merged lane after main advances past the merge', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-merged-')
+    const d = deps({ worktreesDir })
+    const lane = addWorktree(repo, worktreesDir, '', 'merged')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'mine'], lane)
+    await removeWorktrees(d, [lane])
+    sh(['merge', '--ff-only', 'regatta/merged'], repo)
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'later'], repo)
+
+    const { outcomes } = await emptyStorageTrash(d)
+    expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: true }])
+    expect(branchExists(repo, 'regatta/merged')).toBe(false)
+  }, 30000)
+
+  it('keeps one of two lanes holding the same commit when both are emptied', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-shared-')
+    const d = deps({ worktreesDir })
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'shared'], repo)
+    const shared = sh(['rev-parse', 'HEAD'], repo).trim()
+    const lanes = ['a', 'b'].map((name) => addWorktree(repo, worktreesDir, '', name))
+    sh(['reset', '--hard', 'HEAD~'], repo)
+    await removeWorktrees(d, lanes)
+
+    const { outcomes } = await emptyStorageTrash(d)
+    expect(outcomes.map((o) => o.branchDeleted)).toEqual([true, false])
+    expect(sh(['branch', '--list', 'regatta/*', '--format=%(objectname)'], repo).trim()).toBe(shared)
+  }, 30000)
+
+  it.each([false, true])('checks a lane with reflogs off and a private commit = %s', async (advanced) => {
+    const repo = makeRepo()
+    sh(['config', 'core.logAllRefUpdates', 'false'], repo)
+    const worktreesDir = temp('regatta-storage-no-log-')
+    const d = deps({ worktreesDir })
+    const lane = addWorktree(repo, worktreesDir, '', 'no-log')
+    if (advanced) sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'mine'], lane)
+    await removeWorktrees(d, [lane])
+
+    const { outcomes } = await emptyStorageTrash(d)
+    expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: !advanced }])
+    expect(branchExists(repo, 'regatta/no-log')).toBe(advanced)
+  }, 30000)
+
+  it.each(['refs/tags/saved', 'refs/remotes/origin/saved'])('accepts another ref holding the tip at %s', async (ref) => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-held-')
+    const d = deps({ worktreesDir })
+    const lane = addWorktree(repo, worktreesDir, '', 'held')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'mine'], lane)
+    const tip = sh(['rev-parse', 'HEAD'], lane).trim()
+    sh(['update-ref', ref, tip], repo)
+    await removeWorktrees(d, [lane])
+    const { outcomes } = await emptyStorageTrash(d)
+    expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: true }])
+    expect(sh(['rev-parse', ref], repo).trim()).toBe(tip)
+  }, 30000)
+
+  it.each(['vanished tag', 'failed check', 'broken ref', 'symbolic alias'])('keeps a lane without a reliable second ref (%s)', async (problem) => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-unverified-')
+    const d = deps({ worktreesDir })
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'mine'], repo)
+    const lane = addWorktree(repo, worktreesDir, '', 'unverified')
+    const tip = sh(['rev-parse', 'HEAD'], lane).trim()
+    sh(['reset', '--hard', 'HEAD~'], repo)
+    await removeWorktrees(d, [lane])
+    if (problem === 'symbolic alias') {
+      sh(['symbolic-ref', 'refs/heads/alias', 'refs/heads/regatta/unverified'], repo)
+    } else {
+      sh(['tag', 'saved', tip], repo)
+    }
+    if (problem === 'broken ref') writeFileSync(join(repo, '.git', 'refs', 'heads', 'broken'), 'broken\n')
+    // Run the real query first, then drop its only other result or make it exit with an error.
+    const shim = wrapGit(`case " $* " in
+      *" for-each-ref "*"--contains "*)
+        '${REAL_GIT}' "$@" || exit 1
+        if [ '${problem}' = 'failed check' ]; then exit 1; fi
+        if [ '${problem}' = 'vanished tag' ]; then '${REAL_GIT}' update-ref -d refs/tags/saved; fi
+        exit 0 ;;
+    esac`)
+    try {
+      const { outcomes } = await emptyStorageTrash(d)
+      expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: false }])
+      expect(sh(['rev-parse', 'refs/heads/regatta/unverified'], repo).trim()).toBe(tip)
+      if (problem === 'vanished tag') expect(sh(['tag', '--list', 'saved'], repo).trim()).toBe('')
+    } finally {
+      shim.stop()
+    }
+  }, 30000)
+
   it.each(['before the move', 'in the trash', 'before recreating the worktree'])('keeps a lane branch advanced %s', async (when) => {
     const repo = makeRepo()
     const worktreesDir = temp('regatta-storage-committed-')

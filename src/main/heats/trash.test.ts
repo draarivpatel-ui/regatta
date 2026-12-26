@@ -550,6 +550,21 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
     expect(existsSync(gitDirC)).toBe(true)
   })
 
+  it.each([false, true])('checks an old trash record with intact logs and a private commit = %s', async (advanced) => {
+    const { repo, worktreesDir, path, branch, record } = await makeLane('old')
+    if (advanced) sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'mine'], path)
+    const moved = await trashOwnedWorktree(record)
+    expect(moved.status).toBe('trashed')
+    const file = join(dirname(moved.trashPath!), 'entry.json')
+    const meta = JSON.parse(readFileSync(file, 'utf8')) as TrashEntryMeta
+    delete meta.expectedBranchTip
+    writeFileSync(file, JSON.stringify(meta))
+
+    const { outcomes } = await emptyTrash(worktreesDir)
+    expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: !advanced }])
+    expect(sh(['branch', '--list', branch], repo).trim() !== '').toBe(advanced)
+  })
+
   it('keeps a legacy lane with no recorded tip when the original reflog is gone', async () => {
     const { repo, worktreesDir, path, branch, record } = await makeLane('legacy')
     sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'my work'], path)
@@ -564,7 +579,7 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
 
     const { outcomes } = await emptyTrash(worktreesDir)
     expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: false }])
-    expect(outcomes[0]!.reason).toContain('no commit was recorded')
+    expect(outcomes[0]!.reason).toContain('another branch or tag')
     expect(sh(['rev-parse', 'refs/heads/' + branch], repo).trim()).toBe(tip)
   })
 
@@ -985,6 +1000,16 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
     expect(existsSync(relGitDir)).toBe(false)
     expect(sh(['rev-list', 'refs/regatta/discarded/unrepaired-lost-abs'], repo)).toContain(absCommit)
     expect(sh(['rev-list', 'refs/regatta/discarded/unrepaired-lost-rel'], repo)).toContain(relCommit)
+  })
+
+  it('explains a changed recorded tip without guessing who made the commit', async () => {
+    const { repo, worktreesDir, path, record } = await makeLane('changed')
+    record.expectedBranchTip = sh(['rev-parse', 'HEAD'], repo).trim()
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'later'], path)
+    expect((await trashOwnedWorktree(record)).status).toBe('trashed')
+    const { outcomes } = await emptyTrash(worktreesDir)
+    expect(outcomes[0]!.branchDeleted).toBe(false)
+    expect(outcomes[0]!.reason).toContain('no longer points to the recorded commit')
   })
 
   it('keeps a personal branch named in an intact trash record even at the recorded tip', async () => {
