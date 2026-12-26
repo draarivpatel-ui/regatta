@@ -1,7 +1,7 @@
 // Composer for Chat mode: textarea, agent, model and mode pickers, token
 // estimate, and a Send button that becomes Stop while a turn runs.
 
-import { useEffect, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { BudgetState } from '@shared/budgets'
 import type { Access, ChatAgent, Conversation, Reasoning } from '@shared/chat'
 import { AGENTS } from '@shared/agents'
@@ -68,8 +68,9 @@ export function ChatComposer({
     reasoning?: Reasoning
   }) => Promise<void>
 }): React.JSX.Element {
-  const [text, setText] = useChatDraft(conversation?.id ?? '')
-  const [sending, setSending] = useState(false)
+  const chatId = conversation?.id ?? ''
+  const [text, setText] = useChatDraft(chatId)
+  const sending = useRef(new Set<string>())
   const [budgetStates, setBudgetStates] = useState<BudgetState[]>([])
   const { accounts } = useAccounts()
 
@@ -100,19 +101,15 @@ export function ChatComposer({
     }
   }, [currentAgent])
 
-  useEffect(() => {
-    if (!isRunning) setSending(false)
-  }, [isRunning])
-
   const handleSend = async (): Promise<void> => {
     const trimmed = text.trim()
-    if (!trimmed || isRunning || sending) return
-    setSending(true)
+    if (!trimmed || isRunning || sending.current.has(chatId)) return
+    sending.current.add(chatId)
     setText('')
     try {
       await onSend(trimmed)
     } finally {
-      setSending(false)
+      sending.current.delete(chatId)
     }
   }
 

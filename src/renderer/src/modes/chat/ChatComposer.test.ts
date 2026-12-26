@@ -8,6 +8,7 @@ let draft = ''
 vi.mock('react', async (original) => ({
   ...await original<typeof import('react')>(),
   useEffect: (effect: () => void) => { effect() },
+  useRef: (current: unknown) => ({ current }),
   useState: (value: unknown) => value === ''
     ? [draft, (next: string | ((old: string) => string)) => { draft = typeof next === 'function' ? next(draft) : next }]
     : [value, () => {}]
@@ -74,4 +75,14 @@ it('restores a refused crew message once in its own conversation, ahead of new t
   crew('first')
   expect(draft).toBe('For Ada\nMore')
   expect(useChat.getState().unsent.first).toBeUndefined()
+})
+
+it('accepts only one Enter before the pending send renders', async () => {
+  draft = 'Only once'
+  const composer = show('pending')
+  press(composer)
+  press(composer)
+  await settle()
+  show('pending')
+  expect(draft).toBe('Only once')
 })
