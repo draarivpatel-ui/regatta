@@ -302,8 +302,9 @@ async function findRepository(real: string): Promise<RepositoryLookup> {
 }
 
 async function branchOf(real: string): Promise<string | null> {
-  const out = await runGit(['symbolic-ref', '--short', '-q', 'HEAD'], real)
-  const name = out.failed ? '' : out.stdout.trim()
+  // Not --short: with a tag of the same name it gives heads/<branch>.
+  const out = await runGit(['symbolic-ref', '-q', 'HEAD'], real)
+  const name = out.failed ? '' : out.stdout.trim().replace(/^refs\/heads\//, '')
   return name || null
 }
 
