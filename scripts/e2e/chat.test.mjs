@@ -90,7 +90,12 @@ export default async function chat() {
   await t.step('start two more chats', async () => {
     for (const text of ['second chat', 'third chat']) {
       await win.click('[data-testid="chat-new"]')
-      await win.waitForSelector('[data-testid="chat-input"]', { timeout: 8000 })
+      // The composer of the last chat stays until the new, empty chat is there.
+      await win.waitForFunction(
+        () => !document.querySelector('[data-testid="chat-transcript"]')?.textContent?.includes('Echo:'),
+        undefined,
+        { timeout: 8000 }
+      )
       await win.selectOption('[data-testid="chat-agent"]', { label: 'Test Agent' })
       await win.fill('[data-testid="chat-input"]', text)
       await win.keyboard.press('Enter')
