@@ -98,6 +98,7 @@ export function SkillsSection(): React.JSX.Element {
           )
         ) : (
           <SkillEditor
+            key={editing === 'new' ? 'new' : `edit-${editing.id}`}
             skill={editing === 'new' ? null : editing}
             usedBy={editing === 'new' ? '' : usedBy(teammates, editing.id)}
             onClose={() => setEditing(null)}
