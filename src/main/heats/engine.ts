@@ -768,7 +768,7 @@ export class HeatEngine {
       const rel = rawPath.replace(/\/$/, '')
       if (exemptCopy && !trackedModules && (rel === 'node_modules' || rel.startsWith('node_modules/'))) continue
       if (status === '??' && (rawPath.endsWith('/') || pathTaken(join(worktree, rel, '.git')))) {
-        exclude.push(`:(top,exclude)${rel}`)
+        exclude.push(`:(top,literal,exclude)${rel}`)
         continue
       }
       hasChanges = true
