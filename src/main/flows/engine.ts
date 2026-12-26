@@ -1075,7 +1075,7 @@ export class FlowEngine {
           run.branch = null
           released = false
           kept.push(
-            `Moved its worktree to Regatta's trash (${result.trashPath}). Its branch ${owned.branch} stays until you empty the trash in Settings > Storage.`
+            `Moved its worktree to Regatta's trash (${result.trashPath}). Its branch ${owned.branch} was kept. When you empty the trash in Settings > Storage, Regatta checks whether it can delete that branch.`
           )
           if (result.keepRef) {
             const copies = this.parked.get(run.id) ?? []

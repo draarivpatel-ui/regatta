@@ -20,8 +20,8 @@ export function RemoveConfirm({
       <p className="text-[12.5px]">
         Move {count} {count === 1 ? 'worktree' : 'worktrees'} to Regatta&apos;s trash?{' '}
         {count === 1
-          ? 'Its folder moves into .regatta-trash; its branch stays until you empty the trash.'
-          : 'Their folders move into .regatta-trash; branches stay until you empty the trash.'}
+          ? 'Its folder moves into .regatta-trash. Emptying the trash may also delete its branch.'
+          : 'Their folders move into .regatta-trash. Emptying the trash may also delete their branches.'}
       </p>
 
       {error && <p className="mt-2 text-[12px] text-st-failed">{error}</p>}
