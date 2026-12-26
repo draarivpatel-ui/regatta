@@ -168,7 +168,11 @@ export const useVideo = create<VideoState>((set, get) => ({
       })
       return body
     } catch (err) {
-      set((state) => ({ planErrors: { ...state.planErrors, [id]: message(err) } }))
+      set((state) => {
+        const plans = { ...state.plans }
+        delete plans[id]
+        return { plans, planErrors: { ...state.planErrors, [id]: message(err) } }
+      })
       return ''
     }
   },
