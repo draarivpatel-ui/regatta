@@ -455,7 +455,7 @@ else app.whenReady().then(async () => {
   handle('relay:cancel', (id) => relay.cancel(id))
   handle('relay:continueIn', (id, agent) => relay.continueIn(id, agent))
   handle('usage:summary', () => readUsage({ sessions: () => s.list(), home: () => app.getPath('home'), codexHomes: () => accounts.codexHomes() }))
-  handle('night:state', () => night.state())
+  handle('night:state', () => night.getState())
   handle('night:addTask', (task) => night.addTask(task))
   handle('night:removeTask', (id) => night.removeTask(id))
   handle('night:schedule', (startAt) => night.schedule(startAt))

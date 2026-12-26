@@ -216,6 +216,7 @@ export class NightWatch {
   private readonly ownedPath: string
   private readonly runtimes = new Map<string, NightRuntime>()
   private state_: NightState = { queue: [], nights: [], keepingAwake: false }
+  private readError: Error | null = null
   /** Set by quit(): from then on nothing new is started. */
   private quitting = false
 
@@ -226,6 +227,7 @@ export class NightWatch {
   }
 
   getState(): NightState {
+    if (this.readError) throw this.readError
     return this.cloneState()
   }
 
@@ -304,11 +306,18 @@ export class NightWatch {
    * the app quit is over; a night that was scheduled gets its timer back (see resume).
    */
   private load(): void {
-    if (!existsSync(this.statePath)) return
+    const saved = this.readOwned()
+    let body: string
     try {
-      this.restore()
+      body = readFileSync(this.statePath, 'utf8')
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') this.blockWrites('nightwatch.json')
+      return
+    }
+    try {
+      this.restore(body, saved)
     } catch {
-      // A file that cannot be understood is the same as no file: start empty, never fail to start.
+      this.blockWrites('nightwatch.json')
       for (const runtime of this.runtimes.values()) {
         for (const timer of [runtime.timer, runtime.scheduleTimer, runtime.runTimer]) if (timer) clearTimeout(timer)
       }
@@ -319,8 +328,16 @@ export class NightWatch {
     this.persist()
   }
 
-  private restore(): void {
-    const parsed = JSON.parse(readFileSync(this.statePath, 'utf8'))
+  private blockWrites(file: string): void {
+    this.readError = new Error(`Regatta could not read ${file}. Repair or restore it and restart Regatta.`)
+  }
+
+  private restore(body: string, saved: OwnedFile): void {
+    const parsed = JSON.parse(body)
+    if (!Array.isArray(parsed.queue) || !Array.isArray(parsed.nights) ||
+        !parsed.queue.every(isRecord) || !parsed.nights.every(isRecord)) {
+      throw new Error('Invalid night watch state.')
+    }
     this.state_ = {
       queue: (parsed.queue ?? []).map((t: NightTask) => ({ ...t })),
       nights: (parsed.nights ?? []).map((n: Night) => ({
@@ -329,7 +346,6 @@ export class NightWatch {
       })),
       keepingAwake: false
     }
-    const saved = this.readOwned()
     for (const night of this.state_.nights) {
       const interrupted = new Set<string>()
       if (night.status === 'running') {
@@ -349,12 +365,13 @@ export class NightWatch {
       for (const run of night.runs) {
         if (interrupted.has(run.id)) this.setVerdict(runtime, run, 'Cancelled on app quit', true)
       }
-      if (night.status === 'scheduled') this.resume(runtime)
+      if (!this.readError && night.status === 'scheduled') this.resume(runtime)
     }
   }
 
   /** Writes the state whole or not at all, so a crash in the middle of a write cannot leave half a file. */
   private save(queue = this.state_.queue): void {
+    if (this.readError) throw this.readError
     mkdirSync(this.deps.dataDir, { recursive: true })
     // What each night owns goes first: whenever the state names a worktree, the proof of it is already saved.
     writeAtomic(this.ownedPath, JSON.stringify(this.ownedFile(), null, 2))
@@ -408,8 +425,11 @@ export class NightWatch {
   /** The saved record, or an empty one when there is none or it cannot be read: then nothing can be proved, and nothing is removed. */
   private readOwned(): OwnedFile {
     try {
-      return parseOwned(JSON.parse(readFileSync(this.ownedPath, 'utf8')))
-    } catch {
+      const raw = JSON.parse(readFileSync(this.ownedPath, 'utf8'))
+      if (!isRecord(raw) || !isRecord(raw['nights'])) throw new Error('Invalid night watch record.')
+      return parseOwned(raw)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') this.blockWrites('nightwatch-owned.json')
       return { version: 1, nights: {} }
     }
   }
