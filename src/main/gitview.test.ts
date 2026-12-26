@@ -746,6 +746,23 @@ describe('diffs only show what status lists, and never follow links (findings 6,
     expect(readFileSync(join(cwd, 'draft'), 'utf8')).toBe('replacement\n')
   })
 
+  it('lists the old name once when a rename leaves the open folder and the name is reused', async () => {
+    const repo = makeRepo()
+    const cwd = join(repo, 'src')
+    mkdirSync(cwd)
+    writeFileSync(join(cwd, 'draft'), 'original\n')
+    sh(['add', 'src/draft'], repo)
+    sh(['commit', '-m', 'add draft'], repo)
+    sh(['mv', 'src/draft', 'published'], repo)
+    writeFileSync(join(cwd, 'draft'), 'replacement\n')
+
+    expect((await gitOverview(cwd))!.files).toEqual([{ path: 'draft', staged: 'D', unstaged: '?', from: null }])
+    expect((await gitDiff(cwd, 'draft', true)).text).toContain('-original')
+    expect((await gitDiff(cwd, 'draft', false)).text).toContain('+replacement')
+    await expect(gitCommit(cwd, 'only draft', ['draft'])).rejects.toThrow('outside this folder')
+    expect((await gitOverview(repo))!.files).toContainEqual({ path: 'published', from: 'src/draft', staged: 'R', unstaged: ' ' })
+  })
+
   it('shows a staged rename as one diff', async () => {
     const repo = makeRepo()
     sh(['mv', 'README.md', 'MOVED.md'], repo)

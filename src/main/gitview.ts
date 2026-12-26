@@ -408,12 +408,14 @@ async function readStatus(cwd: string, untracked: boolean): Promise<StatusRead> 
   // After `git rm` and a replacement at the same name, Git emits both D and ??.
   // Keep both sides in one panel row so a commit cannot hide the staged deletion.
   const wholeByPath = new Map(whole.filter((e) => e.staged !== '?').map((e) => [e.path, e]))
+  // A move out of this folder is a local deletion, but only the destination keys the whole-repo rename.
+  const trackedHere = new Set(here.filter((e) => e.staged !== '?').map((e) => e.path))
   const untrackedPaths = new Set(here.filter((e) => e.staged === '?').map((e) => e.path))
   const files: GitFileChange[] = []
   for (const entry of here) {
     const path = local(entry.path)
     if (path === null) continue
-    if (entry.staged === '?' && wholeByPath.has(entry.path)) continue
+    if (entry.staged === '?' && trackedHere.has(entry.path)) continue
     // The whole repository read is the one that sees a rename whose old path is elsewhere.
     const full = wholeByPath.get(entry.path) ?? entry
     const from = full.from ?? entry.from
