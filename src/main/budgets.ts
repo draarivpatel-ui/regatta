@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { AGENT_ORDER } from '../shared/agents'
+import { agentOrder as agentRank } from '../shared/agents'
 import type { BudgetLevel, BudgetPrefs, BudgetState } from '../shared/budgets'
 import type { AgentKind } from '../shared/types'
 import { dayKey, type UsageSummary } from '../shared/usage'
@@ -35,11 +35,6 @@ const LEDGER_DAYS = 14
 const USAGE_CACHE_MS = 60_000
 const LOOP_THRESHOLD = 3
 const MAX_REFUSED_OUTPUT_LINES = 20
-
-function agentRank(agent: AgentKind): number {
-  const idx = AGENT_ORDER.indexOf(agent)
-  return idx === -1 ? AGENT_ORDER.length : idx
-}
 
 function computeLevel(usedToday: number, budget: number): BudgetLevel {
   if (usedToday > budget) return 'over'

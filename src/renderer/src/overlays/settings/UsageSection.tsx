@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { AGENTS, agentOrder } from '@shared/agents'
 import type { AgentKind, DetectedAgent } from '@shared/types'
-import type { AgentUsage, LiveLimits, UsageSummary } from '@shared/usage'
+import { DAILY_DAYS, recentDays, type AgentUsage, type LiveLimits, type UsageSummary } from '@shared/usage'
 import { bridge } from '../../lib/bridge'
 import { clock, formatTokens } from '../../lib/format'
 import { useNow } from '../../lib/useNow'
@@ -13,22 +13,7 @@ import { AgentBadge } from '../../components/marks'
 import { Button, cx } from '../../components/ui'
 import { BudgetsPanel } from './usage/BudgetsPanel'
 
-const DAYS = 14
-
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-
-/** Day keys for the last 14 days ending today, oldest first, matching what the main process sends. */
-function dayKeys(count: number): string[] {
-  const cursor = new Date()
-  cursor.setHours(0, 0, 0, 0)
-  const pad = (n: number): string => String(n).padStart(2, '0')
-  const keys = [`${cursor.getFullYear()}-${pad(cursor.getMonth() + 1)}-${pad(cursor.getDate())}`]
-  for (let i = 1; i < count; i += 1) {
-    cursor.setDate(cursor.getDate() - 1)
-    keys.unshift(`${cursor.getFullYear()}-${pad(cursor.getMonth() + 1)}-${pad(cursor.getDate())}`)
-  }
-  return keys
-}
 
 /** "Jun 12" from a "YYYY-MM-DD" key. */
 function dayLabel(key: string): string {
@@ -51,7 +36,7 @@ function resetIn(ms: number): string {
 
 /** Fourteen bars, tallest one full height, with the date and count in a tooltip. */
 function DailyBars({ daily }: { daily: number[] }): React.JSX.Element {
-  const keys = useMemo(() => dayKeys(daily.length || DAYS), [daily.length])
+  const keys = useMemo(() => recentDays(Date.now(), daily.length || DAILY_DAYS), [daily.length])
   const max = Math.max(1, ...daily)
   return (
     <div className="mt-2 flex h-9 items-end gap-[3px]" data-testid="usage-chart">

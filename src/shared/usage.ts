@@ -2,12 +2,27 @@
 
 import type { AgentKind } from './types'
 
+/** How many days the daily chart holds, oldest first. */
+export const DAILY_DAYS = 14
+
 /** Local calendar day key, "YYYY-MM-DD". */
 export function dayKey(ms: number): string {
   const day = new Date(ms)
   const month = String(day.getMonth() + 1).padStart(2, '0')
   const date = String(day.getDate()).padStart(2, '0')
   return `${day.getFullYear()}-${month}-${date}`
+}
+
+/** Day keys for the last `count` days ending today, oldest first. Steps a day at a time. */
+export function recentDays(now: number, count: number): string[] {
+  const cursor = new Date(now)
+  cursor.setHours(0, 0, 0, 0)
+  const keys = [dayKey(cursor.getTime())]
+  for (let i = 1; i < count; i += 1) {
+    cursor.setDate(cursor.getDate() - 1)
+    keys.unshift(dayKey(cursor.getTime()))
+  }
+  return keys
 }
 
 export interface AgentUsage {
