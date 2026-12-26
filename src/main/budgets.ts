@@ -16,6 +16,7 @@ export interface BudgetDeps {
   /** App data folder: <dataDir>/budgets.json keeps the budgets and the ledger of headless runs. */
   dataDir: string
   usage: () => Promise<UsageSummary>
+  isQuitting?: () => boolean
   /** The agent's display name, for messages. */
   agentName: (agent: AgentKind) => string
   emit: (states: BudgetState[]) => void
@@ -375,7 +376,8 @@ export class BudgetGuard {
           }
         }
 
-        if (stopRequested) {
+        // Shutdown may have taken its snapshot of live process groups during the usage scan.
+        if (stopRequested || this.deps.isQuitting?.()) {
           return {
             exitCode: null,
             durationMs: 0,

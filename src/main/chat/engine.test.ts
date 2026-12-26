@@ -1091,3 +1091,48 @@ describe('the wiring', () => {
     }
   })
 })
+
+it('keeps Claude replies separate when a new message reuses block zero', async () => {
+  const start = (id: string) => jsonLine({ type: 'stream_event', event: { type: 'message_start', message: { id } } })
+  const delta = (text: string) =>
+    jsonLine({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } } })
+  const script = stubScript('claude-replies', [
+    start('msg_1'),
+    delta('Checking.'),
+    jsonLine({ type: 'assistant', message: { content: [{ type: 'text', text: 'Checking.' }, { type: 'tool_use', name: 'Read' }] } }),
+    start('msg_2'),
+    delta('Done.'),
+    jsonLine({ type: 'assistant', message: { content: [{ type: 'text', text: 'Done.' }] } })
+  ])
+  const h = harness({ agents: [testAgent({ kind: 'claude', args: [script] })] })
+  const { id } = h.engine.create({ agent: 'claude' })
+  await h.engine.send(id, 'check the file')
+  expect(messages(byId(h, id), 'assistant').map((m) => m.text)).toEqual(['Checking.\n\nDone.'])
+})
+
+it('does not request write access for Codex reasoning about read-only files', async () => {
+  const script = stubScript('codex-reasoning', [
+    jsonLine({ type: 'item.completed', item: { type: 'reasoning', text: 'I should list the read-only files.' } }),
+    jsonLine({ type: 'item.completed', item: { type: 'agent_message', text: 'Found two.' } })
+  ])
+  const h = harness({ agents: [testAgent({ kind: 'codex', args: [script] })] })
+  const { id } = h.engine.create({ agent: 'codex' })
+  await h.engine.send(id, 'list read-only files')
+  expect(byId(h, id).pending).toBeNull()
+})
+
+it('never sends a deleted chat back to the window during agent shutdown', async () => {
+  const script = stubScript('shutdown', [
+    "process.on('SIGTERM', () => { console.log('shutting down'); setTimeout(() => process.exit(0), 250) })",
+    "console.log('ready')",
+    'setInterval(() => {}, 1000)'
+  ])
+  const h = harness({ agents: [testAgent({ args: [script] })] })
+  const { id } = h.engine.create({ agent: 'fake' })
+  const running = h.engine.send(id, 'hello')
+  await waitFor(() => messages(byId(h, id), 'assistant').length > 0)
+  h.engine.remove(id)
+  const count = h.events.length
+  await running
+  expect(h.events.slice(count)).toEqual([])
+})

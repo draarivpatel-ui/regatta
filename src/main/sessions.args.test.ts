@@ -89,6 +89,24 @@ it('does not restore a pane that failed to start when the window reloads', async
   expect(manager.list()).toEqual([])
 })
 
+it('does not launch an isolated pane when the app quits during checkout', async () => {
+  const manager = new SessionManager({
+    env: () => ({}),
+    agents: () => [agent('codex', 'output')],
+    hooks: {} as never,
+    workspaceRoot: () => '/tmp',
+    emit: () => {},
+    quietAfterSec: () => 60,
+    createWorktree: async () => ({ path: '/tmp/work', cwd: '/tmp/work', branch: 'work' })
+  })
+  managers.push(manager)
+  const opening = manager.create({ agent: 'codex', cols: 80, rows: 24, isolate: true })
+  manager.disposeAll()
+  await expect(opening).rejects.toThrow(/quitting/)
+  expect(spawned).toHaveLength(0)
+  expect(manager.list()).toEqual([])
+})
+
 it('keeps an isolated crew in the original project if the workspace switches during checkout', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rg-crew-'))
   vi.stubEnv('REGATTA_WORKTREES_DIR', join(dir, 'worktrees'))

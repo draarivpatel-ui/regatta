@@ -498,7 +498,10 @@ export class NightWatch {
     if (runtime.runTimer) clearTimeout(runtime.runTimer)
     const wait = Math.max(0, runtime.night.startAt - this.now())
     // A night more than about 24 days away is waited for in steps: one longer timer would fire at once.
-    runtime.runTimer = setTimeout(() => (wait > MAX_TIMER_MS ? this.arm(runtime) : this.begin(runtime)), Math.min(wait, MAX_TIMER_MS))
+    runtime.runTimer = setTimeout(() => {
+      if (this.now() < runtime.night.startAt) this.arm(runtime)
+      else this.begin(runtime)
+    }, Math.min(wait, MAX_TIMER_MS))
     runtime.runTimer.unref()
   }
 
