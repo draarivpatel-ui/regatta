@@ -86,3 +86,17 @@ it('accepts only one Enter before the pending send renders', async () => {
   show('pending')
   expect(draft).toBe('Only once')
 })
+
+it('sends a crew message only once when Enter is pressed twice before the next render', async () => {
+  draft = 'Only once'
+  const onSend = vi.fn(async () => {})
+  const composer = Composer({
+    chatId: 'crew:ada', teammate: { agent: 'claude', name: 'Ada', id: 'ada' } as Teammate,
+    isRunning: false, onStop: vi.fn(), onSend
+  })
+  const input = composer.props.children.props.children[0]
+  input.props.onKeyDown({ key: 'Enter', preventDefault: vi.fn() })
+  input.props.onKeyDown({ key: 'Enter', preventDefault: vi.fn() })
+  await settle()
+  expect(onSend).toHaveBeenCalledExactlyOnceWith('Only once')
+})

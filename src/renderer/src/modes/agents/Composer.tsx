@@ -2,7 +2,7 @@
 // Placeholder "Ask <name>…", input with data-testid="crew-input",
 // and "<Agent name> · reads first, asks before editing" under the input.
 
-import type { KeyboardEvent } from 'react'
+import { useRef, type KeyboardEvent } from 'react'
 import type { Teammate } from '@shared/chat'
 import { AGENTS } from '@shared/agents'
 import { Send, Square } from 'lucide-react'
@@ -25,13 +25,19 @@ export function Composer({
   onStop
 }: ComposerProps): React.JSX.Element {
   const [text, setText] = useChatDraft(chatId)
+  const sending = useRef(new Set<string>())
   const agentName = AGENTS[teammate.agent]?.name ?? teammate.agent
 
   const handleSend = async (): Promise<void> => {
     const trimmed = text.trim()
-    if (!trimmed || isRunning) return
+    if (!trimmed || isRunning || sending.current.has(chatId)) return
+    sending.current.add(chatId)
     setText('')
-    await onSend(trimmed)
+    try {
+      await onSend(trimmed)
+    } finally {
+      sending.current.delete(chatId)
+    }
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
