@@ -95,6 +95,24 @@ function session(id: string, limit: LimitInfo | null): SessionInfo {
 const LIMIT: LimitInfo = { text: "You've hit your usage limit.", resetsAt: 1_000_000, resumeScheduled: false }
 
 describe('RelayService: resume at reset', () => {
+  it('waits for the reset after the clock moves back', async () => {
+    vi.useFakeTimers()
+    try {
+      const hour = 3_600_000
+      const s = fakeSessions([session('aaa', { ...LIMIT, resetsAt: Date.now() + hour })])
+      const relay = new RelayService({ sessions: s, emitLimit: () => undefined })
+      relay.resumeLater('aaa')
+      vi.setSystemTime(Date.now() - hour)
+      await vi.advanceTimersByTimeAsync(hour + 30_000)
+      expect(s.written).toEqual([])
+      expect(s.get('aaa')?.limit?.resumeScheduled).toBe(true)
+      await vi.advanceTimersByTimeAsync(hour + 100)
+      expect(s.written.map((w) => w.text)).toEqual(['continue', '\r'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('marks the session scheduled and types continue when the reset time comes', async () => {
     const emitted: (LimitInfo | null)[] = []
     const s = fakeSessions([session('aaa', LIMIT)], [], emitted)
