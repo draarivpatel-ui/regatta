@@ -347,12 +347,7 @@ export class BudgetGuard {
         const budget = this.data.daily[agent]
         const baseUsed = this.usedToday(agent, summary)
 
-        if (budget !== undefined && summary.incomplete?.includes(agent)) {
-          const line = `Not started: Regatta could not read all usage for ${this.deps.agentName(agent)} to check its daily budget. Try again.`
-          onActivity(line)
-          return { exitCode: null, durationMs: 0, tokens: null, stopped: true, refused: line }
-        }
-
+        // What could be read is a lower limit: at or past the budget, trying again would not help.
         if (budget !== undefined && baseUsed >= budget) {
           const name = this.deps.agentName(agent)
           const line =
@@ -367,6 +362,12 @@ export class BudgetGuard {
             stopped: true,
             refused: line
           }
+        }
+
+        if (budget !== undefined && summary.incomplete?.includes(agent)) {
+          const line = `Not started: Regatta could not read all usage for ${this.deps.agentName(agent)} to check its daily budget. Try again.`
+          onActivity(line)
+          return { exitCode: null, durationMs: 0, tokens: null, stopped: true, refused: line }
         }
 
         // Shutdown may have taken its snapshot of live process groups during the usage scan.

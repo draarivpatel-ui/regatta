@@ -336,6 +336,23 @@ describe('BudgetGuard', () => {
     })
   })
 
+  it.each([
+    [1500, 'Not started: Claude Code is past its daily budget (1500 of 1000 tokens).'],
+    [1000, "Not started: Claude Code's daily budget is full (1000 of 1000 tokens)."]
+  ])('names the budget when the part of the usage it could read is already %i of 1000', async (tokensToday, line) => {
+    const { guard } = makeGuard({
+      usage: async () =>
+        emptySummary({
+          agents: [{ agent: 'claude', runs: 1, tokensToday, tokensMonth: tokensToday, daily: [], reported: true }],
+          incomplete: ['claude']
+        })
+    })
+    guard.set('claude', 1000)
+    const run = vi.fn()
+    expect((await guard.wrap(run)(makeOpts()).done).refused).toBe(line)
+    expect(run).not.toHaveBeenCalled()
+  })
+
   it('stops a running agent when its reported tokens push it past its daily budget and drops later activity', async () => {
     const { guard } = makeGuard({
       usage: async () =>
