@@ -68,6 +68,28 @@ describe('BudgetGuard', () => {
     return { guard, emitted, usageCalls: () => calls }
   }
 
+  it('uses the newer completed scan when parallel budget checks finish out of order', async () => {
+    let finish!: (summary: UsageSummary) => void
+    const usage = vi.fn(async () => emptySummary())
+    const { guard } = makeGuard({ usage })
+    guard.set('claude', 1000)
+    await guard.states()
+    usage.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    usage.mockResolvedValueOnce(emptySummary({
+      agents: [{ agent: 'claude', runs: 1, tokensToday: 1100, tokensMonth: 1100, daily: [], reported: true }]
+    }))
+    const run = vi.fn(() => ({
+      done: Promise.resolve({ exitCode: 0, durationMs: 1, tokens: null, stopped: false }),
+      stop: () => undefined
+    }))
+    const wrapped = guard.wrap(run)
+    const first = wrapped(makeOpts())
+    expect((await wrapped(makeOpts()).done).refused).toContain('1100 of 1000')
+    finish(emptySummary())
+    expect((await first.done).refused).toContain('1100 of 1000')
+    expect(run).not.toHaveBeenCalled()
+  })
+
   it('does not launch a detached agent if shutdown starts during the usage scan', async () => {
     let quitting = false
     let finish!: (summary: UsageSummary) => void

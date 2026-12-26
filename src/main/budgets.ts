@@ -184,10 +184,10 @@ export class BudgetGuard {
       try {
         const summary = await this.deps.usage()
         if (this.usageGeneration !== generation) return this.getUsage(fresh)
-        if (scan > this.cachedUsageScan) {
-          this.cachedUsageScan = scan
-          this.cachedUsage = { summary, fetchedAt: this.now() }
-        }
+        // A slow preflight must use the newer result too, even if it never writes the cache.
+        if (scan < this.cachedUsageScan && this.cachedUsage) return this.cachedUsage.summary
+        this.cachedUsageScan = scan
+        this.cachedUsage = { summary, fetchedAt: this.now() }
         return summary
       } catch {
         return { agents: [], limits: [], checkedAt: this.now() }
