@@ -812,12 +812,15 @@ describe('changing a conversation', () => {
     await h.engine.send(id, 'show the plan')
     const same = h.engine.update(id, { account: 'claude:work' })
     expect(same.cliSessionId).toBe('sess-claude')
+    expect(same.sessionAccount).toBe('claude:work')
     expect(same.pending?.id).toBeTruthy()
 
     const changed = h.engine.update(id, { account: 'claude:personal' })
     expect(changed.cliSessionId).toBeNull()
     expect(changed.pending).toBeNull()
-    expect(byId(secondEngine(h), id).cliSessionId).toBeNull()
+    expect(byId(secondEngine(h), id)).toMatchObject({
+      account: 'claude:personal', cliSessionId: null, sessionAccount: null
+    })
     await expect(h.engine.approve(id, same.pending!.id!)).rejects.toThrow(/request changed/)
   })
 

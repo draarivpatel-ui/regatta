@@ -219,6 +219,7 @@ export class ChatEngine {
     // Only the agent and sign-in that opened the session can continue it or act on its plan.
     if (changingSession) {
       conversation.cliSessionId = null
+      conversation.sessionAccount = null
       conversation.pending = null
     }
     if (patch.title !== undefined) conversation.title = patch.title.trim() || DEFAULT_TITLE
