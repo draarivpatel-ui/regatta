@@ -17,6 +17,7 @@ function isActive(c: Conversation): boolean {
 
 export function ChatMode(): React.JSX.Element {
   const conversations = useChat((s) => s.conversations)
+  const teammates = useChat((s) => s.teammates)
   const chatError = useChat((s) => s.error)
   const clearError = useChat((s) => s.clearError)
   const create = useChat((s) => s.create)
@@ -60,11 +61,14 @@ export function ChatMode(): React.JSX.Element {
   }, [agents, installedKinds])
 
   const chats = useMemo(
-    () =>
-      Object.values(conversations)
-        .filter((c) => !c.teammateId)
-        .sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt),
-    [conversations]
+    () => {
+      // Agents only shows conversations for current crew members. Keep the others reachable here.
+      const crew = new Set(teammates.map((t) => t.id))
+      return Object.values(conversations)
+        .filter((c) => !c.teammateId || !crew.has(c.teammateId))
+        .sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt)
+    },
+    [conversations, teammates]
   )
   const activeChats = useMemo(() => chats.filter(isActive), [chats])
   const earlierChats = useMemo(() => chats.filter((c) => !isActive(c)), [chats])
