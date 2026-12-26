@@ -1702,6 +1702,27 @@ function existingWorktreeLockReason(identity: string | null): string | null {
   }
 }
 
+/**
+ * Without a tested tip, allow cleanup only at the shared starting commit. A worktree
+ * may have been recreated on a branch with new commits, or switched to another branch.
+ * Require both creation records (zero old id). An expired log is not proof.
+ */
+async function laneStart(git: ResolvedIdentityGit | null, branch: string | null): Promise<string> {
+  if (!git || !branch?.startsWith('regatta/')) return ''
+  const ref = `refs/heads/${branch}`
+  try {
+    if ((await tryGit(['check-ref-format', ref], git.root)) === null) return ''
+    const creation = /^(?:0{40} ([0-9a-f]{40})|0{64} ([0-9a-f]{64})) /
+    const head = readLogText(git.gitDir, 'HEAD').match(creation)
+    const start = head?.[1] ?? head?.[2]
+    if (!start) return ''
+    const first = readLogText(git.commonDir, ref).match(creation)
+    return start === (first?.[1] ?? first?.[2]) ? start : ''
+  } catch {
+    return ''
+  }
+}
+
 function readWorktreeBranchFromIdentity(identity: string | null): string | null {
   const parsed = parseWorktreeIdentity(identity)
   if (!parsed) return null
@@ -1981,7 +2002,7 @@ export async function trashOwnedWorktree(record: OwnedWorktree): Promise<Worktre
     originalPath: target,
     root: effectiveRoot,
     branch,
-    expectedBranchTip: record.expectedBranchTip,
+    expectedBranchTip: record.expectedBranchTip ?? (branch ? await laneStart(idGit, branch) : undefined),
     identity: record.identity,
     keepRef,
     movedAt: new Date().toISOString(),
@@ -3198,11 +3219,8 @@ export async function emptyTrash(
       // An intact record can name a user's branch too. A recorded null explicitly opts out.
       const candidateBranch = meta ? meta.branch : activeBranch
       const deletableBranch = candidateBranch?.startsWith('regatta/') ? candidateBranch : null
-      // Older entries and Storage have no engine tip. For engine runs, never
-      // substitute the user's latest commit for the one we own.
-      const branchTip = deletableBranch
-        ? meta?.expectedBranchTip ?? ((await tryGit(['rev-parse', '--verify', '--quiet', `refs/heads/${deletableBranch}`], entryRoot))?.trim() ?? null)
-        : null
+      // Older or recovered entries can lack the recorded tip. Never adopt the current branch tip.
+      const branchTip = meta?.expectedBranchTip ?? await laneStart(idGit ?? recovered, deletableBranch)
 
       // 3. Mark entry.json before the first deletion, so an interruption from here on is finished by the next
       //    Empty trash. A lost entry.json is written again from what the git folder says (branch only under regatta/).
@@ -3219,6 +3237,7 @@ export async function emptyTrash(
             originalPath: join(realDir, childName),
             root: entryRoot,
             branch: deletableBranch,
+            expectedBranchTip: branchTip,
             identity: `${worktreeGitDir}|i${st.ino}|${st.birthtimeMs}`,
             keepRef: latestKeepRef,
             movedAt: now,
@@ -3399,7 +3418,7 @@ export async function emptyTrash(
       let branchDeleted = false
       let branchParked: string | undefined
       let branchReason: string | null = gitFolderKept
-      if (!gitFolderKept && deletableBranch && branchTip) {
+      if (!gitFolderKept && deletableBranch) {
         const deleted = await deleteOwnedBranch(entryRoot, deletableBranch, branchTip, { parkAs: baseName })
         branchDeleted = deleted.deleted
         branchParked = deleted.parked

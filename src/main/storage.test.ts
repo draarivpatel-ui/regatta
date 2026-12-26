@@ -717,6 +717,29 @@ describe('removeWorktrees', () => {
     expect(existsSync(path)).toBe(true)
   }, 30000)
 
+  it.each(['before the move', 'in the trash', 'before recreating the worktree'])('keeps a lane branch advanced %s', async (when) => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-committed-')
+    const d = deps({ worktreesDir })
+    const lane = addWorktree(repo, worktreesDir, '', 'mine')
+    const commit = (cwd: string) => sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'my work'], cwd)
+    if (when !== 'in the trash') commit(lane)
+    if (when === 'before recreating the worktree') {
+      sh(['worktree', 'remove', lane], repo)
+      sh(['worktree', 'add', lane, 'regatta/mine'], repo)
+    }
+    const moved = await removeWorktrees(d, [lane])
+    expect(moved.trash).toHaveLength(1)
+    const trashed = moved.trash[0]!.trashPath
+    if (when === 'in the trash') commit(trashed)
+    const tip = sh(['rev-parse', 'HEAD'], trashed).trim()
+
+    const { outcomes } = await emptyStorageTrash(d)
+    expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: false }])
+    expect(sh(['rev-parse', 'refs/heads/regatta/mine'], repo).trim()).toBe(tip)
+    expect(sh(['rev-list', outcomes[0]!.keepRef!], repo)).toContain(tip)
+  }, 30000)
+
   it('moves a clean worktree to trash, keeps its branch while in trash, stops listing it as a leftover, and deletes its regatta/* branch when emptying trash', async () => {
     const { deps: d, clean, repo } = setup()
     const real = realpathSync(clean)
