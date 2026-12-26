@@ -1,23 +1,24 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { SessionInfo } from '../shared/types'
 import { BudgetGuard } from './budgets'
 import { readUsage } from './usage'
 
-const disk = vi.hoisted(() => ({ unreadable: '' }))
+const disk = vi.hoisted(() => ({ unreadable: '', code: 'EIO', removeOnOpen: '' }))
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>()
   return {
     ...fs,
     createReadStream(path: string, options: BufferEncoding) {
+      if (path === disk.removeOnOpen) fs.rmSync(path)
       if (path !== disk.unreadable) return fs.createReadStream(path, options)
       // The file exists and stat works, but the read fails before the token record.
       return Readable.from((async function* () {
         yield '{}\n'
-        throw Object.assign(new Error('read failed'), { code: 'EIO' })
+        throw Object.assign(new Error('read failed'), { code: disk.code })
       })())
     }
   }
@@ -26,10 +27,14 @@ vi.mock('node:fs', async (original) => {
 let home: string
 afterEach(() => {
   disk.unreadable = ''
+  disk.code = 'EIO'
+  disk.removeOnOpen = ''
   rmSync(home, { recursive: true, force: true })
 })
 
-it.each(['claude', 'codex'] as const)('refuses a budgeted %s start on a read error and retries the same file', async (agent) => {
+// ENOENT after the first line: the file went away while it was read, for example on a network volume.
+it.each([['claude', 'EIO'], ['codex', 'EIO'], ['claude', 'ENOENT'], ['codex', 'ENOENT']] as const)('refuses a budgeted %s start on a read error (%s) and retries the same file', async (agent, code) => {
+  disk.code = code
   home = mkdtempSync(join(tmpdir(), 'regatta-usage-budget-'))
   const now = new Date(2026, 5, 15, 12).getTime()
   const folder = join(home, '.codex', 'sessions', '2026', '06', '15')
@@ -59,6 +64,7 @@ it.each(['claude', 'codex'] as const)('refuses a budgeted %s start on a read err
   const result = await start()
   expect(run).not.toHaveBeenCalled()
   expect(result.refused).toMatch(/could not read/i)
+  expect(result.refused).toContain(dirname(path))
   const other = agent === 'claude' ? 'codex' : 'claude'
   guard.set(other, 1000)
   expect((await start(other)).stopped).toBe(false)
@@ -78,5 +84,24 @@ it('distinguishes missing history from inaccessible transcripts and saved Codex 
   expect((await scan()).incomplete).toBeUndefined()
   // A file in place of the parent folder makes stat and readdir fail even when run as root.
   writeFileSync(folder, '')
-  expect((await scan()).incomplete).toEqual(['claude', 'codex'])
+  const broken = await scan()
+  expect(broken.incomplete).toEqual(['claude', 'codex'])
+  expect(broken.unreadable).toEqual({ claude: folder, codex: join(folder, 'sessions') })
+})
+
+it.each(['claude', 'codex'] as const)('does not count a %s transcript deleted just before it is opened as unreadable', async (agent) => {
+  home = mkdtempSync(join(tmpdir(), 'regatta-usage-budget-'))
+  const now = new Date(2026, 5, 15, 12).getTime()
+  const folder = join(home, '.codex', 'sessions', '2026', '06', '15')
+  mkdirSync(folder, { recursive: true })
+  const path = agent === 'claude' ? join(home, 'session.jsonl') : join(folder, 'rollout-test.jsonl')
+  writeFileSync(path, '{}\n')
+  // Listing and stat still see the file. It is gone when the read opens it.
+  disk.removeOnOpen = path
+  const summary = await readUsage({
+    home: () => home, now: () => now,
+    sessions: () => agent === 'claude' ? [{ agent, transcriptPath: path } as SessionInfo] : []
+  })
+  expect(existsSync(path)).toBe(false)
+  expect(summary.incomplete).toBeUndefined()
 })

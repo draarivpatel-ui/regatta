@@ -50,6 +50,8 @@ export interface LiveLimits {
 export interface UsageSummary {
   /** A read failed for these agents. Their totals are unsafe for a budget check. */
   incomplete?: AgentKind[]
+  /** The first folder that could not be read, for the agents in `incomplete` where it is known. */
+  unreadable?: Partial<Record<AgentKind, string>>
   agents: AgentUsage[]
   limits: LiveLimits[]
   checkedAt: number

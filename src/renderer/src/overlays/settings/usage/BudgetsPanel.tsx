@@ -133,6 +133,11 @@ export function BudgetsPanel({ summary }: { summary?: UsageSummary | null }): Re
                 <span className="ml-2.5 text-[11.5px] text-muted tabular-nums">
                   {formatTokens(usedToday)} today
                 </span>
+                {effectiveSummary?.incomplete?.includes(agent.kind) && (
+                  <p data-testid={`budget-partial-${agent.kind}`} className="mt-0.5 text-[11.5px] leading-relaxed text-st-waiting">
+                    Could not read all usage. The real total may be higher.
+                  </p>
+                )}
               </div>
               <input
                 type="number"
