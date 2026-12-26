@@ -723,6 +723,29 @@ describe('diffs only show what status lists, and never follow links (findings 6,
     expect(diff.text).toContain('-# regatta')
   })
 
+  it.each(['', 'src'])('keeps a staged deletion visible beside its replacement in "%s"', async (folder) => {
+    const repo = makeRepo()
+    const cwd = join(repo, folder)
+    mkdirSync(cwd, { recursive: true })
+    writeFileSync(join(cwd, 'draft'), 'original\n')
+    sh(['add', 'draft'], cwd)
+    sh(['commit', '-m', 'add draft'], cwd)
+    sh(['rm', 'draft'], cwd)
+    writeFileSync(join(cwd, 'draft'), 'replacement\n')
+    writeFileSync(join(cwd, 'other'), 'another change\n')
+    sh(['add', 'other'], cwd)
+
+    const files = (await gitOverview(cwd))!.files
+    expect(files.filter((f) => f.path === 'draft' && f.staged === 'D')).toHaveLength(1)
+    expect(files.filter((f) => f.path === 'draft' && f.unstaged === '?')).toHaveLength(1)
+    await expect(gitCommit(cwd, 'only other', ['other'])).rejects.toThrow('The staged files changed')
+    expect((await gitDiff(cwd, 'draft', true)).text).toContain('-original')
+    expect((await gitDiff(cwd, 'draft', false)).text).toContain('+replacement')
+    await gitUnstage(cwd, ['draft'])
+    expect(sh(['diff', '--cached', '--name-only'], repo).trim()).toBe(folder ? 'src/other' : 'other')
+    expect(readFileSync(join(cwd, 'draft'), 'utf8')).toBe('replacement\n')
+  })
+
   it('shows a staged rename as one diff', async () => {
     const repo = makeRepo()
     sh(['mv', 'README.md', 'MOVED.md'], repo)
