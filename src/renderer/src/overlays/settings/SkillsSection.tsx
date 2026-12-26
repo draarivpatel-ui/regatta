@@ -72,7 +72,15 @@ export function SkillsSection(): React.JSX.Element {
           <Sparkles size={13} />
           Copy from Claude Code
         </Button>
-        <Button variant="accent" size="sm" data-testid="skills-new" onClick={() => setEditing('new')} className="shrink-0">
+        {/* An open editor can hold text that is not saved, so it is closed first. */}
+        <Button
+          variant="accent"
+          size="sm"
+          data-testid="skills-new"
+          disabled={editing !== null}
+          onClick={() => setEditing('new')}
+          className="shrink-0"
+        >
           <Plus size={13} />
           New skill
         </Button>
@@ -98,7 +106,6 @@ export function SkillsSection(): React.JSX.Element {
           )
         ) : (
           <SkillEditor
-            key={editing === 'new' ? 'new' : `edit-${editing.id}`}
             skill={editing === 'new' ? null : editing}
             usedBy={editing === 'new' ? '' : usedBy(teammates, editing.id)}
             onClose={() => setEditing(null)}

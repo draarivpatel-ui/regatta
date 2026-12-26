@@ -94,17 +94,23 @@ export function ChatMode(): React.JSX.Element {
     if (created) setSelectedId(created.id)
   }
 
-  const handleSend = async (text: string): Promise<boolean> => {
-    if (activeChat) return send(activeChat.id, text)
+  const handleSend = async (text: string): Promise<void> => {
+    if (activeChat) {
+      await send(activeChat.id, text)
+      return
+    }
     const created = await create({
       agent: draftAgent,
       model: draftModel,
       access: draftAccess,
       cwd: workspace?.root
     })
-    if (!created) return false
-    setSelectedId(created.id)
-    return send(created.id, text)
+    if (created) {
+      setSelectedId(created.id)
+      await send(created.id, text)
+    } else {
+      useChat.getState().keepUnsent('', text)
+    }
   }
 
   const handleStop = (): void => {

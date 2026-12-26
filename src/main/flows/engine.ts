@@ -1216,7 +1216,10 @@ export class FlowEngine {
         return parsed as Flow[]
       }
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        this.flowsUnreadable = false
+        return []
+      }
     }
     // A save replaces the whole list. Only a missing file is safe to start from scratch.
     this.flowsUnreadable = true

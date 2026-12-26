@@ -143,6 +143,8 @@ describe('a new conversation', () => {
     const h = harness({ agents: [testAgent({ installed: false, path: null })] })
     const conversation = h.engine.create({ agent: 'fake' })
     await expect(h.engine.send(conversation.id, 'hello')).rejects.toThrow(/not installed/)
+    // It goes back to the box it was written in, so it is not in the chat as well.
+    expect(h.engine.list().find((c) => c.id === conversation.id)?.messages).toEqual([])
   })
 })
 

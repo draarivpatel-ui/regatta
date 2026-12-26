@@ -14,11 +14,9 @@ vi.mock('../../store/chat', () => ({ useChat: () => [] }))
 vi.mock('./skills/ImportSkills', () => ({ ImportSkills: vi.fn() }))
 vi.mock('./skills/SkillEditor', () => ({ SkillEditor: vi.fn() }))
 
-it('starts a fresh editor when New skill is clicked while editing a saved skill', () => {
-  const section = SkillsSection().props.children
-  const saved = section[1].props.children
-  section[0].props.children[2].props.onClick()
-  const fresh = SkillsSection().props.children[1].props.children
-  expect(fresh.props.skill).toBeNull()
-  expect(fresh.key).not.toBe(saved.key)
+it('keeps New skill closed while an editor with possibly unsaved text is open', () => {
+  const button = () => SkillsSection().props.children[0].props.children[2].props
+  expect(button().disabled).toBe(true)
+  editing = null
+  expect(button().disabled).toBe(false)
 })
