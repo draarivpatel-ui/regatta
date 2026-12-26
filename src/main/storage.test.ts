@@ -272,6 +272,18 @@ describe('scanStorage leftovers', () => {
     expect(leftover.changedAt).toBeTypeOf('number')
   }, 30000)
 
+  it('shows the branch name when a tag shares it, and keeps slashes in it', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-tag-wt-')
+    addWorktree(repo, worktreesDir, 'proj', 'tagged')
+    addWorktree(repo, worktreesDir, 'proj', 'slashes', 'heads/topic')
+    sh(['tag', 'regatta/tagged'], repo)
+
+    const report = await scanStorage(deps({ worktreesDir }))
+    expect(rowOf(report, 'tagged').branch).toBe('regatta/tagged')
+    expect(rowOf(report, 'slashes').branch).toBe('heads/topic')
+  }, 30000)
+
   it('counts a folder inside a worktree that is in use as the worktree being in use', async () => {
     const repo = makeRepo()
     const worktreesDir = temp('regatta-storage-left-sub-')
