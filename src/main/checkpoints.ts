@@ -1771,7 +1771,9 @@ export class Checkpoints {
           }
           applied = journal.paths.filter((path) => records.has(writeRecord(journal.opId, path)) && !records.has(writeRecord(journal.opId, path, true)))
         }
-        step.rewoundPaths = [...new Set([...(step.rewoundPaths ?? []), ...applied])]
+        // A retry replaces the first journal even if its history save failed.
+        // The new journal carries the actual rewind set at the start of that retry.
+        step.rewoundPaths = [...new Set([...journal.rewoundBefore, ...applied])]
       } else step.rewoundPaths = journal.rewoundBefore
       // A crash before the first recorded write leaves only a retry, not a redo.
       step.rolledBack = journal.kind === 'redo' || step.rewoundPaths.length > 0

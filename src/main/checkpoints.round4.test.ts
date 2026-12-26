@@ -225,6 +225,33 @@ describe('P2-6: retry continues the unfinished direction', () => {
     })
   })
 
+  it('recovers writes from both rollback attempts when neither history save succeeds', async () => {
+    const cwd = workspace()
+    const { c, base } = make()
+    const edited = join(cwd, 'a.txt')
+    const deleted = join(cwd, 'c.txt')
+    const step = await turn(c, 's1', cwd, 'edit and delete', () => {
+      writeFileSync(edited, 'agent\n')
+      rmSync(deleted)
+    })
+    const blocked = join(shadowDirOf(base), 'steps.json.tmp')
+    mkdirSync(blocked)
+    // The writer holds a.txt until Retry. Only c.txt is restored on the first attempt.
+    await withFakeCommand('lsof', "#!/bin/sh\nprintf 'p123\\nf3\\naw\\n'\n", async () => {
+      expect((await c.rollback(step.id)).summary).toContain('history could not be saved')
+      expect(readFileSync(edited, 'utf8')).toBe('agent\n')
+      expect(readFileSync(deleted, 'utf8')).toBe('c original\n')
+    })
+    await withFakeCommand('lsof', '#!/bin/sh\nexit 1\n', async () => {
+      expect((await c.rollback(step.id)).summary).toContain('history could not be saved')
+      expect(readFileSync(edited, 'utf8')).toBe('a original\n')
+      rmSync(blocked, { recursive: true })
+      await make({}, base).c.redo(step.id)
+      expect(readFileSync(edited, 'utf8')).toBe('agent\n')
+      expect(existsSync(deleted)).toBe(false)
+    })
+  })
+
   it('recovers only actual rollback writes when the history save fails', async () => {
     const cwd = workspace()
     const { c, base } = make()
