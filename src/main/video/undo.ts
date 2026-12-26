@@ -56,19 +56,19 @@ function stamp(path: string): string {
   return hash.digest('hex')
 }
 
-function finderFile(entry: Dirent): boolean {
-  return entry.isFile() && (entry.name === '.DS_Store' || entry.name.startsWith('._'))
+function systemFile(entry: Dirent): boolean {
+  return entry.isFile() && /^(?:\.DS_Store$|Thumbs\.db$|desktop\.ini$|\._)/i.test(entry.name)
 }
 
-function hasFinderFiles(dir: string): boolean {
+function hasSystemFiles(dir: string): boolean {
   return readdirSync(dir, { withFileTypes: true }).some((entry) =>
-    finderFile(entry) || (entry.isDirectory() && hasFinderFiles(join(dir, entry.name)))
+    systemFile(entry) || (entry.isDirectory() && hasSystemFiles(join(dir, entry.name)))
   )
 }
 
 function names(dir: string, skip?: ReadonlySet<string>): string[] {
   return readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => !skip?.has(entry.name) && !finderFile(entry))
+    .filter((entry) => !skip?.has(entry.name) && !systemFile(entry))
     .map((entry) => entry.name).sort()
 }
 
@@ -156,7 +156,7 @@ function retire(folder: string, scratch: string, own: boolean): void {
   try {
     syncDir(history)
     // Ignored sidecars can still belong to the user, including under previous/assets.
-    if (own && !hasFinderFiles(done)) rmSync(done, { recursive: true, force: true })
+    if (own && !hasSystemFiles(done)) rmSync(done, { recursive: true, force: true })
   } catch {
     // Already retired. A later startup must not clean up by prefix.
   }

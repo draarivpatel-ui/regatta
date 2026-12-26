@@ -144,7 +144,7 @@ it('records symlinks without following them and can return them after a stop', (
   expect(readFileSync(outside, 'utf8')).toBe('untouched')
 })
 
-it.each(['.DS_Store', '._index.html'])('leaves Finder file %s in place during Undo', (name) => {
+it.each(['.DS_Store', '._index.html', 'Thumbs.db', 'desktop.ini'])('leaves system file %s in place during Undo', (name) => {
   const { folder, index, undo } = video()
   stopAfter = (from, to) => {
     if (published(from, to)) writeFileSync(join(folder, name), 'mine')
@@ -153,6 +153,17 @@ it.each(['.DS_Store', '._index.html'])('leaves Finder file %s in place during Un
   undo()
   expect(readFileSync(index, 'utf8')).toBe('old')
   expect(readFileSync(join(folder, name), 'utf8')).toBe('mine')
+})
+
+it.each([originalsMoved, committed])('ignores desktop metadata on either side of the decision at %s', (at) => {
+  const { folder, index, restart, scratch, undo } = video()
+  interrupt(undo, at)
+  const dir = scratch()
+  writeFileSync(join(dir, 'desktop.ini'), 'mine')
+  writeFileSync(join(folder, 'Thumbs.db'), 'thumbs')
+  expect(restart().list()[0]?.undoWarning).toBeUndefined()
+  expect(readFileSync(index, 'utf8')).toBe(at === committed ? 'old' : 'current')
+  expect(readFileSync(join(folder, 'Thumbs.db'), 'utf8')).toBe('thumbs')
 })
 
 it.each([originalsMoved, committed])('ignores nested Finder files on restart at %s', (at) => {
