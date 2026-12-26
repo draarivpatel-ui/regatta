@@ -1,6 +1,6 @@
 // Unit tests for moving lane worktrees to Regatta's trash and emptying trash in Settings > Storage.
 
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import {
   chmodSync,
@@ -25,6 +25,7 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
+import { supportsRelativeWorktrees } from '../../../test/git-features'
 
 // Hooks on rmSync and openSync, so a test can make something happen at the exact moment Empty trash deletes a
 // path or writes a file, and on renameSync and rmdirSync (`other`) so a crash sweep can stop at any step. They pass
@@ -448,8 +449,9 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
     expect(sh(['worktree', 'list', '--porcelain'], repo)).toContain(`locked ${TRASH_LOCK_REASON}`)
   })
 
-  it('trashes, repairs and empties a worktree made with git worktree add --relative-paths', async () => {
+  it('trashes, repairs and empties a worktree made with git worktree add --relative-paths', async (ctx) => {
     const repo = makeRepo()
+    if (!supportsRelativeWorktrees(repo)) ctx.skip()
     const worktreesDir = temp('regatta-trash-relpaths-wts-')
     const path = join(worktreesDir, 'rel-lane')
     const branch = 'regatta/rel-lane'
@@ -914,7 +916,7 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
     expect(sh(['branch', '--list', branch], repo)).toContain(branch)
   })
 
-  it('recovers and empties a trashed worktree whose entry.json was lost before worktree repair (absolute and relative paths)', async () => {
+  it('recovers and empties two trashed worktrees whose entry.json was lost before repair', async () => {
     // 1. Absolute path worktree moved before repairTrashedWorktree ran, with entry.json lost
     const { repo, worktreesDir, path: absPath, branch: absBranch, record: absRecord } = await makeLane('unrepaired-lost-abs')
     writeFileSync(join(absPath, 'abs.txt'), 'abs work\n')
@@ -930,10 +932,11 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
     const absTrashPath = join(absEntryDir, basename(absPath))
     renameSync(realpathSync(absPath), absTrashPath)
 
-    // 2. Relative-paths worktree moved before repairTrashedWorktree ran, with entry.json lost
+    // 2. Use a relative pointer for the second worktree when Git can create one.
     const relPath = join(worktreesDir, 'unrepaired-lost-rel')
     const relBranch = 'regatta/unrepaired-lost-rel'
-    sh(['worktree', 'add', '--relative-paths', '-b', relBranch, relPath, 'main'], repo)
+    const relative = supportsRelativeWorktrees(repo) ? ['--relative-paths'] : []
+    sh(['worktree', 'add', ...relative, '-b', relBranch, relPath, 'main'], repo)
     writeFileSync(join(relPath, 'rel.txt'), 'rel work\n')
     sh(['add', 'rel.txt'], relPath)
     sh([...IDENTITY, 'commit', '-m', 'rel commit'], relPath)
@@ -1731,8 +1734,9 @@ describe('trash: the git folder, re-attached worktrees, the last check, keep ref
     expect(branchThere(repo, branch)).toBe(true)
   })
 
-  it('leaves alone a copy re-attached at the original path with relative paths (fix round 1 TS-1)', async () => {
+  it('leaves alone a copy re-attached at the original path with relative paths (fix round 1 TS-1)', async (ctx) => {
     const repo = makeRepo()
+    if (!supportsRelativeWorktrees(repo)) ctx.skip()
     const worktreesDir = temp('regatta-trash-rel-a-')
     const path = join(worktreesDir, 'rel-a-lane')
     const branch = 'regatta/rel-a-lane'
@@ -1764,8 +1768,9 @@ describe('trash: the git folder, re-attached worktrees, the last check, keep ref
     expect(existsSync(res.trashPath!)).toBe(true)
   })
 
-  it('finishes an unfinished entry of a repository with worktree.useRelativePaths (fix round 1 TS-1)', async () => {
+  it('finishes an unfinished entry of a repository with worktree.useRelativePaths (fix round 1 TS-1)', async (ctx) => {
     const repo = makeRepo()
+    if (!supportsRelativeWorktrees(repo)) ctx.skip()
     sh(['config', 'worktree.useRelativePaths', 'true'], repo)
     const worktreesDir = temp('regatta-trash-rel-unfinished-')
     const path = join(worktreesDir, 'rel-unfinished-lane')
@@ -2071,9 +2076,14 @@ describe('trash: the git folder, re-attached worktrees, the last check, keep ref
     expect(listed[0]!.repaired).toBe(true)
   })
 
-  it('never trashes a lane of a reftable repository, whose logs Regatta cannot read (fix round 2 TS-G)', async () => {
+  it('never trashes a lane of a reftable repository, whose logs Regatta cannot read (fix round 2 TS-G)', async (ctx) => {
     const repo = temp('regatta-trash-reftable-')
-    sh(['init', '-q', '-b', 'main', '--ref-format=reftable'], repo)
+    const init = spawnSync('git', ['init', '-q', '-b', 'main', '--ref-format=reftable'], {
+      cwd: repo, encoding: 'utf8', timeout: 15000, env: { ...process.env, LC_ALL: 'C' }
+    })
+    // Git 2.44 knows the option but not the reftable backend. Earlier Git rejects the option itself.
+    if (init.status === 129 || (init.status === 128 && init.stderr.includes('unknown ref storage format'))) ctx.skip()
+    expect(init.status, init.stderr).toBe(0)
     sh(['config', 'user.name', 'Regatta Test'], repo)
     sh(['config', 'user.email', 'test@regatta.local'], repo)
     writeFileSync(join(repo, 'README.md'), '# p\n')

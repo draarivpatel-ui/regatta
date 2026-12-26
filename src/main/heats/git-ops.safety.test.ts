@@ -8,6 +8,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
+import { supportsRelativeWorktrees } from '../../../test/git-features'
 import {
   addDetachedWorktree,
   addWorktree,
@@ -983,6 +984,50 @@ describe('provideModules (round 9)', () => {
   }
 })
 
+describe('checking the ref format before cleanup', () => {
+  for (const [answer, command, readable] of [
+    ['Git before 2.44', 'echo --show-ref-format', true],
+    ['reftable', 'echo reftable', false],
+    ['no output', 'exit 0', false],
+    ['a failed probe', 'echo files; exit 1', false]
+  ] as const) {
+    it(`protects both worktree and branch history with ${answer}`, async () => {
+      const { repo, path, record } = await lanePair()
+      const branch = 'regatta/finished'
+      const tip = lane(repo, { 'finished.txt': 'done\n' }, branch)
+      sh(['checkout', '-q', '--detach'], path)
+      const detached = commit(path, { 'detached.txt': 'mine\n' })
+      sh(['checkout', '-q', 'regatta/heat-x-claude'], path)
+
+      const bin = temp('regatta-ref-format-')
+      const real = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim()
+      writeFileSync(join(bin, 'git'), `#!/bin/sh
+case "$*" in
+  *" rev-parse --show-ref-format") ${command}; exit 0 ;;
+esac
+exec "${real}" "$@"
+`, { mode: 0o755 })
+      const saved = process.env['PATH']
+      process.env['PATH'] = `${bin}:${saved}`
+      try {
+        const retired = await removeOwnedWorktree(record)
+        const removed = await deleteOwnedBranch(repo, branch, tip)
+        expect(retired.status).toBe(readable ? 'trashed' : 'kept')
+        expect(removed.deleted).toBe(readable)
+        if (readable) {
+          expect(sh(['rev-list', retired.keepRef!], repo)).toContain(detached)
+          expect(sh(['rev-list', removed.parked!], repo)).toContain(tip)
+        } else {
+          expect(existsSync(path)).toBe(true)
+          expect(sh(['rev-parse', branch], repo).trim()).toBe(tip)
+        }
+      } finally {
+        process.env['PATH'] = saved
+      }
+    }, 30000)
+  }
+})
+
 describe('retiring a lane keeps everything it could be the last holder of', () => {
   const ref = 'refs/regatta/discarded/lane'
   function gcAll(repo: string): void {
@@ -1275,8 +1320,9 @@ describe('worktree identity across a reboot', () => {
 })
 
 describe('worktree identity with relative paths', () => {
-  it('reads a gitdir written relative to the worktree', async () => {
+  it('reads a gitdir written relative to the worktree', async (ctx) => {
     const repo = makeRepo()
+    if (!supportsRelativeWorktrees(repo)) ctx.skip()
     sh(['config', 'worktree.useRelativePaths', 'true'], repo)
     const dir = temp('regatta-safety-wt-')
     const path = join(dir, 'lane')

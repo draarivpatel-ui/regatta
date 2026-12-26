@@ -631,15 +631,17 @@ export const PARKED_PREFIX = 'refs/regatta/discarded/'
 const KEEP_CHUNK = 500
 const ZERO_ID = /^0+$/
 
-/**
- * Reads a reflog file as git wrote it and returns every commit id in it, old and new. `%H` of
- * `git reflog` lists only the new ids, but after a partial expiry the oldest retained entry's old
- * id can be the only trace of a commit. Returns [] when there is no reflog; throws when the
- * repository does not store reflogs as files (then nothing can be promised, and callers keep everything).
- */
+async function requireFileReflogs(gitDir: string): Promise<void> {
+  const format = (await git(['rev-parse', '--show-ref-format'], gitDir)).replace(/\r?\n$/, '')
+  // Before Git 2.44, rev-parse echoed unknown options. Those versions only read file refs.
+  if (format === 'files' || format === '--show-ref-format') return
+  if (!format) throw new Error('git did not report how reflogs are stored')
+  throw new Error(`reflogs are stored as ${format}, which this cannot read`)
+}
+
+/** Read the whole file: the oldest entry's old id can be the only trace of a commit after a partial expiry. */
 async function reflogSnapshot(commonDir: string, logPath: string): Promise<string> {
-  const format = (await tryGit(['rev-parse', '--show-ref-format'], commonDir))?.trim()
-  if (format && format !== 'files') throw new Error(`reflogs are stored as ${format}, which this cannot read`)
+  await requireFileReflogs(commonDir)
   return readLogText(commonDir, logPath)
 }
 
@@ -1581,8 +1583,7 @@ export async function keepWorktreeHistory(
   const target = resolve(worktreePath)
   const resolvedFromDotGit = worktreeGitDir ? resolve(worktreeGitDir) : readDotGitTarget(target)
   const gitDir = resolvedFromDotGit ?? (await git(['rev-parse', '--absolute-git-dir'], target)).trim()
-  const format = (await tryGit(['rev-parse', '--show-ref-format'], gitDir))?.trim()
-  if (format && format !== 'files') throw new Error(`reflogs are stored as ${format}, which this cannot read`)
+  await requireFileReflogs(gitDir)
   const ids: string[] = []
   const head = (await tryGit(['rev-parse', '--verify', '-q', 'HEAD'], gitDir))?.trim()
   if (head) ids.push(head)
