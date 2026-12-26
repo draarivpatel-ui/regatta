@@ -8,6 +8,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
+import { supportsRelativeWorktrees } from '../../../test/git-features'
 import {
   addDetachedWorktree,
   addWorktree,
@@ -1319,8 +1320,9 @@ describe('worktree identity across a reboot', () => {
 })
 
 describe('worktree identity with relative paths', () => {
-  it('reads a gitdir written relative to the worktree', async () => {
+  it('reads a gitdir written relative to the worktree', async (ctx) => {
     const repo = makeRepo()
+    if (!supportsRelativeWorktrees(repo)) ctx.skip()
     sh(['config', 'worktree.useRelativePaths', 'true'], repo)
     const dir = temp('regatta-safety-wt-')
     const path = join(dir, 'lane')

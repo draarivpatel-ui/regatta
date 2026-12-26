@@ -411,6 +411,9 @@ function stagedRepo(): { repo: string; marker: string } {
   return { repo, marker: join(temp('regatta-marker-'), 'ran') }
 }
 
+// Git before 2.54 has file hooks only and returns a usage error for `git hook list`.
+const hasConfigHooks = spawnSync('git', ['hook', 'list', '-z', 'pre-commit'], { cwd: makeRepo(), timeout: 15000 }).status !== 129
+
 describe('hooks: the panel refuses instead of running them', () => {
   const REFUSAL = /does not run hooks yet, so commit from a terminal/
 
@@ -434,7 +437,7 @@ describe('hooks: the panel refuses instead of running them', () => {
     expect(existsSync(marker)).toBe(false)
   })
 
-  it('refuses for a config based hook and names it', async () => {
+  it.skipIf(!hasConfigHooks)('refuses for a config based hook and names it', async () => {
     const { repo, marker } = stagedRepo()
     sh(['config', 'hook.lint.command', `echo ran > "${marker}"`], repo)
     sh(['config', 'hook.lint.event', 'commit-msg'], repo)
@@ -463,7 +466,7 @@ describe('hooks: the panel refuses instead of running them', () => {
     await expect(gitCommit(repo, 'msg', ['a.txt'])).rejects.toThrow(/git hooks \(post-commit\)/)
   })
 
-  it('refuses even when the only configured hook is disabled, and names it', async () => {
+  it.skipIf(!hasConfigHooks)('refuses even when the only configured hook is disabled, and names it', async () => {
     const { repo, marker } = stagedRepo()
     sh(['config', 'hook.lint.command', `echo ran > "${marker}"`], repo)
     sh(['config', 'hook.lint.event', 'pre-commit'], repo)
@@ -473,7 +476,7 @@ describe('hooks: the panel refuses instead of running them', () => {
     expect((await gitOverview(repo))!.hooks).toEqual(['pre-commit (disabled lint)'])
   })
 
-  it('refuses a hook whose name contains a tab and starts with "disabled"', async () => {
+  it.skipIf(!hasConfigHooks)('refuses a hook whose name contains a tab and starts with "disabled"', async () => {
     const { repo, marker } = stagedRepo()
     // Git lists this as "disabled<TAB>writer", the same text as a disabled hook called "writer".
     const config = join(repo, '.git', 'config')
@@ -1226,7 +1229,7 @@ describe('unstage does not run post-checkout', () => {
   })
 })
 
-describe('an unnamed config hook still counts', () => {
+describe.skipIf(!hasConfigHooks)('an unnamed config hook still counts', () => {
   it('lists a lone NUL and exits 0, and the panel refuses', async () => {
     const { repo, marker } = stagedRepo()
     const config = join(repo, '.git', 'config')
@@ -1383,7 +1386,7 @@ function manyLooseObjects(repo: string): void {
   execFileSync('git', ['hash-object', '-w', '--stdin-paths'], { cwd: repo, input: paths.join('\n') + '\n', encoding: 'utf8' })
 }
 
-describe('a commit does not start maintenance that could run a hook added meanwhile', () => {
+describe.skipIf(!hasConfigHooks)('a commit does not start maintenance that could run a hook added meanwhile', () => {
   const configureGc = (repo: string, marker: string): string[][] => [
     ['config', 'maintenance.strategy', 'gc'],
     ['config', 'gc.auto', '1'],
