@@ -2,9 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import { Pipette } from 'lucide-react'
-import type { Prefs } from '@shared/types'
 import { accentSet, contrast, hexToRgb, rgbToHex } from '@shared/themes'
-import { bridge } from '../../../lib/bridge'
+import type { SectionProps } from '../common'
 import { Button, cx } from '../../../components/ui'
 import { currentTheme } from '../../../theme/apply'
 
@@ -16,31 +15,13 @@ function ratio(a: string, b: string): string {
 }
 
 /** The accent controls: the theme's own color, or a custom one kept readable. */
-export function AccentPicker(): React.JSX.Element {
-  const [prefs, setPrefs] = useState<Prefs | null>(null)
-  const [mode, setMode] = useState<AccentMode>('theme')
+export function AccentPicker({ prefs, onPatch }: SectionProps): React.JSX.Element {
+  const [mode, setMode] = useState<AccentMode>(prefs?.accent ? 'custom' : 'theme')
   const [draft, setDraft] = useState<string>('')
 
   useEffect(() => {
-    let alive = true
-    const off = bridge.on('prefs:changed', (next) => {
-      if (!alive) return
-      setPrefs(next)
-      setMode(next.accent === null ? 'theme' : 'custom')
-    })
-    void bridge
-      .invoke('prefs:get')
-      .then((next) => {
-        if (!alive) return
-        setPrefs(next)
-        setMode(next.accent === null ? 'theme' : 'custom')
-      })
-      .catch(() => undefined)
-    return () => {
-      alive = false
-      off()
-    }
-  }, [])
+    setMode(prefs?.accent ? 'custom' : 'theme')
+  }, [prefs?.accent])
 
   const theme = currentTheme(prefs)
   const saved = prefs?.accent ?? null
@@ -51,14 +32,8 @@ export function AccentPicker(): React.JSX.Element {
   const rgb = hexToRgb(shown)
 
   const save = (accent: string | null): void => {
-    setPrefs((prev) => (prev ? { ...prev, accent } : prev))
-    void bridge
-      .invoke('prefs:set', { accent })
-      .then((next) => {
-        setPrefs(next)
-        setMode(next.accent === null ? 'theme' : 'custom')
-      })
-      .catch(() => undefined)
+    if (accent === null && saved === null) setMode('theme')
+    else onPatch({ accent })
   }
 
   const onHex = (text: string): void => {

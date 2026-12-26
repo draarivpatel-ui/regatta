@@ -12,7 +12,7 @@ interface SkillsState {
   error: string | null
   load: () => Promise<void>
   save: (skill: Pick<Skill, 'name' | 'description' | 'instructions'> & { id?: string }) => Promise<Skill[] | null>
-  remove: (id: string) => Promise<void>
+  remove: (id: string) => Promise<Skill[] | null>
   loadImportable: () => Promise<void>
   importFrom: (path: string) => Promise<Skill[] | null>
   clearError: () => void
@@ -49,9 +49,7 @@ export const useSkills = create<SkillsState>((set) => {
     },
 
     save: async (skill) => guard(() => bridge.invoke('skills:save', skill)),
-    remove: async (id) => {
-      await guard(() => bridge.invoke('skills:remove', id))
-    },
+    remove: async (id) => guard(() => bridge.invoke('skills:remove', id)),
     loadImportable: async () => {
       const list = await guard(() => bridge.invoke('skills:importable'))
       if (list) set({ importable: list })

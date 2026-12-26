@@ -16,6 +16,7 @@ export function PlanTab({ video }: { video: VideoProject }): React.JSX.Element {
   const build = useVideo((s) => s.build)
   const plan = useVideo((s) => s.plan)
   const saved = useVideo((s) => s.plans[video.id])
+  const readError = useVideo((s) => s.planErrors[video.id])
   const draft = useVideo((s) => s.drafts[video.id])
   const setDraft = useVideo((s) => s.setDraft)
   const busy = isRunning(video.status)
@@ -54,10 +55,16 @@ export function PlanTab({ video }: { video: VideoProject }): React.JSX.Element {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       <InlineError />
+      {readError && (
+        <div role="alert" className="flex items-center justify-between gap-2 text-[12px] text-st-failed">
+          <span>{readError}</span>
+          <Button size="sm" variant="subtle" onClick={() => void readPlan(video.id)}>Try again</Button>
+        </div>
+      )}
       <div className="flex shrink-0 items-center justify-between">
         <span className="font-mono text-[11px] text-faint">PLAN.md</span>
         <span className="text-[11px] text-faint" data-testid="video-plan-state">
-          {writing ? 'The agent is writing' : !loaded ? 'Loading' : dirty ? 'Not saved' : 'Saved'}
+          {writing ? 'The agent is writing' : readError ? 'Could not read plan' : !loaded ? 'Loading' : dirty ? 'Not saved' : 'Saved'}
         </span>
       </div>
 

@@ -25,6 +25,7 @@ interface SessionsState {
 
 let subscribed = false
 let pending: EventChannels['session:data'][] | null = []
+const earlyUpdates = new Map<string, Partial<SessionInfo>>()
 const removed = new Set<string>()
 
 // The grid renders only the maximized pane. Keep it aligned with the target of pane commands.
@@ -59,12 +60,15 @@ export const useSessions = create<SessionsState>((set, get) => ({
           focusedId: info.id
         }))
       })
-      bridge.on('session:status', ({ id, status }) =>
-        set((s) => (s.sessions[id] ? { sessions: { ...s.sessions, [id]: { ...s.sessions[id]!, status } } } : s))
-      )
-      bridge.on('session:exit', ({ id, exitCode }) =>
-        set((s) => (s.sessions[id] ? { sessions: { ...s.sessions, [id]: { ...s.sessions[id]!, exitCode } } } : s))
-      )
+      const update = ({ id, ...patch }: EventChannels['session:status' | 'session:exit' | 'session:limit']): void => {
+        const { sessions } = get()
+        const info = sessions[id]
+        if (info) set({ sessions: { ...sessions, [id]: { ...info, ...patch } } })
+        else if (pending && !removed.has(id)) earlyUpdates.set(id, { ...earlyUpdates.get(id), ...patch })
+      }
+      bridge.on('session:status', update)
+      bridge.on('session:exit', update)
+      bridge.on('session:limit', update)
       bridge.on('session:removed', ({ id }) => {
         // Held output would bring the terminal of a closed pane back.
         pending = pending?.filter((batch) => batch.id !== id) ?? null
@@ -79,9 +83,6 @@ export const useSessions = create<SessionsState>((set, get) => ({
         })
       })
       bridge.on('workspace:changed', (workspace) => set({ workspace }))
-      bridge.on('session:limit', ({ id, limit }) =>
-        set((s) => (s.sessions[id] ? { sessions: { ...s.sessions, [id]: { ...s.sessions[id]!, limit } } } : s))
-      )
       // A clicked notification asks us to show that pane.
       bridge.on('session:focus', ({ id }) => {
         if (removed.has(id)) return
@@ -102,7 +103,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
         return {
           agents,
           workspace,
-          sessions: { ...Object.fromEntries(listed.map((info) => [info.id, info])), ...s.sessions },
+          sessions: { ...Object.fromEntries(listed.map((info) => [info.id, { ...info, ...earlyUpdates.get(info.id) }])), ...s.sessions },
           order,
           focusedId: s.focusedId ?? order[order.length - 1] ?? null
         }
@@ -117,6 +118,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
       // Also when a request failed, or no pane would show output again.
       const held = pending ?? []
       pending = null
+      earlyUpdates.clear()
       for (const batch of held) writeToTerminal(batch.id, batch)
     }
   },

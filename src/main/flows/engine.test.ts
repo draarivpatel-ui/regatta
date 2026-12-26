@@ -180,10 +180,10 @@ describe('saved flows', () => {
     const file = join(dataDir, 'flows.json')
     writeFileSync(file, body)
     const { engine } = makeHarness([], {}, dataDir)
-    expect(engine.list()).toEqual([])
+    expect(() => engine.list()).toThrow(/flows.json/)
     expect(() => engine.save(makeFlow())).toThrow(/flows.json/)
     expect(readFileSync(file, 'utf8')).toBe(body)
-    expect(engine.list()).toEqual([])
+    expect(() => engine.list()).toThrow(/flows.json/)
   })
 })
 

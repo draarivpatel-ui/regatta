@@ -20,6 +20,7 @@ type Question = { kind: 'delete' } | { kind: 'recipe'; recipeId: string } | { ki
 
 export function FlowsMode(): React.JSX.Element {
   const loaded = useFlows((s) => s.loaded)
+  const loadError = useFlows((s) => s.loadError)
   const flows = useFlows((s) => s.flows)
   const runs = useFlows((s) => s.runs)
   const selectedFlowId = useFlows((s) => s.selectedFlowId)
@@ -110,6 +111,15 @@ export function FlowsMode(): React.JSX.Element {
           void act().discardRun(question.runId)
         }}
       />
+    )
+  }
+
+  if (loadError) {
+    return (
+      <div role="alert" className="flex flex-1 items-center justify-center gap-3 p-6 text-[13px] text-st-failed">
+        {loadError}
+        <Button variant="subtle" size="sm" onClick={() => void act().load()}>Try again</Button>
+      </div>
     )
   }
 

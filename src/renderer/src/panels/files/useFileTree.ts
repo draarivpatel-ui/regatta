@@ -34,24 +34,27 @@ export interface FileTree {
 export function useFileTree(): FileTree {
   const [entries, setEntries] = useState<Record<string, FileEntry[]>>({})
   const [open, setOpen] = useState<Record<string, true>>({})
-  const [loading, setLoading] = useState<Record<string, true>>({})
   const [filter, setFilter] = useState('')
   const [limited, setLimited] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const cache = useRef(new Map<string, FileEntry[]>())
-  const loaded = useRef(false)
+  /** The open folders for the walk, which must not start again on every click. */
+  const opened = useRef(open)
 
   /** Reads one folder. Returns null when main refused it, so callers can stay quiet. */
   const fetchDir = useCallback(async (dir: string): Promise<FileEntry[] | null> => {
-    const hit = cache.current.get(dir)
+    const folders = cache.current
+    const hit = folders.get(dir)
     if (hit) return hit
     setError(null)
     try {
       const list = await bridge.invoke('files:list', dir)
-      cache.current.set(dir, list)
+      if (folders !== cache.current) return null
+      folders.set(dir, list)
       return list
     } catch (err) {
-      cache.current.set(dir, [])
+      if (folders !== cache.current) return null
+      folders.set(dir, [])
       setError(errorMessage(err))
       return null
     }
@@ -61,44 +64,38 @@ export function useFileTree(): FileTree {
     setEntries((prev) => ({ ...prev, ...batch }))
   }, [])
 
-  // The project root on mount.
-  useEffect(() => {
-    if (loaded.current) return
-    loaded.current = true
-    void fetchDir(ROOT).then((list) => {
-      if (list) publish({ [ROOT]: list })
-    })
-  }, [fetchDir, publish])
-
-  // While the filter is on, walk the whole project so matches under closed folders show up.
-  useEffect(() => {
-    if (!filter.trim()) {
-      setLimited(false)
-      return
-    }
+  // Browse open folders only, except when the filter needs matches under closed folders.
+  const walk = useCallback(() => {
+    const filtering = Boolean(filter.trim())
+    const folders = cache.current
     let cancelled = false
+    setLimited(false)
     let visited = 0
     let pending: Record<string, FileEntry[]> = {}
     const flush = (): void => {
-      if (cancelled || Object.keys(pending).length === 0) return
+      if (cancelled || folders !== cache.current || Object.keys(pending).length === 0) return
       const batch = pending
       pending = {}
       publish(batch)
     }
     const visit = async (dir: string): Promise<void> => {
-      if (cancelled) return
-      if (visited >= MAX_FILTER_DIRS) {
+      if (cancelled || folders !== cache.current) return
+      // An open folder is always read again, or it would keep showing its old files.
+      if (filtering && visited >= MAX_FILTER_DIRS && !opened.current[dir]) {
         setLimited(true)
         return
       }
       visited += 1
       const list = await fetchDir(dir)
-      if (cancelled) return
-      if (!list) return
+      if (cancelled || folders !== cache.current) return
+      if (!list) {
+        if (dir !== ROOT) publish({ [dir]: [] })
+        return
+      }
       // fetchDir caches before returning, even when the tree has never shown this folder.
       pending[dir] = list
       if (visited % 64 === 0) flush()
-      for (const entry of list) if (entry.kind === 'dir') await visit(entry.path)
+      for (const entry of list) if (entry.kind === 'dir' && (filtering || opened.current[entry.path])) await visit(entry.path)
     }
     void visit(ROOT).then(flush)
     return () => {
@@ -106,33 +103,54 @@ export function useFileTree(): FileTree {
     }
   }, [filter, fetchDir, publish])
 
+  useEffect(() => {
+    let cancel = walk()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const off = bridge.on('session:status', ({ status }) => {
+      if (status.state === 'working' || status.state === 'starting' || timer) return
+      timer = setTimeout(() => {
+        timer = undefined
+        cancel()
+        cache.current = new Map()
+        cancel = walk()
+      }, 300)
+    })
+    return () => {
+      off()
+      clearTimeout(timer)
+      if (timer) cache.current = new Map()
+      cancel()
+    }
+  }, [walk])
+
+  /** Loads a folder that was just opened, and the open folders inside it. */
+  const load = useCallback(async (dir: string): Promise<void> => {
+    const folders = cache.current
+    const list = await fetchDir(dir)
+    // A refresh started in the meantime and reads every open folder itself.
+    if (folders !== cache.current) return
+    publish({ [dir]: list ?? [] })
+    for (const entry of list ?? []) if (entry.kind === 'dir' && opened.current[entry.path]) await load(entry.path)
+  }, [fetchDir, publish])
+
   const toggle = useCallback(
     (entry: FileEntry) => {
       if (entry.kind !== 'dir') return
-      const path = entry.path
-      if (open[path]) {
-        setOpen((prev) => {
-          const next = { ...prev }
-          delete next[path]
-          return next
-        })
-        return
-      }
-      setOpen((prev) => ({ ...prev, [path]: true }))
-      const cached = cache.current.get(path)
-      if (cached) return publish({ [path]: cached })
-      setLoading((prev) => ({ ...prev, [path]: true }))
-      void fetchDir(path).then((list) => {
-        setLoading((prev) => {
-          const next = { ...prev }
-          delete next[path]
-          return next
-        })
-        if (list) publish({ [path]: list })
-      })
+      const next = { ...opened.current }
+      if (next[entry.path]) delete next[entry.path]
+      else next[entry.path] = true
+      opened.current = next
+      setOpen(next)
+      if (next[entry.path]) void load(entry.path)
     },
-    [open, fetchDir, publish]
+    [load]
   )
+
+  const loading = useMemo(() => {
+    const paths: Record<string, true> = {}
+    for (const path of Object.keys(open)) if (!entries[path]) paths[path] = true
+    return paths
+  }, [open, entries])
 
   return useMemo(
     () => ({

@@ -40,10 +40,10 @@ export function SkillEditor({ skill, usedBy, onClose }: SkillEditorProps): React
 
   const handleDelete = async (): Promise<void> => {
     if (!skill) return
+    clearError()
     setSaving(true)
     try {
-      await remove(skill.id)
-      onClose()
+      if (await remove(skill.id)) onClose()
     } finally {
       setSaving(false)
     }
