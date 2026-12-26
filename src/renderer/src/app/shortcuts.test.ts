@@ -49,3 +49,17 @@ it('still takes the Command keys', () => {
   expect(press('w', { metaKey: true })).toBe(true)
   expect(removeSession).toHaveBeenCalledWith('a')
 })
+
+it('leaves Cmd+Enter to video notes and cannot close or switch a hidden terminal', () => {
+  useUi.getState().setMode('video')
+  try {
+    press('w', { metaKey: true })
+    expect(removeSession).not.toHaveBeenCalled()
+    expect(press('Enter', { metaKey: true })).toBe(false)
+    expect(useUi.getState().maximizedId).toBeNull()
+    expect(press(']', { metaKey: true })).toBe(false)
+    expect(useSessions.getState().focusedId).toBe('a')
+  } finally {
+    useUi.getState().setMode('code')
+  }
+})

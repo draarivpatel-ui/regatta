@@ -290,13 +290,14 @@ async function readClaudeFileCached(path: string): Promise<ClaudeFileUsage> {
  * A changed file is read again in full. A missing file drops out of the cache.
  */
 async function readCodexFileCached(
-  path: string
+  path: string,
+  modifiedSince: number
 ): Promise<{ days: Map<string, number>; readings: LimitsReading[]; ok: boolean }> {
   let size: number
   let mtimeMs: number
   try {
     const info = await nodeFsPromises.stat(path)
-    if (!info.isFile()) {
+    if (!info.isFile() || info.mtimeMs < modifiedSince) {
       usageFileCache.delete(path)
       return { days: new Map(), readings: [], ok: false }
     }
@@ -391,12 +392,18 @@ interface LimitsReading {
   weeklyResetsAt: number | null
 }
 
-/**
- * Codex rollout files across every month covering the 14-day chart window, one run per file in
- * the current month. Days from an earlier month contribute to the chart window (and live limits)
- * without inflating the current month's run count or token total. The last token count in a file
- * is that session's total.
- */
+async function subdirectories(dir: string, pattern: RegExp): Promise<string[]> {
+  try {
+    return (await nodeFsPromises.readdir(dir, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory() && pattern.test(entry.name))
+      .map((entry) => entry.name)
+      .sort()
+  } catch {
+    return []
+  }
+}
+
+// A resumed session keeps its original folder. Count runs by start month, usage by event day.
 async function codexTotals(codexHome: string, now: number): Promise<{ totals: Totals; readings: LimitsReading[] }> {
   const totals = makeTotals()
   const readings: LimitsReading[] = []
@@ -406,29 +413,27 @@ async function codexTotals(codexHome: string, now: number): Promise<{ totals: To
   const currentMonth = String(today.getMonth() + 1).padStart(2, '0')
   const currentPrefix = `${currentYear}-${currentMonth}`
 
-  const monthPrefixes = new Set<string>([currentPrefix])
-  for (const key of windowKeys) monthPrefixes.add(key.slice(0, 7))
+  const start = new Date(now)
+  start.setHours(0, 0, 0, 0)
+  start.setDate(start.getDate() - DAILY_DAYS + 1)
+  if (start.getMonth() === today.getMonth()) start.setDate(1)
+  const sessions = join(codexHome, 'sessions')
+  const monthPrefixes: string[] = []
+  for (const year of await subdirectories(sessions, /^\d{4}$/)) {
+    for (const month of await subdirectories(join(sessions, year), /^\d{2}$/)) {
+      if (`${year}-${month}` <= currentPrefix) monthPrefixes.push(`${year}-${month}`)
+    }
+  }
 
-  for (const monthPrefix of [...monthPrefixes].sort()) {
+  for (const monthPrefix of monthPrefixes) {
     const [year, month] = monthPrefix.split('-') as [string, string]
     const isCurrentMonth = monthPrefix === currentPrefix
-    const monthDir = join(codexHome, 'sessions', year, month)
-
-    let dayNames: string[]
-    try {
-      const entries = await nodeFsPromises.readdir(monthDir, { withFileTypes: true })
-      dayNames = entries
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => entry.name)
-        .sort()
-    } catch {
-      continue
-    }
-
+    const monthDir = join(sessions, year, month)
+    const dayNames = await subdirectories(monthDir, /^\d{1,2}$/)
     const currentPaths = new Set<string>()
     for (const dayName of dayNames) {
       const key = `${year}-${month}-${dayName.padStart(2, '0')}`
-      if (!isCurrentMonth && !windowKeys.has(key)) continue
+      const historical = !isCurrentMonth && !windowKeys.has(key)
       let files: string[]
       try {
         files = (await nodeFsPromises.readdir(join(monthDir, dayName)))
@@ -440,11 +445,16 @@ async function codexTotals(codexHome: string, now: number): Promise<{ totals: To
       for (const name of files) {
         const full = join(monthDir, dayName, name)
         currentPaths.add(full)
-        const cached = await readCodexFileCached(full)
+        // Avoid opening old transcripts unless the file changed during the reporting period.
+        const cached = await readCodexFileCached(full, historical ? start.getTime() : 0)
         if (!cached.ok) continue
         if (isCurrentMonth) totals.runs += 1
-        for (const [day, tokens] of cached.days) addTokens(totals.days, day, tokens)
-        for (const reading of cached.readings) readings.push({ ...reading })
+        for (const [day, tokens] of cached.days) {
+          if (day.startsWith(currentPrefix) || windowKeys.has(day)) addTokens(totals.days, day, tokens)
+        }
+        for (const reading of cached.readings) {
+          if (!historical || reading.seenAt >= start.getTime()) readings.push({ ...reading })
+        }
       }
     }
     // Files that are gone drop out of the cache.

@@ -27,6 +27,12 @@ let subscribed = false
 let pending: EventChannels['session:data'][] | null = []
 const removed = new Set<string>()
 
+// The grid renders only the maximized pane. Keep it aligned with the target of pane commands.
+function revealPane(id: string): void {
+  const ui = useUi.getState()
+  if (ui.maximizedId && ui.maximizedId !== id) ui.toggleMaximize(id)
+}
+
 export const useSessions = create<SessionsState>((set, get) => ({
   sessions: {},
   order: [],
@@ -46,6 +52,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
       })
       bridge.on('session:created', (info) => {
         ensureTerminal(info.id)
+        revealPane(info.id)
         set((s) => ({
           sessions: { ...s.sessions, [info.id]: info },
           order: s.order.includes(info.id) ? s.order : [...s.order, info.id],
@@ -63,6 +70,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
         pending = pending?.filter((batch) => batch.id !== id) ?? null
         removed.add(id)
         disposeTerminal(id)
+        if (useUi.getState().maximizedId === id) useUi.setState({ maximizedId: null })
         set((s) => {
           const sessions = { ...s.sessions }
           delete sessions[id]
@@ -76,8 +84,9 @@ export const useSessions = create<SessionsState>((set, get) => ({
       )
       // A clicked notification asks us to show that pane.
       bridge.on('session:focus', ({ id }) => {
+        if (removed.has(id)) return
         useUi.getState().setMode('code')
-        set({ focusedId: id })
+        get().focus(id)
       })
     }
     try {
@@ -131,7 +140,10 @@ export const useSessions = create<SessionsState>((set, get) => ({
     await bridge.invoke('session:restart', id)
   },
 
-  focus: (id) => set({ focusedId: id }),
+  focus: (id) => {
+    if (id) revealPane(id)
+    set({ focusedId: id })
+  },
 
   pickWorkspace: async () => {
     const ws = await bridge.invoke('workspace:pick')

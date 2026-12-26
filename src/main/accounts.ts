@@ -198,7 +198,20 @@ export class AccountStore {
     }
   }
 
-  async add(cli: 'claude' | 'codex', name: string): Promise<AccountInfo> {
+  // Serialize the whole change: folder checks and array indexes must stay valid through save.
+  private pending: Promise<void> = Promise.resolve()
+
+  private change<T>(run: () => Promise<T>): Promise<T> {
+    const result = this.pending.then(run)
+    this.pending = result.then(() => undefined, () => undefined)
+    return result
+  }
+
+  add(cli: 'claude' | 'codex', name: string): Promise<AccountInfo> {
+    return this.change(() => this.addAccount(cli, name))
+  }
+
+  private async addAccount(cli: 'claude' | 'codex', name: string): Promise<AccountInfo> {
     if (name.length < 1 || name.length > 40) throw new Error('Name must be 1 to 40 characters.')
     this.ensureUniqueName(cli, name)
     const folder = this.sanitizeFolder(cli, name)
@@ -211,7 +224,11 @@ export class AccountStore {
     return this.toAccountInfo(acc)
   }
 
-  async remove(id: string): Promise<AccountInfo[]> {
+  remove(id: string): Promise<AccountInfo[]> {
+    return this.change(() => this.removeAccount(id))
+  }
+
+  private async removeAccount(id: string): Promise<AccountInfo[]> {
     const idx = this.data.accounts.findIndex((a) => a.id === id)
     if (idx === -1) throw new Error('Account not found.')
     const acc = this.data.accounts[idx]
@@ -236,7 +253,11 @@ export class AccountStore {
     return this.list()
   }
 
-  async setDefault(cli: 'claude' | 'codex', id: string): Promise<AccountInfo[]> {
+  setDefault(cli: 'claude' | 'codex', id: string): Promise<AccountInfo[]> {
+    return this.change(() => this.setDefaultAccount(cli, id))
+  }
+
+  private async setDefaultAccount(cli: 'claude' | 'codex', id: string): Promise<AccountInfo[]> {
     const exists = this.data.accounts.some((a) => a.id === id) || id === `${cli}${SYSTEM_ID_SUFFIX}`
     if (!exists) throw new Error('Account not found for that CLI.')
     this.data.defaults[cli] = id

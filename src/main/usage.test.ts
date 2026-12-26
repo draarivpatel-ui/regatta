@@ -164,11 +164,13 @@ describe('readUsage', () => {
     rollout('2026-06', '15', 'rollout-b.jsonl', [
       { timestamp: iso(NOW - 2 * HOUR), payload: { info: { total_token_usage: { input_tokens: 5, output_tokens: 5 } } } }
     ], home)
-    // Last month is not read at all.
+    // An inactive file from last month is not read.
     rollout('2026-05', '30', 'rollout-old.jsonl', [
       { payload: { info: { total_token_usage: { input_tokens: 99999, output_tokens: 99999 } } } }
     ], home)
 
+    const old = new Date(2026, 4, 30)
+    utimesSync(join(home, '.codex', 'sessions', '2026', '05', '30', 'rollout-old.jsonl'), old, old)
     const summary = await readUsage(deps({ home: () => home }))
     const codex = summary.agents.find((a) => a.agent === 'codex')
     expect(codex).toBeDefined()
@@ -194,6 +196,24 @@ describe('readUsage', () => {
 
     const summary = await readUsage(deps({ home: () => home }))
     expect(summary.agents.find((a) => a.agent === 'codex')?.tokensToday).toBe(200)
+  })
+
+  it('counts new tokens in a Codex session started before the chart window last month', async () => {
+    const home = tempHome()
+    const start = new Date(2026, 4, 31, 12).getTime()
+    const now = new Date(2026, 5, 15, 12).getTime()
+    rollout('2026-05', '31', 'rollout-resumed.jsonl', [
+      { timestamp: iso(start), payload: { info: { total_token_usage: { input_tokens: 100 } } } },
+      { timestamp: iso(now), payload: { info: { total_token_usage: { input_tokens: 150 } } } }
+    ], home)
+
+    utimesSync(join(home, '.codex', 'sessions', '2026', '05', '31', 'rollout-resumed.jsonl'), new Date(now), new Date(now))
+    const summary = await readUsage(deps({ home: () => home, now: () => now }))
+    const codex = summary.agents.find((a) => a.agent === 'codex')
+    expect(codex?.tokensToday).toBe(50)
+    expect(codex?.tokensMonth).toBe(50)
+    expect(codex?.daily[13]).toBe(50)
+    expect(codex?.runs).toBe(0)
   })
 
   it('charges Codex increases to the local day each increase was reported, across midnight', async () => {

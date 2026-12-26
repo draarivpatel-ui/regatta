@@ -108,3 +108,33 @@ it('keeps panes that open or close while the window loads', async () => {
     vi.unstubAllGlobals()
   }
 })
+
+it('keeps the maximized terminal in step with focus and restores the grid on close', async () => {
+  vi.resetModules()
+  const listeners = new Map<string, (payload: never) => void>()
+  vi.stubGlobal('window', { regatta: {
+    on: listeners.set.bind(listeners),
+    invoke: async (channel: string) => {
+      if (channel === 'session:list') return [{ id: 'one' }, { id: 'two' }]
+      if (channel === 'session:snapshot') return { data: '', end: 0 }
+      return []
+    }
+  } })
+  vi.stubGlobal('document', { createElement: () => ({ dataset: {}, remove() {} }) })
+  try {
+    const { useSessions } = await import('./sessions')
+    const { useUi } = await import('./ui')
+    await useSessions.getState().init()
+    useUi.getState().setLayout('four')
+    useUi.getState().toggleMaximize('two')
+    useSessions.getState().focus('one')
+    expect(useUi.getState().maximizedId).toBe('one')
+    listeners.get('session:focus')!({ id: 'two' } as never)
+    expect(useUi.getState().maximizedId).toBe('two')
+    listeners.get('session:removed')!({ id: 'two' } as never)
+    expect(useUi.getState().maximizedId).toBeNull()
+    expect(useSessions.getState().focusedId).toBe('one')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

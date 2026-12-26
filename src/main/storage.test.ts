@@ -1,6 +1,7 @@
 // Storage scan, leftover removal and license notices, against real git repositories, real processes
 // and temp folders. Package: storage .
 
+import { removalSummary } from '../renderer/src/overlays/settings/storage/labels'
 import { execFileSync, spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
@@ -400,6 +401,7 @@ describe('leftovers that are moved to trash vs kept', () => {
 
       const after = await removeWorktrees(d, [path])
       expect(existsSync(path)).toBe(false)
+      expect(removalSummary([path], after)).toBe("Moved 1 worktree to Regatta's trash.")
       expect(names(after)).toEqual([])
       expect(after.trash).toHaveLength(1)
       const trashed = after.trash[0]!
@@ -680,7 +682,8 @@ describe('removeWorktrees', () => {
     // A pane takes the worktree over while the removal is under way.
     const d = deps({ worktreesDir, inUse: () => (++calls >= 2 ? [path] : []) })
 
-    await removeWorktrees(d, [path])
+    const report = await removeWorktrees(d, [path])
+    expect(removalSummary([path], report)).toBe('Nothing was moved to trash. 1 was skipped.')
     expect(calls).toBeGreaterThanOrEqual(2)
     expect(existsSync(path)).toBe(true)
     expect(registered(repo, realpathSync(path))).toBe(true)

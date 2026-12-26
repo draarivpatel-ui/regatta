@@ -99,10 +99,8 @@ export class BudgetGuard {
   private lastLevels: Map<AgentKind, BudgetLevel> | null = null
   /** What each run that has not ended yet reported so far, by day. A non-Codex run moves to the ledger when it ends. */
   private readonly running = new Map<symbol, TokenMeter>()
-  /** Every Codex run since the first one whose usage the floor is built from, ended ones included. */
-  private readonly codexRuns = new Map<symbol, TokenMeter>()
-  /** The usage total just before the first tracked Codex run, on the day it started. */
-  private codexFloorStart: { day: string; baseline: number } | null = null
+  /** Daily usage known from scans between runs plus subsequent tracked increases. */
+  private readonly codexFloors = new Map<string, number>()
 
   constructor(private readonly deps: BudgetDeps) {
     this.file = join(deps.dataDir, BUDGETS_FILE)
@@ -231,6 +229,9 @@ export class BudgetGuard {
     if (increase <= 0) return
     const today = dayKey(this.now())
     meter.days.set(today, (meter.days.get(today) ?? 0) + increase)
+    if (meter.agent === 'codex') {
+      this.codexFloors.set(today, (this.codexFloors.get(today) ?? 0) + increase)
+    }
   }
 
   /** What runs of this agent that are still going have used on this local day. */
@@ -249,27 +250,16 @@ export class BudgetGuard {
     return today ? (summary.agents.find((a) => a.agent === agent)?.tokensToday ?? 0) : 0
   }
 
-  /** Starts the lower bound every tracked Codex run is measured from. Later days start at zero at midnight. */
   private startCodexFloor(summary: UsageSummary): void {
-    if (this.codexFloorStart) return
-    this.codexFloorStart = { day: dayKey(this.now()), baseline: this.usageTokensToday('codex', summary) }
-  }
-
-  /**
-   * The least Codex usage that must be there today: the pre-run baseline plus every increase a tracked
-   * run reported. A scan that ended before a final write can be lower, never the other way round.
-   */
-  private codexFloor(): number {
-    if (!this.codexFloorStart) return 0
+    // A scan during another run may already include tokens its meter has yet to report.
+    for (const run of this.running.values()) if (run.agent === 'codex') return
     const today = dayKey(this.now())
-    let tokens = this.codexFloorStart.day === today ? this.codexFloorStart.baseline : 0
-    for (const run of this.codexRuns.values()) tokens += run.days.get(today) ?? 0
-    return tokens
+    this.codexFloors.set(today, this.usedToday('codex', summary))
   }
 
   private usedToday(agent: AgentKind, summary: UsageSummary): number {
     const fromUsage = this.usageTokensToday(agent, summary)
-    if (agent === 'codex') return Math.max(fromUsage, this.codexFloor())
+    if (agent === 'codex') return Math.max(fromUsage, this.codexFloors.get(dayKey(this.now())) ?? 0)
     return fromUsage + this.ledgerToday(agent) + this.runningNow(agent)
   }
 
@@ -408,7 +398,6 @@ export class BudgetGuard {
         const self = Symbol(agent)
         const meter = makeTokenMeter(agent)
         this.running.set(self, meter)
-        if (agent === 'codex') this.codexRuns.set(self, meter)
         inner = run({
           ...opts,
           onActivity: (line: string) => {

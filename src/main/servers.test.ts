@@ -274,6 +274,25 @@ describe('test', () => {
     return { store, id: created[0]!.id, calls }
   }
 
+  it('keeps servers added or changed while a connection test is pending', async () => {
+    const { dataDir, home } = makeDirs()
+    const { store, id } = testStore(dataDir, home, '', 0)
+    const pending = store.test(id)
+    store.save({ name: 'New', host: 'new.example.com', user: null, port: null })
+    const edited = store.save({ id, name: 'Moved', host: 'moved.example.com', user: null, port: null })
+    expect(await pending).toEqual(edited)
+    expect(store.list()).toEqual(edited)
+  })
+
+  it('does not restore a removed server when its connection test finishes', async () => {
+    const { dataDir, home } = makeDirs()
+    const { store, id } = testStore(dataDir, home, '', 0)
+    const pending = store.test(id)
+    store.remove(id)
+    expect(await pending).toEqual([])
+    expect(store.list()).toEqual([])
+  })
+
   it('maps stderr lines to plain messages', async () => {
     const { dataDir, home } = makeDirs()
     const cases: Array<[string, string]> = [

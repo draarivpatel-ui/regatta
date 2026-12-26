@@ -10,7 +10,7 @@ import { SectionTitle } from './common'
 import { LeftoverRow } from './storage/LeftoverRow'
 import { RemoveConfirm } from './storage/RemoveConfirm'
 import { TrashBlock } from './storage/TrashBlock'
-import { cleanError, clock, removalResult, storageBytesLabel } from './storage/labels'
+import { cleanError, clock, removalSummary, storageBytesLabel } from './storage/labels'
 
 export function StorageSection(): React.JSX.Element {
   const now = useNow()
@@ -94,12 +94,10 @@ export function StorageSection(): React.JSX.Element {
     void bridge
       .invoke('storage:removeWorktrees', paths)
       .then((next) => {
-        const listed = new Set(next.leftovers.map((l) => l.path))
-        const kept = paths.filter((p) => listed.has(p)).length
         setReport(next)
         setSelected(new Set())
         setShowConfirm(false)
-        setResult(removalResult(paths.length - kept, kept))
+        setResult(removalSummary(paths, next))
       })
       .catch((err) => setRemoveError(cleanError(err)))
       .finally(() => setRemoving(false))
