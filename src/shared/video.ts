@@ -77,6 +77,8 @@ export interface VideoProject {
   thumbnails: Record<string, string>
   /** A snapshot exists to undo the last agent turn. */
   canUndo: boolean
+  /** Set only on the view if an interrupted Undo needs attention. */
+  undoWarning?: string
   createdAt: number
   updatedAt: number
 }

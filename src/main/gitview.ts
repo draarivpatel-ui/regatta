@@ -619,13 +619,14 @@ export async function gitOverview(cwd: string): Promise<GitOverview | null> {
   if (!inWorkTree) return null
 
   const [branchText, hasCommits, busy, upstreamText, status] = await Promise.all([
-    tryGit(['symbolic-ref', '--short', '-q', 'HEAD'], cwd),
+    // Not --short: with a tag of the same name it gives heads/main.
+    tryGit(['symbolic-ref', '-q', 'HEAD'], cwd),
     headExists(cwd),
     repoBusy(cwd),
     tryGit(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'], cwd),
     readStatus(cwd, true)
   ])
-  const branch = branchText === null ? null : stripNewline(branchText) || null
+  const branch = branchText === null ? null : stripNewline(branchText).replace(/^refs\/heads\//, '') || null
   const detached = branch === null && hasCommits
   const upstream = upstreamText === null ? null : stripNewline(upstreamText) || null
   let ahead = 0

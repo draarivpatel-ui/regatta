@@ -18,6 +18,7 @@ export interface Notice {
 
 /** The words for a video that has no picture yet, from where it is in its life. */
 export function noticeFor(video: VideoProject, hasVideo: boolean, phase: PlayerPhase): Notice | null {
+  if (video.undoWarning) return { kind: 'failed', icon: 'alert', title: 'Undo needs attention', line: video.undoWarning }
   if (hasVideo) {
     if (phase === 'loading') return { kind: 'loading', icon: 'spin', title: 'Loading the video', line: '' }
     if (phase === 'error') {
