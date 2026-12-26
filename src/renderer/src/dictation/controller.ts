@@ -240,7 +240,7 @@ function deliver(text: string): void {
   if (held && held.kind === 'box' && held.el.isConnected) {
     insertIntoBox(held.el, text)
     ui.set({ phase: 'added', message: 'Added to your message', keptText: null, level: 0 })
-  } else if (session && session.exitCode === null) {
+  } else if (session && session.exitCode === null && session.status.state !== 'failed' && session.status.state !== 'done') {
     bridge.send('session:write', session.id, text.replace(/\n/g, ' '))
     ui.set({ phase: 'added', message: `Added to ${AGENTS[session.agent].name}`, keptText: null, level: 0 })
   } else {

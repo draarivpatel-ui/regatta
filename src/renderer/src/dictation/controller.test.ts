@@ -152,9 +152,9 @@ describe('the microphone-open time limit', () => {
 })
 
 describe('dictation target', () => {
-  const first = { id: 'first', agent: 'codex', exitCode: null } as SessionInfo
+  const first = { id: 'first', agent: 'codex', exitCode: null, status: { state: 'idle' } } as SessionInfo
 
-  it('offers the transcript for copying when the pane closes during transcription', async () => {
+  it.each(['closed', 'stopped'])('offers the transcript for copying when the pane is %s during transcription', async (reason) => {
     const mic = makeLateMic({ value: false })
     const { controller, win, bridge, useDictation } = await world(async () => 'Keep these words')
     const { useSessions } = await import('../store/sessions')
@@ -164,7 +164,8 @@ describe('dictation target', () => {
     controller.toggleDictation()
     await vi.advanceTimersByTimeAsync(0)
     controller.toggleDictation()
-    useSessions.setState({ focusedId: null, sessions: {} })
+    const stopped = { ...first, status: { state: 'failed', source: 'process' } } as SessionInfo
+    useSessions.setState({ focusedId: null, sessions: reason === 'closed' ? {} : { first: stopped } })
     await vi.advanceTimersByTimeAsync(0)
     expect(bridge.send).not.toHaveBeenCalled()
     expect(useDictation.getState().keptText).toBe('Keep these words')
