@@ -672,7 +672,8 @@ describe('a night that was scheduled when the app quit', () => {
     const startAt = Date.now() + HOUR
     await harness.engine.schedule(startAt)
     // A new engine, whose clock says the time is a second and a half away.
-    const next = restart(harness, { now: () => startAt - 1500 })
+    const restartedAt = Date.now()
+    const next = restart(harness, { now: () => startAt - 1500 + (Date.now() - restartedAt) })
     expect(night(next).status).toBe('scheduled')
     await expect(next.schedule('now')).rejects.toThrow('A night is already scheduled or running.')
     await new Promise((resolve) => setTimeout(resolve, 100))
@@ -749,14 +750,31 @@ describe('a night that was scheduled when the app quit', () => {
     const startAt = Date.now() + HOUR
     await harness.engine.schedule(startAt)
     // One millisecond to go: not missed.
-    const next = restart(harness, { now: () => startAt - 1 })
+    let clock = startAt - 1
+    const next = restart(harness, { now: () => clock })
     expect(night(next).status).toBe('scheduled')
     expect(next.state().queue).toHaveLength(0)
+    clock = startAt
     await waitFor('the night to finish', () => night(next).status === 'finished', 30000)
   }, 90000)
 })
 
 describe('the clock check', () => {
+  it('rechecks the start time when the clock moves back before the timer fires', async () => {
+    let clock = Date.now()
+    const harness = makeHarness(['claude'], { claude: SCENARIOS['good']! }, { patch: { now: () => clock, scheduleCheckMs: 40 } })
+    harness.engine.addTask(task('good task'))
+    const startAt = clock + 200
+    await harness.engine.schedule(startAt)
+    clock -= HOUR
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(night(harness.engine).status).toBe('scheduled')
+    expect(harness.awake).toEqual([])
+    clock = startAt
+    await waitFor('the night to finish', () => night(harness.engine).status === 'finished')
+    expect(harness.runs).toHaveLength(1)
+  }, 90000)
+
   it('starts a night whose time came while the computer slept, and not before', async () => {
     let clock = Date.now()
     const harness = makeHarness(['claude', 'codex'], { claude: SCENARIOS['good']!, codex: SCENARIOS['noChange']! }, { patch: { now: () => clock, scheduleCheckMs: 40 } })
@@ -1045,4 +1063,3 @@ describe('quitting', () => {
     expect(run.status).toBe('ready')
   }, 90000)
 })
-
