@@ -13,6 +13,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import {
+  appendFileSync,
   closeSync,
   constants as fsConstants,
   copyFileSync,
@@ -528,7 +529,7 @@ function rootIdOf(root: string): string {
 }
 
 interface Journal {
-  v: 1
+  v: 1 | 2
   kind: 'rollback' | 'redo'
   stepId: string
   opId: string
@@ -1698,6 +1699,7 @@ export class Checkpoints {
     try {
       rmSync(this.journalPath(shadowDir), { force: true })
       fsyncDir(shadowDir)
+      rmSync(join(shadowDir, 'op.applied'), { force: true })
     } catch (err) {
       this.log('Could not remove the finished operation record', err)
     }
@@ -1712,7 +1714,7 @@ export class Checkpoints {
       const raw = JSON.parse(readFileSync(file, 'utf8')) as Partial<Journal>
       if ((raw.kind !== 'rollback' && raw.kind !== 'redo') || typeof raw.stepId !== 'string' || !Array.isArray(raw.paths)) throw new Error('bad shape')
       journal = {
-        v: 1,
+        v: raw.v === 2 ? 2 : 1,
         kind: raw.kind,
         stepId: raw.stepId,
         opId: String(raw.opId ?? ''),
@@ -1736,7 +1738,22 @@ export class Checkpoints {
       step.rolledBack = true
       step.partial = true
       step.partialDirection = journal.kind
-      step.rewoundPaths = journal.kind === 'rollback' ? [...new Set([...(step.rewoundPaths ?? []), ...journal.paths])] : journal.rewoundBefore
+      if (journal.kind === 'rollback') {
+        // Older journals only recorded the plan. New ones also record each completed
+        // write, so a path the user restored during rollback never becomes ours to delete.
+        let applied = journal.paths
+        if (journal.v === 2) {
+          const records = new Set<string>()
+          try {
+            const lines = readFileSync(join(shadowDir, 'op.applied'), 'utf8').split('\n')
+            for (const line of lines.slice(0, -1)) records.add(line)
+          } catch (err) {
+            if (errCode(err) !== 'ENOENT') this.log('Could not read completed rollback writes', err)
+          }
+          applied = journal.paths.filter((path) => records.has(JSON.stringify([journal.opId, path])))
+        }
+        step.rewoundPaths = [...new Set([...(step.rewoundPaths ?? []), ...applied])]
+      } else step.rewoundPaths = journal.rewoundBefore
       if (!this.saveSteps(shadowDir)) return
     }
     this.clearJournal(shadowDir)
@@ -1947,7 +1964,7 @@ export class Checkpoints {
         if (this.anyActive(root)) return refuse(ACTIVE_REASON)
         try {
           this.writeJournal(step.shadowDir, {
-            v: 1,
+            v: 2,
             kind: dir,
             stepId: step.id,
             opId,
@@ -1971,6 +1988,15 @@ export class Checkpoints {
           if (res === 'applied') {
             applied.push(item)
             note(item.file, verb, '')
+            if (dir === 'rollback') {
+              try {
+                const record = JSON.stringify([opId, item.file.path])
+                appendFileSync(join(step.shadowDir, 'op.applied'), `${record}\n`, { flush: true })
+              } catch (err) {
+                // The file was written. The final history save still records it.
+                this.log('Could not record a completed rollback write', err)
+              }
+            }
           } else {
             note(item.file, 'kept', res.kept)
             if (res.kept === OPEN_WRITER) busy.add(item.file.path)

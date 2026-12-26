@@ -203,6 +203,55 @@ describe('P1-4: durability settings', () => {
 })
 
 describe('P2-6: retry continues the unfinished direction', () => {
+  it('ignores incomplete or stale rollback writes after a crash', async () => {
+    const cwd = workspace()
+    const { c, base } = make()
+    const manual = join(cwd, 'c.txt')
+    const step = await turn(c, 's1', cwd, 'delete', () => rmSync(manual))
+    const dir = shadowDirOf(base)
+    writeFileSync(join(dir, 'op.json'), JSON.stringify({
+      v: 2, kind: 'rollback', stepId: step.id, opId: 'new', paths: ['c.txt'], rewoundBefore: [], pre: step.end, startedAt: 1
+    }))
+    writeFileSync(join(dir, 'op.applied'), '["old","c.txt"]\n["new","c.txt"]')
+    writeFileSync(manual, 'c original\n')
+    const restarted = make({}, base).c
+    await withFakeCommand('lsof', '#!/bin/sh\nexit 1\n', async () => {
+      const redo = await restarted.redo(step.id)
+      expect(redo.files[0]?.action).toBe('kept')
+      expect(readFileSync(manual, 'utf8')).toBe('c original\n')
+    })
+  })
+
+  it('recovers only actual rollback writes when the history save fails', async () => {
+    const cwd = workspace()
+    const { c, base } = make()
+    const manual = join(cwd, 'c.txt')
+    const step = await turn(c, 's1', cwd, 'edit and delete', () => {
+      writeFileSync(join(cwd, 'a.txt'), 'agent\n')
+      rmSync(manual)
+    })
+    const dir = shadowDirOf(base)
+    const blocked = join(dir, 'steps.json.tmp')
+    mkdirSync(blocked)
+    // Restore c.txt by hand during the final writer check on a.txt, after the plan was saved.
+    await withFakeCommand('lsof', `#!/bin/sh
+if test -f "${join(dir, 'op.json')}"; then printf 'c original\\n' > "${manual}"; fi
+exit 1
+`, async () => {
+      const result = await c.rollback(step.id)
+      expect(result.summary).toContain('history could not be saved')
+      expect(result.files.find((f) => f.path === 'c.txt')?.action).toBe('kept')
+    })
+    rmSync(blocked, { recursive: true })
+    const restarted = make({}, base).c
+    await withFakeCommand('lsof', '#!/bin/sh\nexit 1\n', async () => {
+      const redo = await restarted.redo(step.id)
+      expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('agent\n')
+      expect(existsSync(manual)).toBe(true)
+      expect(redo.files.find((f) => f.path === 'c.txt')?.action).toBe('kept')
+    })
+  })
+
   it('never deletes a manually restored file on redo after a partial rollback', async () => {
     const cwd = workspace()
     const { c, base } = make()
