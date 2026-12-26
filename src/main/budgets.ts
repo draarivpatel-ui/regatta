@@ -190,7 +190,7 @@ export class BudgetGuard {
         this.cachedUsage = { summary, fetchedAt: this.now() }
         return summary
       } catch {
-        return { agents: [], limits: [], checkedAt: this.now() }
+        return { agents: [], limits: [], checkedAt: this.now(), incomplete: ['claude', 'codex'] }
       }
     })()
     const inflight = { generation, promise }
@@ -359,6 +359,12 @@ export class BudgetGuard {
         if (agent === 'codex') this.startCodexFloor(summary)
         const budget = this.data.daily[agent]
         const baseUsed = this.usedToday(agent, summary)
+
+        if (budget !== undefined && summary.incomplete?.includes(agent)) {
+          const line = `Not started: Regatta could not read all usage for ${this.deps.agentName(agent)} to check its daily budget. Try again.`
+          onActivity(line)
+          return { exitCode: null, durationMs: 0, tokens: null, stopped: true, refused: line }
+        }
 
         if (budget !== undefined && baseUsed >= budget) {
           const name = this.deps.agentName(agent)

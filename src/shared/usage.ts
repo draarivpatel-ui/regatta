@@ -25,6 +25,8 @@ export interface LiveLimits {
 }
 
 export interface UsageSummary {
+  /** A read failed for these agents. Their totals are unsafe for a budget check. */
+  incomplete?: AgentKind[]
   agents: AgentUsage[]
   limits: LiveLimits[]
   checkedAt: number
