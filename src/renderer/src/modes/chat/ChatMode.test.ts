@@ -20,7 +20,7 @@ it('lists a waiting chat and its draft after its crew member is deleted', async 
   const waiting = {
     id: 'waiting', messages: [], teammateId: 'ada', title: 'Review the changes', status: 'idle',
     pending: { id: 'request', kind: 'workspace-write', request: 'Edit', summary: 'Update files' }
-  } as Conversation
+  } as unknown as Conversation
   const other = { ...waiting, id: 'other', teammateId: 'ben', title: 'Other crew chat' }
   useChat.setState({
     loaded: true, conversations: { waiting, other },
@@ -48,7 +48,7 @@ it('waits for the crew list before showing a crew chat received during loading',
 })
 
 it('hides empty chats of deleted members but keeps messages, requests and refused text', () => {
-  const empty = { id: 'empty', title: 'Unused chat', teammateId: 'gone', messages: [], pending: null } as Conversation
+  const empty = { id: 'empty', title: 'Unused chat', teammateId: 'gone', messages: [], pending: null } as unknown as Conversation
   const history = { ...empty, id: 'history', title: 'Past work', messages: [{ text: 'Hello' }] } as Conversation
   const pending = { ...empty, id: 'pending', title: 'Needs approval', pending: { id: 'request' } } as Conversation
   const draft = { ...empty, id: 'draft', title: 'Refused message' }

@@ -8,7 +8,7 @@ it('confirms folder deletion without promising to delete the branch', () => {
   const entry = {
     entryId: 'mine', entryPath: '/trash/mine', originalPath: '/lanes/mine',
     branch: 'regatta/mine', inUse: [], movedAt: new Date().toISOString(), bytes: 0
-  } as TrashEntry
+  } as unknown as TrashEntry
   const html = renderToStaticMarkup(createElement(TrashBlock, {
     trash: [entry], now: Date.now(), scanning: false, emptying: false, showConfirm: true,
     emptyError: null, outcomes: null, onOpenConfirm: vi.fn(), onCancelConfirm: vi.fn(),
