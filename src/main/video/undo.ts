@@ -60,6 +60,12 @@ function finderFile(entry: Dirent): boolean {
   return entry.isFile() && (entry.name === '.DS_Store' || entry.name.startsWith('._'))
 }
 
+function hasFinderFiles(dir: string): boolean {
+  return readdirSync(dir, { withFileTypes: true }).some((entry) =>
+    finderFile(entry) || (entry.isDirectory() && hasFinderFiles(join(dir, entry.name)))
+  )
+}
+
 function names(dir: string, skip?: ReadonlySet<string>): string[] {
   return readdirSync(dir, { withFileTypes: true })
     .filter((entry) => !skip?.has(entry.name) && !finderFile(entry))
@@ -70,10 +76,9 @@ function names(dir: string, skip?: ReadonlySet<string>): string[] {
 // both only if the process stopped between making a hard link and removing its old name.
 function inventory(dir: string, live?: string, skip?: ReadonlySet<string>): string {
   const entries = new Map<string, string>()
-  for (const name of names(dir, skip)) entries.set(name, stamp(join(dir, name)))
-  if (live) {
-    for (const name of names(live, skip)) {
-      const id = stamp(join(live, name))
+  for (const root of live ? [dir, live] : [dir]) {
+    for (const name of names(root, skip)) {
+      const id = stamp(join(root, name))
       check(!entries.has(name) || entries.get(name) === id)
       entries.set(name, id)
     }
@@ -151,9 +156,7 @@ function retire(folder: string, scratch: string, own: boolean): void {
   try {
     syncDir(history)
     // Ignored sidecars can still belong to the user, including under previous/assets.
-    if (own && !readdirSync(done, { recursive: true, withFileTypes: true }).some(finderFile)) {
-      rmSync(done, { recursive: true, force: true })
-    }
+    if (own && !hasFinderFiles(done)) rmSync(done, { recursive: true, force: true })
   } catch {
     // Already retired. A later startup must not clean up by prefix.
   }

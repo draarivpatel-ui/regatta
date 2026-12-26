@@ -122,7 +122,7 @@ it('treats a linked file as installed even if removing its staging name fails', 
 })
 
 it('records symlinks without following them and can return them after a stop', () => {
-  const { folder, index, restart, undo } = video()
+  const { folder, history, index, restart, undo } = video()
   const outside = join(dataDir, 'outside')
   writeFileSync(outside, 'untouched')
   const link = join(folder, 'alias')
@@ -133,7 +133,13 @@ it('records symlinks without following them and can return them after a stop', (
   expect(restart().list()[0]?.undoWarning).toBeUndefined()
   expect(readlinkSync(link)).toBe(outside)
   expect(readlinkSync(loop)).toBe('loop')
+  const elsewhere = join(dataDir, 'elsewhere')
+  mkdirSync(elsewhere)
+  writeFileSync(join(elsewhere, '.DS_Store'), 'unrelated')
+  symlinkSync(elsewhere, join(folder, 'assets', 'linked-folder'))
+  const retired = readdirSync(history).filter((name) => name.startsWith('.recovered-'))
   undo()
+  expect(readdirSync(history)).toEqual(retired)
   expect(readFileSync(index, 'utf8')).toBe('old')
   expect(readFileSync(outside, 'utf8')).toBe('untouched')
 })
@@ -245,6 +251,18 @@ it('does not overwrite a file created between the recovery scan and the write', 
   }
   expect(restart().list()[0]?.undoWarning).toContain(scratch())
   expect(readFileSync(index, 'utf8')).toBe('newer')
+  expect(readFileSync(join(scratch(), 'staged', 'index.html'), 'utf8')).toBe('old')
+})
+
+it('checks the destination again when a volume refuses the hard link', () => {
+  const { index, restart, undo, scratch } = video()
+  interrupt(undo, committed)
+  vi.mocked(linkSync).mockImplementationOnce(() => {
+    writeFileSync(index, 'later')
+    throw Object.assign(new Error('No hard links'), { code: 'EPERM' })
+  })
+  expect(restart().list()[0]?.undoWarning).toContain(scratch())
+  expect(readFileSync(index, 'utf8')).toBe('later')
   expect(readFileSync(join(scratch(), 'staged', 'index.html'), 'utf8')).toBe('old')
 })
 
