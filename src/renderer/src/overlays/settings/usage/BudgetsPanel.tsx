@@ -38,7 +38,7 @@ function levelBadge(level: BudgetLevel | null): { text: string; className: strin
 export function BudgetsPanel({ summary }: { summary?: UsageSummary | null }): React.JSX.Element {
   const agents = useSessions((s) => s.agents)
   const [localSummary, setLocalSummary] = useState<UsageSummary | null>(null)
-  const [prefs, setPrefs] = useState<BudgetPrefs>({ daily: {} })
+  const [prefs, setPrefs] = useState<BudgetPrefs | null>(null)
   const [states, setStates] = useState<BudgetState[]>([])
   const [drafts, setDrafts] = useState<Partial<Record<AgentKind, string>>>({})
 
@@ -128,7 +128,7 @@ export function BudgetsPanel({ summary }: { summary?: UsageSummary | null }): Re
       </p>
 
       <div className="mt-3 space-y-1.5">
-        {rows.map(({ agent, usedToday, state }) => {
+        {prefs === null ? <p className="text-[12px] text-muted">Loading budgets…</p> : rows.map(({ agent, usedToday, state }) => {
           const savedBudget = prefs.daily[agent.kind]
           const inputValue = drafts[agent.kind] ?? (savedBudget !== undefined ? String(savedBudget) : '')
           const badge = levelBadge(state?.level ?? null)
