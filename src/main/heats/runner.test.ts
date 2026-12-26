@@ -745,3 +745,20 @@ it('keeps diagnostic token limits out of Codex usage', async () => {
   expect(readings).toEqual([42])
   expect(result.tokens).toBe(42)
 })
+
+it.each(['claude', 'codex'] as const)('counts a plain count of %s on stderr when its stream gives none', async (agent) => {
+  const readings: number[] = []
+  const result = await runAgent({
+    agent,
+    command: process.execPath,
+    baseArgs: ['-e', `console.error('max_tokens: 8192'); console.error('tokens: 42')`, '--'],
+    prompt: 'hello',
+    cwd: tmpdir(),
+    env: {},
+    allowCommands: false,
+    onActivity: () => {},
+    onTokens: (total) => readings.push(total)
+  }).done
+  expect(readings).toEqual([42])
+  expect(result.tokens).toBe(42)
+})

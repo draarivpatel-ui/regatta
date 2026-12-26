@@ -45,6 +45,8 @@ export interface ParsedCommand {
 
 const ANSI_REGEX = /[\u001b\u009b][[\]()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g
 const TOKENS_LINE_REGEX = /tokens:\s*(\d+)/i
+/** A line that is only a count, unlike a diagnostic such as `max_tokens: 8192`. */
+const TOKENS_ONLY_REGEX = /^\s*tokens:\s*(\d+)\s*$/i
 const FAKE_COMMAND_REGEX = /^ran:\s*(.+?)\s*\(exit\s+(-?\d+)\)(?:\s(.*))?$/
 const MAX_COMMAND_OUTPUT = 4096
 
@@ -285,6 +287,8 @@ export function runAgent(opts: RunOptions): RunHandle {
 
   let stopped = false
   let tokens: number | null = null
+  /** The JSON stream has given a count, which is better than one read from the diagnostics. */
+  let countedByStream = false
   let child: ChildProcess | null = null
   let group: GroupSupervisor | null = null
   const pendingBash = new Map<string, string>()
@@ -312,6 +316,7 @@ export function runAgent(opts: RunOptions): RunHandle {
         if (parsed.commands && onCommand) {
           for (const cmd of parsed.commands) onCommand(cmd)
         }
+        if (parsed.tokens != null) countedByStream = true
         if (parsed.tokens != null && (parsed.final || parsed.tokens !== tokens)) {
           tokens = parsed.tokens
           onTokens(tokens, parsed.final ?? false)
@@ -328,6 +333,7 @@ export function runAgent(opts: RunOptions): RunHandle {
         if (parsed.command && onCommand) {
           onCommand(parsed.command)
         }
+        if (parsed.tokens != null) countedByStream = true
         if (parsed.tokens != null && parsed.tokens !== tokens) {
           tokens = parsed.tokens
           // `codex exec` runs one turn and counts it once, when the turn is over.
@@ -336,8 +342,13 @@ export function runAgent(opts: RunOptions): RunHandle {
         return
       }
 
-      // These agents report usage and commands only on their JSON stream.
+      // These agents report commands only on their JSON stream, and usage too unless it gave none.
       if (agent === 'claude' || agent === 'codex') {
+        const only = countedByStream ? null : line.match(TOKENS_ONLY_REGEX)
+        if (only && Number(only[1]) !== tokens) {
+          tokens = Number(only[1])
+          onTokens(tokens)
+        }
         const cleaned = cleanLine(line)
         if (cleaned) onActivity(cleaned)
         return
