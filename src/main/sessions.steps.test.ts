@@ -167,6 +167,57 @@ describe('the name of a step that opens while the next prompt is being typed', (
   })
 })
 
+describe('a prompt being typed for an agent that waits for one', () => {
+  /** A pane whose first turn is over, back at its prompt, with the next one typed and echoed. */
+  async function typed(screen = '> ', quietAfterSec?: number) {
+    const { manager, steps, calls } = setup(agent('gemini', 'output'), () => undefined, undefined, quietAfterSec)
+    const ahead = vi.fn(() => undefined)
+    Object.assign(steps, { ahead })
+    const { id } = await manager.create({ agent: 'gemini', cols: 80, rows: 24 })
+    const pty = ptys[0]!
+    manager.write(id, 'one\r')
+    await flush()
+    pty.data(`done\r\n${screen}`)
+    await vi.waitUntil(() => steps.end.mock.calls.length === 1, { timeout: 5000 })
+    manager.write(id, 'two')
+    pty.data('two')
+    await flush()
+    return { manager, steps, calls, ahead, id, pty }
+  }
+
+  it('is announced, and its step starts with the Enter, under its own name', async () => {
+    const { manager, steps, ahead, id, pty } = await typed()
+    expect(ahead.mock.calls).toEqual([[id, 'gemini', '/tmp']])
+    expect(steps.start).toHaveBeenCalledTimes(1)
+    expect(steps.end.mock.calls).toEqual([[id, true]])
+    manager.write(id, '\r')
+    await flush()
+    expect(steps.start.mock.calls.slice(1)).toEqual([[id, 'gemini', '/tmp', 'two', true]])
+    expect(steps.relabel).not.toHaveBeenCalled()
+    expect(pty.write.mock.lastCall).toEqual(['\r'])
+  })
+
+  it('ends without a start when it is not sent', async () => {
+    const { steps, ahead } = await typed('> ', 1)
+    await vi.waitUntil(() => steps.end.mock.calls.length === 2, { timeout: 5000 })
+    expect([ahead.mock.calls.length, steps.start.mock.calls.length]).toEqual([1, 1])
+  })
+
+  it('is a turn from the start in a pane that is only silent', async () => {
+    const { steps, ahead, id } = await typed('ready', 1)
+    expect(ahead).not.toHaveBeenCalled()
+    expect(steps.end.mock.calls[0]).toEqual([id, false])
+    expect(steps.start.mock.calls[1]).toEqual([id, 'gemini', '/tmp', 'A prompt that was not sent', false])
+  })
+
+  it('starts under the name of the prompt before when the agent goes on by itself', async () => {
+    const { steps, id, pty } = await typed()
+    pty.data('\r\nWorking (3s, esc to interrupt)')
+    await vi.waitUntil(() => steps.start.mock.calls.length === 2, { timeout: 5000 })
+    expect(steps.start.mock.calls[1]).toEqual([id, 'gemini', '/tmp', 'one', false])
+  })
+})
+
 describe('an Enter while the step of a prompt being typed still opens', () => {
   /** A pane whose first turn is over, with the next prompt typed and echoed. Its snapshot runs until `gate`. */
   async function typed(stepCeilingMs?: number, quietAfterSec?: number) {

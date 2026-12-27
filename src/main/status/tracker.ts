@@ -27,6 +27,8 @@ export interface TrackerOptions {
 const FINAL: SessionState[] = ['done', 'failed']
 /** What a program prints this soon after a key is its echo, or it draws itself again. That is no work yet. */
 const ECHO_MS = 1000
+/** The line of an agent where the user writes, whatever is drawn around it. */
+const PROMPT_LINE = /^\s*[│┃|]?\s*[>❯›](?:\s|$)/u
 
 export class StatusTracker {
   private status: SessionStatus
@@ -38,6 +40,8 @@ export class StatusTracker {
   private echoed = false
   /** The user has begun to write since the last Enter. */
   private writing = false
+  /** The cursor was at the agent's prompt when the screen was last read, and nothing there said that it is busy. */
+  private atPrompt = false
   /** Text of the question currently shown, and of the last question the user answered. */
   private liveQuestion: string | null = null
   private answeredQuestion: string | null = null
@@ -97,6 +101,10 @@ export class StatusTracker {
     const recent = filled.slice(-8)
     const bottom = recent.map((r) => r.text).join('\n')
     const lastLine = filled[filled.length - 1]?.text ?? ''
+    // What the user writes there can go on in the next line, or open a menu.
+    const touched = this.now() - this.touchedAt
+    if (matchWorking(bottom)) this.atPrompt = false
+    else if (touched < 0 || touched > ECHO_MS) this.atPrompt = PROMPT_LINE.test(filled.find((r) => r.row === cursorRow)?.text ?? '')
 
     // The lowest question on screen is live if the cursor sits on it, or if nobody answered it
     // and the agent has not started working again below it.
@@ -141,6 +149,15 @@ export class StatusTracker {
     return echoed
   }
 
+  /**
+   * The agent surely waits for a prompt. Not in a pane that is only silent: a long command may run there without a word,
+   * and Regatta does not know what the prompt of every program looks like.
+   */
+  resting(): boolean {
+    const s = this.status.state
+    return s === 'idle' || s === 'done' || s === 'failed' || (s === 'quiet' && this.atPrompt)
+  }
+
   /** The user typed into the pane, or it got another size (no data). Enter counts as a submit. */
   onInput(data: string): SessionStatus | null {
     if (this.isFinal()) return null
@@ -150,6 +167,7 @@ export class StatusTracker {
     }
     this.touchedAt = -Infinity
     this.writing = false
+    this.atPrompt = false
     this.lastSubmitAt = this.now()
     const s = this.status.state
     if (s === 'waiting') {

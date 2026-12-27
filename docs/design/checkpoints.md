@@ -108,6 +108,20 @@ A step is one turn of one session.
 - What a program prints right after a key is its echo and not work, so the pane does not say "working" while the user writes.
   Soon after a prompt, or in a quiet pane, that echo opens the step ahead: then the snapshot is mostly there when Enter comes.
   The step gets its name with the Enter. Without one it closes again after the time a pane takes to become quiet.
+- Two steps are **shared** when both agents may have changed files at the same time, in one folder or in one inside the other.
+  Nobody can tell then whose change is whose, so neither can be rolled back. In doubt they are shared: a wrong roll back is
+  worse than none.
+  - A prompt that is still being written is no work. When the agent surely waits for it, the snapshot is made ahead
+    (`stepAhead`), but that step shares nothing, stands in the way of no roll back, and leaves no record if the prompt is not
+    sent. The Enter makes it a step (`stepStart`). If another agent finished a turn since that snapshot, or something was
+    rolled back, Enter waits for a new one. Otherwise the changes of the other would end up in this step.
+  - "Surely waits" (`StatusTracker.resting`) means the bare prompt of the agent, or a silent pane with the cursor in a line that
+    begins like a prompt and no sign of work on the screen. A pane that is only silent may run a long command without a word.
+    There the step opened while typing is a full one, as if the agent worked.
+  - A turn that changed nothing took no part. That is certain only when the agent surely waited before it, got the prompt after
+    the snapshot, surely waits again, and nothing at all changed in the folder from the one snapshot to the other. If the
+    other agent changed a file meanwhile, it cannot be told whose it was, and both stay shared. The same when the two worked
+    in different folders, since each step sees only its own.
 - On start: `start = snapshot("step start")`. On end: `end = snapshot("step end")`, then
   `files = git diff --numstat start end` (renames count as delete plus add). Steps with no files are
   dropped.

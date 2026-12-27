@@ -66,6 +66,8 @@ interface Session {
   stepUnnamed: boolean
   /** That step was opened ahead, while the user types, so that Enter need not wait. Nothing works in it yet. */
   ahead: boolean
+  /** And the agent surely waits for that prompt, so the checkpoints know it as a step to come, not as one at work. */
+  toCome: boolean
   /** The agent was let run before the snapshot of this step was there, so no other Enter waits for it either. */
   stepLate: boolean
   /** When the user last typed something other than Enter (performance.now). */
@@ -137,8 +139,12 @@ export interface SessionDeps {
     prepare?: (sessionId: string, cwd: string) => void
     /** That pane was closed. */
     release?: (sessionId: string) => void
-    start: (sessionId: string, agent: AgentKind, cwd: string, label: string) => Promise<void> | void
-    end: (sessionId: string) => Promise<void> | void
+    /** `rested`: the agent waited for a prompt and gets this one only when the snapshot is there. */
+    start: (sessionId: string, agent: AgentKind, cwd: string, label: string, rested?: boolean) => Promise<void> | void
+    /** The user writes a prompt for an agent that waits for one. `start` follows when it is sent, `end` when it is not. */
+    ahead?: (sessionId: string, agent: AgentKind, cwd: string) => Promise<void> | void
+    /** `rested`: the agent waits for a prompt again. */
+    end: (sessionId: string, rested?: boolean) => Promise<void> | void
     /** The agent was let run before the opening snapshot finished: record the step as unprotected. */
     unprotected?: (sessionId: string, reason: string) => void
     /** Gives the open step its real label (the prompt a hook reported). */
@@ -227,6 +233,7 @@ export class SessionManager {
       stepOpen: false,
       stepUnnamed: false,
       ahead: false,
+      toCome: false,
       stepLate: false,
       typedAt: 0,
       hookCapable: agent.kind === 'claude' && agent.signals === 'hooks',
@@ -398,12 +405,10 @@ export class SessionManager {
     }
     // Other agents (and Claude until its first hook arrives): a step is one stretch of working.
     if (before !== 'working' && status.state === 'working') {
-      const opens = !session.stepOpen
-      if (session.ahead) {
-        // The agent went on by itself while the user types, so this is still about the prompt before.
-        session.ahead = false
-        this.deps.steps.relabel?.(info.id, this.stepName(session))
-      }
+      const opens = !session.stepOpen || session.toCome
+      // The agent went on by itself while the user types, so this is still about the prompt before.
+      if (session.ahead && !session.toCome) this.deps.steps.relabel?.(info.id, this.stepName(session))
+      session.ahead = false
       void this.beginStep(session)
       if (opens) session.stepUnnamed = session.typed.trim() !== ''
     } else if (status.state !== 'working' && (before === 'working' || status.state === 'done' || status.state === 'failed')) void this.endStep(session)
@@ -415,7 +420,12 @@ export class SessionManager {
    */
   private openAhead(session: Session): void {
     if (session.stepOpen || this.usesHooks(session) || session.typed.trim() === '') return
-    void this.beginStep(session, UNSENT)
+    const { steps } = this.deps
+    const { info } = session
+    if (steps?.ahead && session.tracker.resting()) {
+      this.openStep(session, () => steps.ahead!(info.id, info.agent, info.cwd))
+      session.toCome = true
+    } else void this.beginStep(session, UNSENT)
     session.ahead = session.stepUnnamed = session.stepOpen
   }
 
@@ -428,18 +438,20 @@ export class SessionManager {
   }
 
   /** Opens a checkpoint step for the session unless one is already open. Never rejects. */
-  private beginStep(session: Session, label?: string): Promise<void> {
+  private beginStep(session: Session, label?: string, rested = false): Promise<void> {
     const steps = this.deps.steps
     const { info } = session
     if (!steps || info.agent === 'shell') return Promise.resolve()
     // A step that is already opening is not opened twice, but callers can still wait for its baseline.
-    if (session.stepOpen) return session.opening ?? Promise.resolve()
-    session.stepOpen = true
-    session.stepLate = session.stepUnnamed = false
+    if (session.stepOpen && !session.toCome) return session.opening ?? Promise.resolve()
     const name = label || this.stepName(session)
-    const opening = Promise.resolve()
-      .then(() => steps.start(info.id, info.agent, info.cwd, name))
-      .catch(() => undefined)
+    return this.openStep(session, () => steps.start(info.id, info.agent, info.cwd, name, rested))
+  }
+
+  private openStep(session: Session, open: () => Promise<void> | void): Promise<void> {
+    session.stepOpen = true
+    session.stepLate = session.stepUnnamed = session.ahead = session.toCome = false
+    const opening = Promise.resolve().then(open).catch(() => undefined)
     session.opening = opening
     void opening.then(() => {
       if (session.opening === opening) session.opening = null
@@ -448,7 +460,7 @@ export class SessionManager {
   }
 
   /** Waits for the opening checkpoint, but not forever: past the ceiling the step is recorded as unprotected. */
-  private async startWithCeiling(session: Session, ceilingMs: number): Promise<void> {
+  private async startWithCeiling(session: Session, ceilingMs: number, rested: boolean): Promise<void> {
     let timer: NodeJS.Timeout | undefined
     let timedOut = false
     const behind = session.late !== null
@@ -460,7 +472,7 @@ export class SessionManager {
       }, ceilingMs)
     })
     try {
-      await Promise.race([this.beginStep(session), ceiling])
+      await Promise.race([this.beginStep(session, undefined, rested), ceiling])
     } finally {
       if (timer) clearTimeout(timer)
     }
@@ -482,12 +494,12 @@ export class SessionManager {
 
   private endStep(session: Session): Promise<void> {
     if (!session.stepOpen) return Promise.resolve()
-    session.stepOpen = false
-    session.ahead = false
+    session.stepOpen = session.ahead = session.toCome = false
     const steps = this.deps.steps
     if (!steps) return Promise.resolve()
+    const rested = session.tracker.resting()
     return Promise.resolve()
-      .then(() => steps.end(session.info.id))
+      .then(() => steps.end(session.info.id, rested))
       .catch(() => undefined)
   }
 
@@ -501,7 +513,7 @@ export class SessionManager {
       Boolean(this.deps.steps) &&
       s.info.agent !== 'shell' &&
       !this.usesHooks(s) &&
-      !s.stepOpen &&
+      (!s.stepOpen || s.toCome) &&
       state !== 'working' &&
       state !== 'done' &&
       state !== 'failed'
@@ -540,7 +552,7 @@ export class SessionManager {
         if (!alive()) break
         const epoch = s.epoch
         if (job.submit && this.mustWait(s)) {
-          await this.startWithCeiling(s, this.deps.stepCeilingMs ?? STEP_START_CEILING_MS)
+          await this.startWithCeiling(s, this.deps.stepCeilingMs ?? STEP_START_CEILING_MS, s.tracker.resting())
           if (!alive()) break
           if (s.epoch !== epoch) {
             // Cancelled while the checkpoint was being made: close the unused step unless the agent is busy.
@@ -583,7 +595,7 @@ export class SessionManager {
     }
     const job: QueuedInput = { data, fromUser, submit: /[\r\n]/.test(data), submitted, control }
     if (!job.submit) s.typedAt = performance.now()
-    else if (s.stepOpen && s.stepUnnamed && (submitted || s.ahead)) {
+    else if (s.stepOpen && s.stepUnnamed && !s.toCome && (submitted || s.ahead)) {
       s.stepUnnamed = s.ahead = false
       this.deps.steps?.relabel?.(id, this.stepName(s))
     }
@@ -697,7 +709,7 @@ export class SessionManager {
       // Answer only once the baseline exists, whether this hook opened the step or an Enter already did.
       const wasOpen = s.stepOpen
       s.ahead = s.stepUnnamed = false
-      const ready = this.startWithCeiling(s, Math.min(this.deps.stepCeilingMs ?? STEP_START_CEILING_MS, HOOK_START_CEILING_MS))
+      const ready = this.startWithCeiling(s, Math.min(this.deps.stepCeilingMs ?? STEP_START_CEILING_MS, HOOK_START_CEILING_MS), true)
       if (wasOpen && s.lastPrompt) this.deps.steps.relabel?.(s.info.id, s.lastPrompt.slice(0, STEP_LABEL))
       return ready
     } else if (event === 'Stop' || event === 'SessionEnd') return this.endStep(s)

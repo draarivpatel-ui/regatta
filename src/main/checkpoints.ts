@@ -8,7 +8,7 @@
 // - A file is only ever deleted or overwritten after a successful tree lookup proves what it should be,
 //   after a symlink-safe path check, and after its current content is re-checked right before the write.
 //   Any git failure aborts the whole operation with nothing changed.
-// - Steps that overlap in time in one folder are marked shared and are never rolled back.
+// - Steps of two agents that may both have changed files at the same time are marked shared and are never rolled back.
 // - Steps come off a file in order: one that a later step left as it is now stays until that step is rolled back.
 
 import { execFileSync, spawn } from 'node:child_process'
@@ -160,8 +160,19 @@ interface OpenStep {
   start: string | null
   startedAt: number
   shadowDir: string
-  /** Another step was open in a related folder at the same time. */
-  shared: boolean
+  /** Steps of other sessions in a related folder whose agents may have changed files while this one ran. */
+  others: Set<OpenStep>
+  /**
+   * The user still writes the prompt, and the agent waits for it. It changes nothing, so this step takes nothing from another
+   * one and leaves no record. These are the steps that ran meanwhile: its snapshot is of no use once one of them is over.
+   */
+  toCome: Set<OpenStep> | null
+  /** Its snapshot cannot be the start of the turn: it failed, or a roll back came after it. */
+  stale?: boolean
+  /** Settles once the opening snapshot is there. */
+  ready?: Promise<void>
+  /** The agent waited for its prompt and got it after the snapshot, so whatever it changed is in the step. */
+  rested: boolean
   skipped: LeftOut[]
   /** What was on disk but left out of the start snapshot (ignored files, `dir/` for ignored folders). */
   unrecorded?: Set<string>
@@ -1774,8 +1785,20 @@ export class Checkpoints {
     return run
   }
 
+  /** Tells this step and the open ones of other sessions in related folders about each other. */
+  private meet(reg: Registration): void {
+    for (const other of this.regs) {
+      if (other.sessionId === reg.sessionId || !related(other.root, reg.root)) continue
+      if (!reg.toCome && !other.toCome) {
+        other.others.add(reg)
+        reg.others.add(other)
+      } else if (!other.toCome) reg.toCome!.add(other)
+      else if (!reg.toCome) other.toCome.add(reg)
+    }
+  }
+
   /** Synchronous: registers a step before any await so overlapping steps always see each other. Never throws. */
-  private register(sessionId: string, agent: AgentKind, cwd: string, label: string): Registration {
+  private register(sessionId: string, agent: AgentKind, cwd: string, label: string, rested: boolean, toCome = false): Registration {
     const make = (root: string, shadowDir: string, rootId: string, refusal?: CheckpointError): Registration => ({
       id: randomUUID(),
       sessionId,
@@ -1785,7 +1808,9 @@ export class Checkpoints {
       start: null,
       startedAt: Date.now(),
       shadowDir,
-      shared: false,
+      others: new Set(),
+      toCome: toCome ? new Set() : null,
+      rested,
       skipped: [],
       rootId,
       unprotected: refusal ? refusal.message : null,
@@ -1795,12 +1820,7 @@ export class Checkpoints {
     // unprotected agent changes stay blocked until its step ends.
     const track = (reg: Registration): Registration => {
       if (!reg.root) return reg
-      for (const other of this.regs) {
-        if (other.sessionId !== sessionId && related(other.root, reg.root)) {
-          other.shared = true
-          reg.shared = true
-        }
-      }
+      this.meet(reg)
       this.regs.add(reg)
       return reg
     }
@@ -1883,7 +1903,7 @@ export class Checkpoints {
     }
     if (kind === 'failed') step.failed = `Checkpoint end failed: ${text}`
     else step.unprotected = text
-    if (open.shared) step.shared = true
+    if (open.others.size > 0) step.shared = true
     this.allSteps.set(step.id, step)
     this.pruneBroken(open.shadowDir)
     if (!this.saveSteps(open.shadowDir)) this.unsaved.add(step.id)
@@ -1996,11 +2016,41 @@ export class Checkpoints {
     }
   }
 
-  /** A session started a step (the agent began working). Resolves once the start snapshot exists. */
-  async stepStart(sessionId: string, agent: AgentKind, cwd: string, label: string): Promise<void> {
+  /**
+   * The user writes a prompt for an agent that waits for one. The snapshot is made ahead, so that `stepStart` finds it there.
+   * Problems are for that one to report. `stepEnd` instead of it leaves nothing behind.
+   */
+  async stepAhead(sessionId: string, agent: AgentKind, cwd: string): Promise<void> {
     this.turnIsOver(sessionId)
-    const reg = this.register(sessionId, agent, cwd, label)
-    return this.sessionOp(sessionId, async () => {
+    const reg = this.register(sessionId, agent, cwd, '', true, true)
+    if (reg.refusal) {
+      this.regs.delete(reg)
+      return
+    }
+    await this.openStep(reg).catch(() => undefined)
+  }
+
+  /**
+   * A session started a step (the agent began working). Resolves once the start snapshot exists. `rested` when the agent waited
+   * for its prompt and is held back until then.
+   */
+  async stepStart(sessionId: string, agent: AgentKind, cwd: string, label: string, rested = false): Promise<void> {
+    const ahead = [...this.regs].find((r) => r.sessionId === sessionId && r.toCome && !r.over)
+    // What another agent changed since that snapshot must not end up in this step, unless both are shared anyway.
+    if (ahead && !ahead.stale && [...ahead.toCome!].every((other) => this.regs.has(other))) {
+      ahead.toCome = null
+      Object.assign(ahead, { label, rested, startedAt: Date.now() })
+      this.meet(ahead)
+      if (this.notices.delete(sessionId)) this.deps.emitChanged(sessionId)
+      return ahead.ready
+    }
+    this.turnIsOver(sessionId)
+    return this.openStep(this.register(sessionId, agent, cwd, label, rested))
+  }
+
+  private openStep(reg: Registration): Promise<void> {
+    const { sessionId, agent, label } = reg
+    const ready = this.sessionOp(sessionId, async () => {
       const prev = this.openSteps.get(sessionId)
       if (prev) {
         try {
@@ -2017,7 +2067,7 @@ export class Checkpoints {
         this.deps.emitChanged(sessionId)
         throw reg.refusal
       }
-      if (this.notices.delete(sessionId)) this.deps.emitChanged(sessionId)
+      if (!reg.toCome && this.notices.delete(sessionId)) this.deps.emitChanged(sessionId)
       try {
         await this.queueFor(reg.shadowDir).enqueue(async () => {
           // The folder proved too big while this one waited for its turn.
@@ -2034,23 +2084,31 @@ export class Checkpoints {
         })
         this.openSteps.set(sessionId, reg)
       } catch (err) {
+        if (reg.toCome) {
+          reg.stale = true
+          this.openSteps.set(sessionId, reg)
+          return
+        }
         // The agent may already be working, so the folder stays registered (restores that could touch
         // its changes stay blocked) until the step ends, and the step is recorded as unprotected.
-        this.log(`Checkpoint start failed for session ${sessionId} (${label})`, err)
+        this.log(`Checkpoint start failed for session ${sessionId} (${reg.label})`, err)
         if (!reg.unprotected) reg.unprotected = `the opening snapshot failed (${errText(err)})`
         this.openSteps.set(sessionId, reg)
         this.recordBroken(reg, 'unprotected', reg.unprotected)
         throw err
       }
     })
+    reg.ready = ready
+    return ready
   }
 
-  /** The session's current step ended. */
-  async stepEnd(sessionId: string): Promise<void> {
+  /** The session's current step ended. `rested` when its agent surely waits for the next prompt. */
+  async stepEnd(sessionId: string, rested = false): Promise<void> {
     this.turnIsOver(sessionId)
     return this.sessionOp(sessionId, async () => {
       const open = this.openSteps.get(sessionId)
       if (!open) return
+      open.rested &&= rested
       await this.finishOpen(open)
     })
   }
@@ -2071,7 +2129,7 @@ export class Checkpoints {
    */
   markUnprotected(sessionId: string, reason: string): void {
     for (const reg of this.regs) {
-      if (reg.sessionId !== sessionId || reg.unprotected) continue
+      if (reg.sessionId !== sessionId || reg.unprotected || reg.toCome) continue
       reg.unprotected = reason
       // Its snapshot still runs. Until it is through, the next prompts in the folder go on without waiting.
       if (reg.start === null && reg.shadowDir) this.tooBig.set(reg.shadowDir, Infinity)
@@ -2099,6 +2157,12 @@ export class Checkpoints {
       // A step that could not be registered has no snapshots and no record besides the on-screen notice.
       if (this.openSteps.get(open.sessionId) === open) this.openSteps.delete(open.sessionId)
       this.regs.delete(open)
+      return
+    }
+    if (open.toCome) {
+      this.openSteps.delete(open.sessionId)
+      this.regs.delete(open)
+      if (open.start) await this.queueFor(open.shadowDir).enqueue(() => this.dropRefs(this.ctxFor(open.root, open.shadowDir, this.realBase()), [open.id]))
       return
     }
     await this.queueFor(open.shadowDir).enqueue(async () => {
@@ -2171,6 +2235,10 @@ export class Checkpoints {
           this.drop(record)
           this.saveSteps(open.shadowDir)
         }
+        // From the prompt until the agent waited again nothing changed here, so it took no part in the steps of the others.
+        if (open.rested && unreadable.size === 0 && !all.skipped.some((s) => s.kind === 'unreadable')) {
+          for (const reg of this.regs) if (reg.root === open.root) reg.others.delete(open)
+        }
         await this.dropRefs(ctx, [open.id])
         return
       }
@@ -2190,7 +2258,7 @@ export class Checkpoints {
         rootId: open.rootId,
         ...leftOut
       }
-      if (open.shared) {
+      if (open.others.size > 0) {
         step.shared = true
         step.blockedReason = SHARED_REASON
       }
@@ -2377,7 +2445,7 @@ export class Checkpoints {
 
   /** Whether an agent works in `root`, or in a folder around or inside it. */
   private anyActive(root: string): boolean {
-    for (const reg of this.regs) if (related(reg.root, root)) return true
+    for (const reg of this.regs) if (!reg.toCome && related(reg.root, root)) return true
     return false
   }
 
@@ -2987,6 +3055,7 @@ export class Checkpoints {
     }
     if (isInside(base, folder)) return refuse("Nothing was changed: this folder is inside Regatta's checkpoint storage.")
     if (this.anyActive(folder)) return refuse(ACTIVE_REASON)
+    if (!look) for (const reg of this.regs) if (reg.toCome && related(reg.root, folder)) reg.stale = true
 
     const ctx = this.ctxFor(root, step.shadowDir, base)
     ctx.rootId = step.rootId

@@ -14,6 +14,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   'src/main/heats/engine.test.ts': 103,
   'src/main/heats/engine.more.test.ts': 103,
   'src/main/heats/engine.handoff.test.ts': 99,
+  'src/main/sessions.shared.test.ts': 86,
   'src/main/gitview.test.ts': 84,
   'src/main/heats/git-ops.safety.test.ts': 68,
   'src/main/nightwatch/engine.review.test.ts': 55,

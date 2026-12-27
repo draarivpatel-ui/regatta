@@ -234,3 +234,58 @@ describe('StatusTracker: exit', () => {
     expect(killed.onExit(null).reason).toBe('process was stopped')
   })
 })
+
+describe('StatusTracker: whether an agent surely waits for a prompt', () => {
+  /** A pane that has been silent since its program drew this, with the cursor in the given row. */
+  function silent(screen: string, row: number) {
+    const c = clock()
+    const s = new StatusTracker('codex', 'output', { now: c.now })
+    s.onInput('go\r')
+    s.onOutput('something')
+    const draw = (text: string, at: number) => s.onScreen(text, at)
+    draw(screen, row)
+    c.advance(9000)
+    s.tick()
+    return { c, s, draw }
+  }
+
+  it.each([
+    ['at a bare prompt', '> ', 0, 'idle', true],
+    ['at a prompt with a line under it', 'done\n\n› \n  a model, a folder', 2, 'quiet', true],
+    ['at a prompt in a box', '╭───╮\n│ > type here │\n╰───╯', 1, 'quiet', true],
+    ['when nothing looks like a prompt', 'done\nready', 1, 'quiet', false],
+    ['when the cursor is somewhere else, as while a command runs', '> build it\nrunning', 1, 'quiet', false],
+    ['when the screen says that it is busy', '• Working (3s • esc to interrupt)\n› ', 1, 'quiet', false]
+  ])('%s', (_, screen, row, state, resting) => {
+    const { s } = silent(screen, row)
+    expect([s.get().state, s.resting()]).toEqual([state, resting])
+  })
+
+  it('also while the user writes more than a line there, but not once it is sent or the agent is busy', () => {
+    const { c, s, draw } = silent('› \n  a model', 0)
+    s.onInput('a long prompt')
+    s.onOutput('a long prompt')
+    draw('› a long\n  prompt\n  a model', 1)
+    expect(s.resting()).toBe(true)
+    s.onInput('\r')
+    c.advance(9000)
+    s.tick()
+    expect([s.get().state, s.resting()]).toEqual(['quiet', false])
+
+    const other = silent('› \n  a model', 0)
+    other.s.onInput('x')
+    other.draw('thinking\n› x\n  a model', 1)
+    other.c.advance(9000)
+    other.s.tick()
+    expect([other.s.get().state, other.s.resting()]).toEqual(['quiet', false])
+  })
+
+  it('not while it starts, works or asks', () => {
+    const s = new StatusTracker('codex', 'output')
+    expect(s.resting()).toBe(false)
+    s.onScreen('Allow command? (y/n)', 0)
+    expect(s.resting()).toBe(false)
+    s.onInput('y\r')
+    expect(s.resting()).toBe(false)
+  })
+})
