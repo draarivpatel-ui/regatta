@@ -861,6 +861,13 @@ function isAfterRollback(other: StoredStep, step: StoredStep): boolean {
   return other.order > 0 ? other.order >= step.rolledBackOrder : other.endedAt >= step.rolledBackAt
 }
 
+/** The clock was set back while it ran. */
+const isBackwards = (step: StoredStep): boolean => step.startedAt > step.endedAt
+
+/** Whether two steps whose times overlap were two agents at work, and not one after the other with the clock set back in between. */
+const ranAtOnce = (a: StoredStep, b: StoredStep): boolean =>
+  a.shared === true && b.shared === true && a.sessionId !== b.sessionId && !isBackwards(a) && !isBackwards(b)
+
 /** Anything else in the saved list is damage and counts as missing. More steps than this nobody records. */
 const isOrder = (n: unknown): n is number => Number.isInteger(n) && Math.abs(n as number) < 1e9
 
@@ -1653,9 +1660,10 @@ export class Checkpoints {
     } else {
       unnumbered.forEach((step, i) => {
         step.order = -i
-        const newer = unnumbered[i - 1]
-        const older = unnumbered[i + 1]
-        if (step.startedAt > step.endedAt || (newer && step.endedAt > newer.startedAt) || (older && older.endedAt > step.startedAt)) step.unsure = true
+        if (isBackwards(step)) step.unsure = true
+        for (const older of unnumbered.slice(i + 1)) {
+          if (older.endedAt > step.startedAt && !ranAtOnce(older, step)) older.unsure = step.unsure = true
+        }
       })
     }
     if (first && !this.ownJournals.has(shadowDir)) this.reconcileJournal(shadowDir)

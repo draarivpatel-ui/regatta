@@ -444,6 +444,70 @@ describe('the order is that of the recording', () => {
     expect(said(await c.preview(one))).toEqual({ page: `${LATER}: three` })
   })
 
+  describe('and two agents that worked at once, in an old list,', () => {
+    const NEWER = [['recorded since', false], ['of the old list, too', true]] as const
+    it.each(NEWER)('came before the steps after them, %s', async (_, old) => {
+      const { cwd, base, c, turn } = setup({ page: '1', notes: '1' })
+      await together(c, cwd, { page: '2' })
+      if (!old) saveAsOld(cwd, base)
+      const { turn: next } = old ? { turn } : start(base)
+      const one = await next(cwd, 'one', { page: '3', notes: '2' })
+      const two = await next(cwd, 'two', { page: '4' })
+      if (old) saveAsOld(cwd, base)
+      const { c: later } = start(base)
+      expect(said(await later.rollback(one))).toEqual({ page: `${LATER}: two`, notes: 'rewound' })
+      await later.rollback(two)
+      const { c: again } = start(base)
+      const { waiting, waitsFor, staying } = again.project(cwd).find((s) => s.id === one)!
+      expect({ waiting, waitsFor, staying }).toEqual({ waiting: 1, waitsFor: undefined, staying: undefined })
+      expect(said(await again.rollback(one))).toEqual({ page: 'rewound', notes: 'rewound' })
+      expect([read(cwd, 'page'), read(cwd, 'notes')]).toEqual(['2', '1'])
+    })
+
+    it.each(NEWER)('also hold up nothing that left the same text, %s', async (_, old) => {
+      const { cwd, base, c, turn } = setup({ page: '1' })
+      await together(c, cwd, { page: '2' })
+      await turn(cwd, 'between', { page: '3' })
+      if (!old) saveAsOld(cwd, base)
+      const one = await (old ? turn : start(base).turn)(cwd, 'one', { page: '2' })
+      if (old) saveAsOld(cwd, base)
+      expect(said(await start(base).c.preview(one))).toEqual({ page: 'rewound' })
+    })
+
+    it('are not named as unrecorded by later steps when they were not protected', async () => {
+      const { cwd, base, c } = setup({ page: '1' })
+      await together(c, cwd, { page: '2' })
+      saveAsOld(cwd, base, (steps) =>
+        steps.map((s) => (s.label === 'agent B' ? { ...s, files: [], unprotected: 'too large', blockedReason: 'This turn is not protected: too large' } : s))
+      )
+      const one = await start(base).turn(cwd, 'one', { page: '3' })
+      const plan = await start(base).c.preview(one)
+      expect(said(plan)).toEqual({ page: 'rewound' })
+      expect(plan.unrecorded).toBeUndefined()
+    })
+
+    // They came after the step "one", and only their times say that something is wrong.
+    it.each<[string, Record<string, [number, number]>, string]>([
+      ['one overlaps another step of its own pane', { earlier: [1000, 2000], 'agent A': [500, 2500], one: [3000, 4000] }, 'agent A'],
+      ['the clock was set back while they ran', { 'agent A': [5000, 1100], 'agent B': [1000, 1200], one: [3000, 4000] }, 'agent B'],
+      ['they overlap a step that ran alone', { earlier: [1500, 1600], 'agent A': [1000, 2000], 'agent B': [1100, 2100], one: [3000, 4000] }, 'agent B']
+    ])('count as later when %s', async (name, times, holder) => {
+      const { cwd, base, c, turn } = setup({ page: '1' })
+      await turn(cwd, 'earlier', { other: '1' })
+      const one = await turn(cwd, 'one', { page: '2' })
+      await turn(cwd, 'two', { page: '3' })
+      await together(c, cwd, { page: '2' })
+      const own = name.includes('own pane') ? { shared: true, sessionId: 'pane-agent A' } : {}
+      saveAsOld(cwd, base, (steps) =>
+        steps
+          .filter((s) => times[s.label])
+          .map((s) => ({ ...s, startedAt: times[s.label]![0], endedAt: times[s.label]![1], ...(s.label === 'earlier' ? own : {}) }))
+          .sort((a, b) => b.endedAt - a.endedAt)
+      )
+      expect(said(await start(base).c.preview(one))).toEqual({ page: `${LATER}: ${holder}` })
+    })
+  })
+
   it('and goes on after an old list', async () => {
     const { cwd, base, turn } = setup({ page: '1', style: '1' })
     const one = await turn(cwd, 'one', { page: '2' })
