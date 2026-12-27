@@ -25,12 +25,19 @@ export interface TrackerOptions {
 }
 
 const FINAL: SessionState[] = ['done', 'failed']
+/** What a program prints this soon after a key is its echo, or it draws itself again. That is no work yet. */
+const ECHO_MS = 1000
 
 export class StatusTracker {
   private status: SessionStatus
   private lastOutputAt = 0
   private lastSubmitAt = 0
   private lastHookAt = 0
+  /** When the last input without Enter came. An Enter forgets it. */
+  private touchedAt = -Infinity
+  private echoed = false
+  /** The user has begun to write since the last Enter. */
+  private writing = false
   /** Text of the question currently shown, and of the last question the user answered. */
   private liveQuestion: string | null = null
   private answeredQuestion: string | null = null
@@ -63,6 +70,10 @@ export class StatusTracker {
     if (this.hookAuthority(t)) return null
     const submittedRecently = this.lastSubmitAt > 0 && t - this.lastSubmitAt <= this.submitWindowMs
     const s = this.status.state
+    if (this.agent !== 'shell' && t >= this.touchedAt && t - this.touchedAt <= ECHO_MS && (s === 'quiet' || s === 'idle' || s === 'starting')) {
+      this.echoed = s === 'quiet' || submittedRecently || this.writing
+      return null
+    }
     if (s === 'quiet') return this.set('working', 'printing output', 'output')
     if ((s === 'starting' || s === 'idle') && submittedRecently && this.agent !== 'shell') {
       return this.set('working', 'printing output', 'output')
@@ -122,9 +133,23 @@ export class StatusTracker {
     return null
   }
 
-  /** The user typed into the pane. Enter counts as a submit. */
+  /** True once after output that only answered what the user typed, soon after a prompt or in a quiet pane. */
+  takeEcho(): boolean {
+    const echoed = this.echoed
+    this.echoed = false
+    if (echoed) this.writing = true
+    return echoed
+  }
+
+  /** The user typed into the pane, or it got another size (no data). Enter counts as a submit. */
   onInput(data: string): SessionStatus | null {
-    if (this.isFinal() || !/[\r\n]/.test(data)) return null
+    if (this.isFinal()) return null
+    if (!/[\r\n]/.test(data)) {
+      this.touchedAt = this.now()
+      return null
+    }
+    this.touchedAt = -Infinity
+    this.writing = false
     this.lastSubmitAt = this.now()
     const s = this.status.state
     if (s === 'waiting') {

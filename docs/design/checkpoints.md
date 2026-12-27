@@ -102,6 +102,12 @@ A step is one turn of one session.
 - Agents with hooks (Claude Code): start on `UserPromptSubmit` (the payload's prompt becomes the step
   label), end on `Stop`.
 - Other agents: start when the user presses Enter in the pane, end when the status leaves `working`.
+- Every Enter waits until the opening snapshot of its step is there, however it arrives: a key, a paste, a broadcast, a
+  hand-over. What comes after it waits behind it, in order. An agent that writes at once would otherwise change files that are
+  in no step.
+- What a program prints right after a key is its echo and not work, so the pane does not say "working" while the user writes.
+  Soon after a prompt, or in a quiet pane, that echo opens the step ahead: then the snapshot is mostly there when Enter comes.
+  The step gets its name with the Enter. Without one it closes again after the time a pane takes to become quiet.
 - On start: `start = snapshot("step start")`. On end: `end = snapshot("step end")`, then
   `files = git diff --numstat start end` (renames count as delete plus add). Steps with no files are
   dropped.

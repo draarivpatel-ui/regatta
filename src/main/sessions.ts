@@ -17,6 +17,8 @@ const SCREEN_MS = 120
 const MAX_PROMPT = 16 * 1024
 /** The most of a prompt that names a checkpoint step. */
 const STEP_LABEL = 200
+/** Names a step as long as the prompt it was opened for is not sent. */
+const UNSENT = 'A prompt that was not sent'
 /** Input waits this long at most for the opening checkpoint, so a stuck git cannot swallow a keypress. */
 const STEP_START_CEILING_MS = 30_000
 /** The hook answer must come before the agent's own 30 second wait for it ends. */
@@ -60,8 +62,14 @@ interface Session {
   lastPrompt: string
   /** A checkpoint step is open (or its start is in flight) for this session. */
   stepOpen: boolean
-  /** The step opened while the user was still typing (the echo looks like work), so it has the name of the prompt before. */
+  /** The step opened before its prompt was sent, so it does not have its name yet. */
   stepUnnamed: boolean
+  /** That step was opened ahead, while the user types, so that Enter need not wait. Nothing works in it yet. */
+  ahead: boolean
+  /** The agent was let run before the snapshot of this step was there, so no other Enter waits for it either. */
+  stepLate: boolean
+  /** When the user last typed something other than Enter (performance.now). */
+  typedAt: number
   /** Claude Code can report turn boundaries through hooks (UserPromptSubmit and Stop). */
   hookCapable: boolean
   /** A hook event has arrived, so the hooks are known to work and now mark the step boundaries. */
@@ -218,6 +226,9 @@ export class SessionManager {
       lastPrompt: '',
       stepOpen: false,
       stepUnnamed: false,
+      ahead: false,
+      stepLate: false,
+      typedAt: 0,
       hookCapable: agent.kind === 'claude' && agent.signals === 'hooks',
       hookSeen: false,
       inputQueue: [],
@@ -275,6 +286,7 @@ export class SessionManager {
 
   private onData(session: Session, data: string): void {
     this.applyStatus(session, session.tracker.onOutput(data))
+    if (session.tracker.takeEcho()) this.openAhead(session)
     session.chunks.push(data)
     session.chunkBytes += data.length
     session.outputEnd += data.length
@@ -386,10 +398,29 @@ export class SessionManager {
     }
     // Other agents (and Claude until its first hook arrives): a step is one stretch of working.
     if (before !== 'working' && status.state === 'working') {
-      if (!session.stepOpen) session.stepUnnamed = session.typed.trim() !== ''
+      const opens = !session.stepOpen
+      if (session.ahead) {
+        // The agent went on by itself while the user types, so this is still about the prompt before.
+        session.ahead = false
+        this.deps.steps.relabel?.(info.id, this.stepName(session))
+      }
       void this.beginStep(session)
-    }
-    else if (before === 'working' && status.state !== 'working') void this.endStep(session)
+      if (opens) session.stepUnnamed = session.typed.trim() !== ''
+    } else if (status.state !== 'working' && (before === 'working' || status.state === 'done' || status.state === 'failed')) void this.endStep(session)
+  }
+
+  /**
+   * The user is writing the next prompt. Its step opens now, so the snapshot is mostly there when Enter comes. It closes
+   * again when they stop for as long as a pane takes to become quiet (`tickAll`).
+   */
+  private openAhead(session: Session): void {
+    if (session.stepOpen || this.usesHooks(session) || session.typed.trim() === '') return
+    void this.beginStep(session, UNSENT)
+    session.ahead = session.stepUnnamed = session.stepOpen
+  }
+
+  private stepName(session: Session): string {
+    return session.lastPrompt.slice(0, STEP_LABEL) || `Turn at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
   }
 
   private usesHooks(session: Session): boolean {
@@ -404,7 +435,8 @@ export class SessionManager {
     // A step that is already opening is not opened twice, but callers can still wait for its baseline.
     if (session.stepOpen) return session.opening ?? Promise.resolve()
     session.stepOpen = true
-    const name = label || session.lastPrompt.slice(0, STEP_LABEL) || `Turn at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+    session.stepLate = session.stepUnnamed = false
+    const name = label || this.stepName(session)
     const opening = Promise.resolve()
       .then(() => steps.start(info.id, info.agent, info.cwd, name))
       .catch(() => undefined)
@@ -433,6 +465,7 @@ export class SessionManager {
       if (timer) clearTimeout(timer)
     }
     if (timedOut) {
+      session.stepLate = true
       const late = session.late ?? session.opening
       session.late = late
       void late?.then(() => {
@@ -450,6 +483,7 @@ export class SessionManager {
   private endStep(session: Session): Promise<void> {
     if (!session.stepOpen) return Promise.resolve()
     session.stepOpen = false
+    session.ahead = false
     const steps = this.deps.steps
     if (!steps) return Promise.resolve()
     return Promise.resolve()
@@ -474,6 +508,11 @@ export class SessionManager {
     )
   }
 
+  /** Enter waits when it needs a new step, and when the snapshot of the step it belongs to is still being made. */
+  private mustWait(s: Session): boolean {
+    return this.needsStep(s) || (s.stepOpen && s.opening !== null && !s.stepLate && !this.usesHooks(s))
+  }
+
   private deliver(s: Session, job: QueuedInput): void {
     if (!s.pty || job.control?.cancelled?.()) return
     s.pty.write(job.data)
@@ -483,6 +522,8 @@ export class SessionManager {
 
   /** Cancels input that is still waiting for its checkpoint (Ctrl-C, or the session going away). */
   private cancelQueued(s: Session): void {
+    // The step can stay open without its prompt, so the next one gives it a name.
+    if (s.draining && s.stepOpen) s.stepUnnamed = true
     s.epoch++
     s.inputQueue.length = 0
     s.typed = ''
@@ -498,7 +539,7 @@ export class SessionManager {
         const alive = (): boolean => this.sessions.get(s.info.id) === s && s.pty !== null
         if (!alive()) break
         const epoch = s.epoch
-        if (job.submit && this.needsStep(s)) {
+        if (job.submit && this.mustWait(s)) {
           await this.startWithCeiling(s, this.deps.stepCeilingMs ?? STEP_START_CEILING_MS)
           if (!alive()) break
           if (s.epoch !== epoch) {
@@ -517,6 +558,13 @@ export class SessionManager {
   write(id: string, data: string, fromUser = true, control?: WriteControl): void {
     const s = this.sessions.get(id)
     if (!s?.pty) return
+    // An Enter in one piece with a Ctrl-C before it waits like any other.
+    const cut = data.lastIndexOf('\x03') + 1
+    if (cut > 0 && /[\r\n]/.test(data.slice(cut))) {
+      this.write(id, data.slice(0, cut), fromUser)
+      this.write(id, data.slice(cut), fromUser, control)
+      return
+    }
     // Once accepted this is the person's input, whether it can be delivered now or has to wait. A click into
     // the pane or a change of window is not: the terminal reports those by itself.
     if (fromUser && !isTerminalReport(data)) this.onUserInput?.(id)
@@ -533,14 +581,15 @@ export class SessionManager {
       } else if (ch === '\x7f' || ch === '\b') s.typed = s.typed.slice(0, -1)
       else if (ch >= ' ') s.typed += ch
     }
-    if (submitted && s.stepOpen && s.stepUnnamed) {
-      s.stepUnnamed = false
-      this.deps.steps?.relabel?.(id, submitted.slice(0, STEP_LABEL))
-    }
     const job: QueuedInput = { data, fromUser, submit: /[\r\n]/.test(data), submitted, control }
+    if (!job.submit) s.typedAt = performance.now()
+    else if (s.stepOpen && s.stepUnnamed && (submitted || s.ahead)) {
+      s.stepUnnamed = s.ahead = false
+      this.deps.steps?.relabel?.(id, this.stepName(s))
+    }
     // Pressing Enter on an idle agent starts its work. The opening checkpoint must exist before the
     // agent can touch a file, so the Enter (and anything typed after it) waits for the snapshot.
-    const waits = job.submit && this.needsStep(s)
+    const waits = job.submit && this.mustWait(s)
     if (interrupt || (!s.draining && s.inputQueue.length === 0 && !waits)) {
       this.deliver(s, job)
       return
@@ -555,6 +604,7 @@ export class SessionManager {
     s.opts.cols = cols
     s.opts.rows = rows
     s.screen.resize(cols, rows)
+    s.tracker.onInput('')
     try {
       s.pty?.resize(cols, rows)
     } catch {
@@ -646,6 +696,7 @@ export class SessionManager {
     if (event === 'UserPromptSubmit') {
       // Answer only once the baseline exists, whether this hook opened the step or an Enter already did.
       const wasOpen = s.stepOpen
+      s.ahead = s.stepUnnamed = false
       const ready = this.startWithCeiling(s, Math.min(this.deps.stepCeilingMs ?? STEP_START_CEILING_MS, HOOK_START_CEILING_MS))
       if (wasOpen && s.lastPrompt) this.deps.steps.relabel?.(s.info.id, s.lastPrompt.slice(0, STEP_LABEL))
       return ready
@@ -653,7 +704,10 @@ export class SessionManager {
   }
 
   private tickAll(): void {
-    for (const s of this.sessions.values()) this.applyStatus(s, s.tracker.tick())
+    for (const s of this.sessions.values()) {
+      this.applyStatus(s, s.tracker.tick())
+      if (s.ahead && performance.now() - s.typedAt >= this.deps.quietAfterSec() * 1000) void this.endStep(s)
+    }
   }
 
   disposeAll(): void {

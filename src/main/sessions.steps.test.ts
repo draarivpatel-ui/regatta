@@ -13,6 +13,7 @@ interface FakePty {
   onExit: (cb: (e: { exitCode: number; signal: number }) => void) => void
   /** Prints something, as the program in the pane would. */
   data: (text: string) => void
+  exit: () => void
 }
 
 const ptys: FakePty[] = []
@@ -27,8 +28,11 @@ vi.mock('@lydell/node-pty', () => ({
       onData: (cb) => {
         pty.data = cb
       },
-      onExit: () => {},
-      data: () => {}
+      onExit: (cb) => {
+        pty.exit = () => cb({ exitCode: 0, signal: 0 })
+      },
+      data: () => {},
+      exit: () => {}
     }
     ptys.push(pty)
     return pty
@@ -65,7 +69,7 @@ function deferred(): { promise: Promise<void>; resolve: () => void; reject: (e: 
 
 const managers: InstanceType<typeof SessionManager>[] = []
 
-function setup(a: DetectedAgent, start: (...args: unknown[]) => Promise<void> | void, stepCeilingMs?: number) {
+function setup(a: DetectedAgent, start: (...args: unknown[]) => Promise<void> | void, stepCeilingMs?: number, quietAfterSec = 60) {
   const calls: string[] = []
   const steps = {
     prepare: vi.fn(),
@@ -86,7 +90,7 @@ function setup(a: DetectedAgent, start: (...args: unknown[]) => Promise<void> | 
     hooks: { claudeSettings: () => '{}', codexArgs: () => [] } as never,
     workspaceRoot: () => '/tmp',
     emit: () => {},
-    quietAfterSec: () => 60,
+    quietAfterSec: () => quietAfterSec,
     createWorktree: async () => {
       throw new Error('not used')
     },
@@ -134,7 +138,7 @@ describe('step names from terminal input', () => {
     await flush()
     expect(steps.start.mock.calls[0]?.[3]).toBe(name)
     expect(manager.lastPrompt(info.id)).toBe(name)
-    expect(ptys[0]!.write.mock.calls).toEqual(chunks.map((chunk) => [chunk]))
+    expect(ptys[0]!.write.mock.calls.map(([data]) => data).join('')).toBe(chunks.join(''))
   })
 })
 
@@ -153,12 +157,146 @@ describe('the name of a step that opens while the next prompt is being typed', (
       pty.data(key)
     }
     await flush()
-    expect(steps.start.mock.calls.map((call) => call[3])).toEqual(['build the header', 'build the header'])
+    expect(steps.start.mock.calls.map((call) => call[3])).toEqual(['build the header', 'A prompt that was not sent'])
+    expect(manager.get(info.id)!.status.state).toBe('idle')
     manager.write(info.id, '\r')
     expect(steps.relabel.mock.calls).toEqual([[info.id, 'add a cart']])
     // What is typed while the agent works on it belongs to that turn.
     manager.write(info.id, 'and make it blue\r')
     expect(steps.relabel).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('an Enter while the step of a prompt being typed still opens', () => {
+  /** A pane whose first turn is over, with the next prompt typed and echoed. Its snapshot runs until `gate`. */
+  async function typed(stepCeilingMs?: number, quietAfterSec?: number) {
+    const gate = deferred()
+    let turn = 0
+    const { manager, steps, calls } = setup(agent('gemini', 'output'), () => (turn++ === 0 ? undefined : gate.promise), stepCeilingMs, quietAfterSec)
+    const { id } = await manager.create({ agent: 'gemini', cols: 80, rows: 24 })
+    const pty = ptys[0]!
+    manager.write(id, 'one\r')
+    await flush()
+    pty.data('done\r\n> ')
+    await vi.waitUntil(() => steps.end.mock.calls.length === 1)
+    pty.write.mockClear()
+    manager.write(id, 'two')
+    pty.data('two')
+    await flush()
+    expect(steps.start).toHaveBeenCalledTimes(2)
+    const written = (): string[] => pty.write.mock.calls.map(([data]) => data as string)
+    return { manager, steps, calls, id, pty, gate, written }
+  }
+
+  it.each([
+    ['a key', ['\r']],
+    ['a paste that ends with it', [' and more\nlast line\r']],
+    ['behind a Ctrl-C, in one piece', ['\x03three\r']]
+  ])('waits for that snapshot, and what follows stays behind it: %s', async (_, pieces) => {
+    const { manager, steps, id, gate, written } = await typed()
+    for (const piece of [...pieces, 'next', '\r']) manager.write(id, piece)
+    await flush()
+    expect(written().join('')).toBe(pieces[0]!.startsWith('\x03') ? 'two\x03' : 'two')
+    gate.resolve()
+    await vi.waitUntil(() => written().join('').endsWith('next\r'))
+    expect(written().join('')).toBe(['two', ...pieces, 'next', '\r'].join(''))
+    expect(steps.start).toHaveBeenCalledTimes(2)
+  })
+
+  it('goes on after the same time and with the same words as before when the snapshot does not come', async () => {
+    const { manager, steps, id, written } = await typed(60)
+    manager.write(id, '\r')
+    await flush()
+    expect(written()).toEqual(['two'])
+    await vi.waitUntil(() => written().length === 2)
+    expect(steps.unprotected.mock.calls).toEqual([[id, expect.stringContaining('the opening snapshot was still running after')]])
+    // An answer to a question of the agent in this turn does not wait again.
+    manager.write(id, 'y\r')
+    expect(written()).toEqual(['two', '\r', 'y\r'])
+    expect(steps.unprotected).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not wait at all once the snapshot is there', async () => {
+    const { manager, steps, id, gate, written } = await typed()
+    gate.resolve()
+    await flush()
+    manager.write(id, '\r')
+    expect(written()).toEqual(['two', '\r'])
+    expect(steps.relabel.mock.calls).toEqual([[id, 'two']])
+    expect(manager.get(id)!.status.state).toBe('working')
+  })
+
+  it('is dropped by Ctrl-C, and the next prompt has a step with its own name', async () => {
+    const { manager, steps, id, gate, written } = await typed()
+    manager.write(id, '\r')
+    manager.write(id, '\x03')
+    manager.write(id, 'three')
+    manager.write(id, '\r')
+    gate.resolve()
+    await vi.waitUntil(() => written().at(-1) === '\r')
+    expect(written()).toEqual(['two', '\x03', 'three', '\r'])
+    expect(steps.start.mock.calls.at(-1)?.[3]).toBe('three')
+  })
+
+  it('never comes: the step closes when the typing has stopped, and when the program ends', async () => {
+    const { manager, steps, id, gate } = await typed(undefined, 1)
+    gate.resolve()
+    await vi.waitUntil(() => steps.end.mock.calls.length === 2, { timeout: 4000 })
+    expect(steps.relabel).not.toHaveBeenCalled()
+    // More of the same prompt opens it again.
+    manager.write(id, ' more')
+    ptys[0]!.data(' more')
+    await flush()
+    expect(steps.start).toHaveBeenCalledTimes(3)
+    ptys[0]!.exit()
+    await flush()
+    expect(steps.end).toHaveBeenCalledTimes(3)
+  })
+
+  it('after a pause opens a step of its own, and what is typed while the agent works does not rename that', async () => {
+    const { manager, steps, id, gate } = await typed(undefined, 1)
+    gate.resolve()
+    await vi.waitUntil(() => steps.end.mock.calls.length === 2, { timeout: 4000 })
+    manager.write(id, '\r')
+    await flush()
+    expect(steps.start.mock.calls.at(-1)?.[3]).toBe('two')
+    manager.write(id, 'also this\r')
+    expect(steps.relabel).not.toHaveBeenCalled()
+  })
+
+  it('is about the prompt before as long as the agent goes on by itself', async () => {
+    const { manager, steps, id, pty, gate } = await typed()
+    await new Promise((r) => setTimeout(r, 1100))
+    pty.data('Reading files')
+    expect(manager.get(id)!.status.state).toBe('working')
+    expect(steps.relabel.mock.calls).toEqual([[id, 'one']])
+    // That step stays when the Enter is taken back, so it gets the name of the prompt that is sent.
+    manager.write(id, '\r')
+    manager.write(id, '\x03')
+    manager.write(id, 'three\r')
+    gate.resolve()
+    await vi.waitUntil(() => pty.write.mock.calls.at(-1)?.[0] === 'three\r')
+    expect(steps.relabel.mock.calls.map((call) => call[1])).toEqual(['one', 'two', 'three'])
+    expect(steps.start).toHaveBeenCalledTimes(2)
+  })
+
+  it('is not needed for a pane that only draws itself again in another size', async () => {
+    const { manager, steps } = setup(agent('gemini', 'output'), () => {}, undefined, 1)
+    const { id } = await manager.create({ agent: 'gemini', cols: 80, rows: 24 })
+    await vi.waitUntil(() => manager.get(id)!.status.state === 'quiet', { timeout: 4000 })
+    manager.resize(id, 90, 30)
+    ptys[0]!.data('the same screen')
+    expect(manager.get(id)!.status.state).toBe('quiet')
+    await flush()
+    expect(steps.start).not.toHaveBeenCalled()
+  })
+
+  it('without any text belongs to the prompt before', async () => {
+    const { manager, steps, id, gate } = await typed()
+    gate.resolve()
+    await flush()
+    for (const key of ['\x7f', '\x7f', '\x7f', '\r']) manager.write(id, key)
+    expect(steps.relabel.mock.calls).toEqual([[id, 'one']])
   })
 })
 

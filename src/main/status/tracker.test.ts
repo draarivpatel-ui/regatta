@@ -136,6 +136,36 @@ describe('StatusTracker: agents with output only', () => {
     expect(s.get().state).toBe('idle')
   })
 
+  it('does not take the echo of typing for work, only what comes after it', () => {
+    const c = clock()
+    const s = new StatusTracker('grok', 'output', { now: c.now, quietAfterMs: 8000 })
+    s.onInput('go\r')
+    expect(s.takeEcho()).toBe(false)
+    s.onScreen('done\n> ')
+    for (const state of ['idle', 'quiet']) {
+      expect(s.get().state).toBe(state)
+      s.onInput('n')
+      c.advance(300)
+      s.onOutput('n')
+      expect(s.get().state).toBe(state)
+      expect([s.takeEcho(), s.takeEcho()]).toEqual([true, false])
+      // It goes on after the last key: that is the agent.
+      c.advance(900)
+      s.onOutput('Reading files')
+      expect(s.get().state).toBe('working')
+      c.advance(8000)
+      s.tick()
+    }
+    // A click into the pane or another size only makes the program draw itself again.
+    s.onInput('')
+    s.onOutput('the same screen')
+    expect(s.get().state).toBe('quiet')
+    // After an Enter whatever it prints is work, however soon.
+    s.onInput('n')
+    s.onInput('\r')
+    expect(s.get().state).toBe('working')
+  })
+
   it('ignores escape-only chunks such as cursor blinks', () => {
     const c = clock()
     const s = new StatusTracker('grok', 'output', { now: c.now, quietAfterMs: 8000 })
