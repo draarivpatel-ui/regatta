@@ -11,12 +11,12 @@ import { SessionManager } from './sessions'
 vi.setConfig({ testTimeout: 60_000 })
 
 /**
- * `write a b 500` makes the files a and b, 500 ms apart, and is busy as long again, which one can see. `sleep a 3000` says nothing until it makes a.
+ * `hold a b` makes a, is busy until the test says go, and then makes b. `write a b 500` makes the files a and b, 500 ms apart, and is busy as long again, which one can see. `sleep a 3000` says nothing until it makes a.
  * `ask a` makes a once it is told so. Anything else changes nothing. The prompt is a bare "> ", or a line of a program that
  * draws a box with a line under it (Regatta calls that pane quiet), or nothing one could know.
  */
 const AGENT = `
-const { writeFileSync } = require('node:fs')
+const { existsSync, writeFileSync } = require('node:fs')
 const look = process.env.AGENT_LOOK
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const out = (text) => process.stdout.write(text)
@@ -27,7 +27,11 @@ async function run(line) {
   out('\\r\\n\\x1b[J')
   const [word, ...rest] = line.split(' ')
   const ms = Number(rest.at(-1))
-  if (word === 'write') for (const name of rest.slice(0, -1)) {
+  if (word === 'hold') {
+    writeFileSync(rest[0], line)
+    while (!existsSync(process.env.AGENT_GO)) { out('.'); await wait(50) }
+    writeFileSync(rest[1], line)
+  } else if (word === 'write') for (const name of rest.slice(0, -1)) {
     writeFileSync(name, line)
     out('made ' + name + '\\r\\n')
     for (let i = 0; i < ms; i += 50) { out('.'); await wait(50) }
@@ -81,12 +85,13 @@ async function two(look: Look) {
   const cwd = temp()
   const base = temp()
   const script = join(temp(), 'agent.cjs')
+  const signal = join(temp(), 'go')
   writeFileSync(script, AGENT)
   writeFileSync(join(cwd, 'page'), '1')
   const c = new Checkpoints({ baseDir: () => base, emitChanged: () => undefined, log: () => undefined })
   const agent = { kind: 'gemini', name: 'g', short: 'g', command: 'g', args: [script], monogram: 'G', color: '#000000', signals: 'output', installed: true, path: process.execPath, version: null } as DetectedAgent
   const manager = new SessionManager({
-    env: () => ({ ...(process.env as Record<string, string>), AGENT_LOOK: look }),
+    env: () => ({ ...(process.env as Record<string, string>), AGENT_LOOK: look, AGENT_GO: signal }),
     agents: () => [agent],
     hooks: {} as never,
     workspaceRoot: () => cwd,
@@ -143,18 +148,24 @@ async function two(look: Look) {
       .reverse()
       .map((s) => [s.label, s.files.map((f) => f.path).join(' '), s.shared === true])
   const read = (name: string): string | null => (existsSync(join(cwd, name)) ? readFileSync(join(cwd, name), 'utf8') : null)
-  return { a, b, c, cwd, steps, read }
+  /** Lets agent A make its second file, once the turn of B is saved if there was one. */
+  const go = async (): Promise<void> => {
+    await wait(100)
+    await vi.waitUntil(() => ![...c['regs']].some((reg) => reg.sessionId === b.id && !reg.toCome), { timeout: 20_000, interval: 20 })
+    writeFileSync(signal, '')
+  }
+  return { a, b, c, cwd, steps, read, go }
 }
 type Two = Awaited<ReturnType<typeof two>>
 type Pane = Two['a']
 
-/** Agent A has made one file and makes another in 2.5 s. */
+const A = 'hold a1 a2'
+/** Agent A has made one file and is at work until `go`. */
 async function atWork({ a, read }: Two): Promise<void> {
-  await a.send('write a1 a2 2500')
+  await a.send(A)
   await vi.waitUntil(() => read('a1') !== null, { timeout: 15_000, interval: 20 })
-  await wait(400)
+  await wait(200)
 }
-const A = 'write a1 a2 2500'
 /** Until agent A is through and both panes are left alone long enough for every step to be saved. */
 async function settled({ a, b }: Two): Promise<void> {
   await a.over()
@@ -184,6 +195,7 @@ describe.each<Look>(['plain', 'box'])('while agent A works, its step stays its o
     const t = await two(look)
     await atWork(t)
     await use(t.b)
+    await t.go()
     await settled(t)
     expect(t.steps()).toEqual([[A, 'a1 a2', false]])
     await comesOff(t, ['a0', 'b0'])
@@ -193,6 +205,7 @@ describe.each<Look>(['plain', 'box'])('while agent A works, its step stays its o
     const t = await two(look)
     await atWork(t)
     await t.b.type('write b1 ')
+    await t.go()
     await t.a.over()
     await vi.waitUntil(() => t.steps().length === 1, { timeout: 10_000 })
     await t.b.send('100')
@@ -207,6 +220,7 @@ describe('both steps are shared', () => {
     const t = await two(look)
     await atWork(t)
     await t.b.send('write b1 100')
+    await t.go()
     await settled(t)
     expect(t.steps().filter((s) => s[0] === A || s[0] === 'write b1 100').map((s) => s[2])).toEqual([true, true])
     expect((await t.c.rollback(t.c.project(t.cwd).find((s) => s.label === A)!.id)).refused).toBeTruthy()
@@ -217,6 +231,8 @@ describe('both steps are shared', () => {
     const t = await two('plain')
     await atWork(t)
     for (const text of ['/status', '\r', 'write b1 100', '\r']) t.b.write(text)
+    await vi.waitUntil(() => t.read('b1') !== null, { timeout: 15_000 })
+    await t.go()
     await settled(t)
     expect(t.read('b1')).not.toBeNull()
     expect(t.steps().find((s) => s[0] === A)![2]).toBe(true)
@@ -228,6 +244,7 @@ describe('both steps are shared', () => {
     await vi.waitUntil(() => t.b.state() === 'waiting', { timeout: 10_000 })
     await atWork(t)
     await t.b.send('y')
+    await t.go()
     await settled(t)
     expect(t.steps().map((s) => s[2])).toEqual([true, true])
   })
@@ -240,6 +257,7 @@ describe('both steps are shared', () => {
     await atWork(t)
     await t.b.type('next')
     await vi.waitUntil(() => t.read('b1') !== null, { timeout: 10_000 })
+    await t.go()
     await settled(t)
     expect(t.steps().find((s) => s[0] === A)).toEqual([A, expect.any(String), true])
   })
