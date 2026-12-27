@@ -504,6 +504,31 @@ describe('P2-8: a step that cannot be registered is shown as not protected', () 
     await expect(c.stepStart('s1', 'fake', join(tmpdir(), 'regatta-missing-folder-xyz'), 'gone')).rejects.toThrow()
     expect(c.list('s1')[0]?.unprotected).toMatch(/cannot be read/)
   })
+
+  it('names it after the prompt when that is sent only after the step opened', async () => {
+    const parent = workspace({ 'p.txt': 'p\n' })
+    const { c, base } = make({}, join(parent, '.store'))
+    const labels = (id: string): string[] => c.list(id).map((s) => s.label)
+    // It holds the storage, it cannot be read, or its snapshot failed.
+    await expect(c.stepStart('s1', 'fake', parent, 'not sent')).rejects.toThrow()
+    await expect(c.stepStart('s2', 'fake', join(tmpdir(), 'regatta-missing-folder-xyz'), 'not sent')).rejects.toThrow()
+    const cwd = workspace()
+    await turn(c, 's3', cwd, 'before', () => writeFileSync(join(cwd, 'a.txt'), '1\n'))
+    const lock = join(shadowDirOf(base), 'index.lock')
+    writeFileSync(lock, '')
+    await expect(c.stepStart('s3', 'fake', cwd, 'not sent')).rejects.toThrow()
+    rmSync(lock)
+    for (const id of ['s1', 's2', 's3']) c.relabelStep(id, 'the prompt')
+    expect([labels('s1'), labels('s2'), labels('s3')]).toEqual([['the prompt'], ['the prompt'], ['the prompt', 'before']])
+
+    // The turn is over: the next prompt is not its name.
+    for (const id of ['s1', 's2', 's3']) {
+      const ending = c.stepEnd(id)
+      c.relabelStep(id, 'the next one')
+      await ending
+    }
+    expect([labels('s1')[0], labels('s2')[0], labels('s3')[0]]).toEqual(['the prompt', 'the prompt', 'the prompt'])
+  })
 })
 
 describe('P2-9: failed records are pruned as they are created', () => {

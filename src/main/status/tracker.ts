@@ -38,6 +38,7 @@ export class StatusTracker {
   private echoed = false
   /** The user has begun to write since the last Enter. */
   private writing = false
+  private bare = false
   /** Text of the question currently shown, and of the last question the user answered. */
   private liveQuestion: string | null = null
   private answeredQuestion: string | null = null
@@ -98,6 +99,8 @@ export class StatusTracker {
     const bottom = recent.map((r) => r.text).join('\n')
     const lastLine = filled[filled.length - 1]?.text ?? ''
 
+    this.bare = looksLikeShellPrompt(this.agent, lastLine) || looksLikeAgentPrompt(this.agent, lastLine)
+
     // The lowest question on screen is live if the cursor sits on it, or if nobody answered it
     // and the agent has not started working again below it.
     for (let k = recent.length - 1; k >= 0; k--) {
@@ -131,6 +134,11 @@ export class StatusTracker {
       return this.set('idle', this.status.state === 'starting' ? 'at its prompt' : 'back at its prompt', 'output')
     }
     return null
+  }
+
+  /** The screen, as last read, ends with a prompt and nothing behind it. */
+  atBarePrompt(): boolean {
+    return this.bare
   }
 
   /** True once after output that only answered what the user typed, soon after a prompt or in a quiet pane. */

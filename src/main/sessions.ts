@@ -70,6 +70,8 @@ interface Session {
   stepLate: boolean
   /** When the user last typed something other than Enter (performance.now). */
   typedAt: number
+  /** Some of the text typed since the last Enter was no answer to a question of the agent. */
+  drafted: boolean
   /** Claude Code can report turn boundaries through hooks (UserPromptSubmit and Stop). */
   hookCapable: boolean
   /** A hook event has arrived, so the hooks are known to work and now mark the step boundaries. */
@@ -229,6 +231,7 @@ export class SessionManager {
       ahead: false,
       stepLate: false,
       typedAt: 0,
+      drafted: false,
       hookCapable: agent.kind === 'claude' && agent.signals === 'hooks',
       hookSeen: false,
       inputQueue: [],
@@ -312,6 +315,8 @@ export class SessionManager {
     const buf = session.screen.buffer.active
     const cursorRow = buf.baseY + buf.cursorY - buf.viewportY
     this.applyStatus(session, session.tracker.onScreen(screen, cursorRow))
+    // Whatever was typed is gone, for example a key that ended a program.
+    this.noteDraft(session, session.tracker.atBarePrompt())
     this.checkLimit(session, screen)
   }
 
@@ -381,6 +386,14 @@ export class SessionManager {
     const data = session.pending
     session.pending = ''
     this.deps.emit('session:data', { id: session.info.id, data, end: session.outputEnd })
+  }
+
+  /** Tells the window whether something the user wrote has not reached the agent: not sent, or held back until a snapshot is there. */
+  private noteDraft(s: Session, gone = false): void {
+    const draft = s.draining || (s.drafted && !gone)
+    if (draft === (s.info.draft === true) || !this.sessions.has(s.info.id)) return
+    s.info.draft = draft
+    this.deps.emit('session:draft', { id: s.info.id, draft })
   }
 
   private applyStatus(session: Session, status: SessionStatus | null): void {
@@ -527,6 +540,7 @@ export class SessionManager {
     s.epoch++
     s.inputQueue.length = 0
     s.typed = ''
+    s.drafted = false
     s.heldKey.text = ''
   }
 
@@ -552,6 +566,7 @@ export class SessionManager {
       }
     } finally {
       s.draining = false
+      this.noteDraft(s)
     }
   }
 
@@ -579,7 +594,11 @@ export class SessionManager {
         if (s.typed.trim()) s.lastPrompt = submitted = s.typed.trim().slice(0, MAX_PROMPT)
         s.typed = ''
       } else if (ch === '\x7f' || ch === '\b') s.typed = s.typed.slice(0, -1)
-      else if (ch >= ' ') s.typed += ch
+      else if (ch >= ' ') {
+        s.typed += ch
+        if (s.info.status.state !== 'waiting') s.drafted = true
+      }
+      if (s.typed === '') s.drafted = false
     }
     const job: QueuedInput = { data, fromUser, submit: /[\r\n]/.test(data), submitted, control }
     if (!job.submit) s.typedAt = performance.now()
@@ -592,10 +611,12 @@ export class SessionManager {
     const waits = job.submit && this.mustWait(s)
     if (interrupt || (!s.draining && s.inputQueue.length === 0 && !waits)) {
       this.deliver(s, job)
+      this.noteDraft(s)
       return
     }
     s.inputQueue.push(job)
     void this.drain(s)
+    this.noteDraft(s)
   }
 
   resize(id: string, cols: number, rows: number): void {

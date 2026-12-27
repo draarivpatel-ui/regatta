@@ -79,6 +79,8 @@ export interface SessionInfo {
   branch: string | null
   /** Set when the agent hit its usage limit (see docs/design/phase4.md, Relay). */
   limit: LimitInfo | null
+  /** The user has written something here that the agent did not get yet, so the pane is not idle for them. */
+  draft?: boolean
   /** Claude Code's transcript file for this session, from its hook payloads. */
   transcriptPath: string | null
   /** The sign-in this pane runs with (an AccountInfo id); null for agents without accounts. */

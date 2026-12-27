@@ -2013,7 +2013,7 @@ export class Checkpoints {
         // No snapshot is possible. Say so on screen, and keep the registration until the step ends.
         this.log(`Checkpoints are off for session ${sessionId}`, reg.refusal)
         this.openSteps.set(sessionId, reg)
-        this.notices.set(sessionId, { reason: reg.refusal.message, at: Date.now(), agent, label })
+        this.notices.set(sessionId, { reason: reg.refusal.message, at: Date.now(), agent, label: reg.label })
         this.deps.emitChanged(sessionId)
         throw reg.refusal
       }
@@ -2057,12 +2057,30 @@ export class Checkpoints {
 
   /** At once, while the end of the step may still wait for its snapshot. */
   private turnIsOver(sessionId: string): void {
-    for (const reg of this.regs) if (reg.sessionId === sessionId) reg.over = true
+    for (const reg of this.stepsOf(sessionId)) reg.over = true
+  }
+
+  /** The steps of a session that are open or still being recorded. One in a folder that cannot be read has no registration. */
+  private stepsOf(sessionId: string): Set<Registration> {
+    const open = this.openSteps.get(sessionId)
+    return new Set([...[...this.regs].filter((reg) => reg.sessionId === sessionId), ...(open ? [open] : [])])
   }
 
   /** Changes the label of the step that is open now (for example once the real prompt is known), never of one before it. */
   relabelStep(sessionId: string, label: string): void {
-    for (const reg of this.regs) if (reg.sessionId === sessionId && !reg.over) reg.label = label
+    for (const reg of this.stepsOf(sessionId)) {
+      if (reg.over || reg.label === label) continue
+      reg.label = label
+      // What the list shows already, because the step could not be protected.
+      const notice = reg.refusal && this.notices.get(sessionId)
+      const record = this.allSteps.get(reg.id)
+      if (notice) notice.label = label
+      if (record) {
+        record.label = label
+        this.saveSteps(record.shadowDir)
+      }
+      if (notice || record) this.deps.emitChanged(sessionId)
+    }
   }
 
   /**
