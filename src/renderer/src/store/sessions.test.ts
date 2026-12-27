@@ -107,6 +107,7 @@ it('keeps panes that open or close while the window loads', async () => {
           emit('session:status', { id: 'kept', status: { state: 'failed' } })
           emit('session:exit', { id: 'kept', exitCode: 1 })
           emit('session:limit', { id: 'kept', limit: null })
+          emit('session:draft', { id: 'kept', draft: true })
         })
         return [pane('kept'), pane('early'), pane('late')]
       }
@@ -127,7 +128,7 @@ it('keeps panes that open or close while the window loads', async () => {
     const { order, sessions, focusedId, ready } = useSessions.getState()
     expect({ order, ids: Object.keys(sessions), focusedId, ready }).toEqual({ order: ['kept', 'new'], ids: ['kept', 'new'], focusedId: 'new', ready: true })
     expect(output).toEqual(['kept ', 'new '])
-    expect(sessions.kept).toMatchObject({ status: { state: 'failed' }, exitCode: 1, limit: null })
+    expect(sessions.kept).toMatchObject({ status: { state: 'failed' }, exitCode: 1, limit: null, draft: true })
   } finally {
     vi.unstubAllGlobals()
   }

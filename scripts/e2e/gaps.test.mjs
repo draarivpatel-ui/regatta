@@ -75,6 +75,17 @@ export default async function gaps() {
     await t.waitForState(0, 'idle', 9000)
     await t.typeInto(1, 'ask')
     await t.waitForState(1, 'waiting', 6000)
+    // The user has begun the next prompt in the ready pane.
+    const begun = 'and a logout'
+    await t.pane(0).locator('.xterm').click()
+    await win.keyboard.type(begun)
+    await win.click('[data-testid=inbox-button]')
+    await win.waitForSelector('[data-testid=inbox-close-idle]', { timeout: 5000 })
+    t.check('a ready pane with a prompt that is not sent stays', await win.locator('[data-testid=inbox-close-idle]').isDisabled(), await win.locator('[data-testid=inbox-close-idle-bar]').textContent())
+    await win.keyboard.press('Escape')
+    await win.waitForSelector('[data-testid=inbox-panel]', { state: 'detached', timeout: 5000 })
+    await t.pane(0).locator('.xterm').click()
+    for (const _ of begun) await win.keyboard.press('Backspace')
     await win.click('[data-testid=inbox-button]')
     await win.waitForSelector('[data-testid=inbox-close-idle]', { timeout: 5000 })
     const label = (await win.locator('[data-testid=inbox-close-idle]').textContent()) ?? ''

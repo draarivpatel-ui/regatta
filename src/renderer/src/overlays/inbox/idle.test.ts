@@ -37,6 +37,11 @@ describe('idleOrDone (Inbox "Close idle")', () => {
     expect(idleOrDone(all).map((s) => s.id)).toEqual(['ready', 'finished'])
   })
 
+  it('keeps a pane with a prompt that is not sent, unless its agent has ended', () => {
+    const all = [{ ...session('writing', 'idle'), draft: true }, { ...session('sent', 'idle'), draft: false }, { ...session('ended', 'done'), draft: true }]
+    expect(idleOrDone(all).map((s) => s.id)).toEqual(['sent', 'ended'])
+  })
+
   it('returns nothing when every pane still needs attention', () => {
     const all = [session('a', 'waiting'), session('b', 'working'), session('c', 'quiet'), session('d', 'failed')]
     expect(idleOrDone(all)).toEqual([])

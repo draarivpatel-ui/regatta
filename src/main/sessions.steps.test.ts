@@ -71,6 +71,7 @@ const managers: InstanceType<typeof SessionManager>[] = []
 
 function setup(a: DetectedAgent, start: (...args: unknown[]) => Promise<void> | void, stepCeilingMs?: number, quietAfterSec = 60) {
   const calls: string[] = []
+  const drafts: boolean[] = []
   const steps = {
     prepare: vi.fn(),
     release: vi.fn(),
@@ -89,7 +90,9 @@ function setup(a: DetectedAgent, start: (...args: unknown[]) => Promise<void> | 
     agents: () => [a],
     hooks: { claudeSettings: () => '{}', codexArgs: () => [] } as never,
     workspaceRoot: () => '/tmp',
-    emit: () => {},
+    emit: (channel, payload) => {
+      if (channel === 'session:draft') drafts.push((payload as { draft: boolean }).draft)
+    },
     quietAfterSec: () => quietAfterSec,
     createWorktree: async () => {
       throw new Error('not used')
@@ -98,7 +101,7 @@ function setup(a: DetectedAgent, start: (...args: unknown[]) => Promise<void> | 
     ...(stepCeilingMs ? { stepCeilingMs } : {})
   })
   managers.push(manager)
-  return { manager, steps, calls }
+  return { manager, steps, calls, drafts }
 }
 
 afterEach(() => {
@@ -107,6 +110,67 @@ afterEach(() => {
 })
 
 const flush = () => new Promise((r) => setTimeout(r, 10))
+
+describe('something written that the agent did not get yet', () => {
+  /** A pane whose first turn is over, back at this prompt. */
+  async function back(kind: DetectedAgent['kind'] = 'gemini', start: () => Promise<void> | void = () => undefined) {
+    let turn = 0
+    const { manager, drafts } = setup(agent(kind, 'output'), () => (turn++ === 0 ? undefined : start()))
+    const { id } = await manager.create({ agent: kind, cols: 80, rows: 24 })
+    const pty = ptys[0]!
+    manager.write(id, 'one\r')
+    await flush()
+    pty.data('done\r\n> ')
+    await vi.waitUntil(() => manager.get(id)!.status.state === 'idle')
+    drafts.length = 0
+    return { manager, drafts, id, pty }
+  }
+
+  it.each([
+    ['sent', ['\r']],
+    ['deleted', ['\x7f', '\x7f', '\x7f']],
+    ['cancelled', ['\x03']]
+  ])('is known while the pane is idle, once, until it is %s', async (_, after) => {
+    const { manager, drafts, id, pty } = await back()
+    for (const key of 'two') {
+      manager.write(id, key)
+      pty.data(key)
+    }
+    expect([manager.get(id)!.status.state, manager.get(id)!.draft, drafts]).toEqual(['idle', true, [true]])
+    for (const key of after) manager.write(id, key)
+    await vi.waitUntil(() => manager.get(id)!.draft === false)
+    expect(drafts).toEqual([true, false])
+  })
+
+  it('is so also when it was sent and waits for its snapshot', async () => {
+    const gate = deferred()
+    const { manager, id, pty } = await back('gemini', () => gate.promise)
+    manager.write(id, 'two\r')
+    await flush()
+    expect([pty.write.mock.lastCall, manager.get(id)!.draft]).toEqual([['one\r'], true])
+    gate.resolve()
+    await vi.waitUntil(() => manager.get(id)!.draft === false)
+    expect(pty.write.mock.lastCall).toEqual(['two\r'])
+  })
+
+  it('is no click, no arrow key and no answer to a question', async () => {
+    const { manager, drafts, id, pty } = await back()
+    for (const data of ['\x1b[I', '\x1b[<0;10;10M', '\x1b[A']) manager.write(id, data)
+    pty.data('\r\nDo you want to proceed? (y/n) ')
+    await vi.waitUntil(() => manager.get(id)!.status.state === 'waiting')
+    manager.write(id, 'y')
+    expect([manager.get(id)!.draft ?? false, drafts]).toEqual([false, []])
+  })
+
+  it('is over when the prompt is back with nothing behind it, as after a key that ended a program', async () => {
+    const { manager, drafts, id, pty } = await back('shell')
+    manager.write(id, 'q')
+    expect(manager.get(id)!.draft).toBe(true)
+    pty.data('\r\nuser@host $ ')
+    await vi.waitUntil(() => manager.get(id)!.draft === false)
+    expect(drafts).toEqual([true, false])
+  })
+})
 
 describe('step names from terminal input', () => {
   it.each([

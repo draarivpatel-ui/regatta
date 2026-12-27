@@ -42,6 +42,8 @@ export class StatusTracker {
   private writing = false
   /** The cursor was at the agent's prompt when the screen was last read, and nothing there said that it is busy. */
   private atPrompt = false
+  /** The screen ended with a prompt and nothing behind it. */
+  private bare = false
   /** Text of the question currently shown, and of the last question the user answered. */
   private liveQuestion: string | null = null
   private answeredQuestion: string | null = null
@@ -106,6 +108,8 @@ export class StatusTracker {
     if (matchWorking(bottom)) this.atPrompt = false
     else if (touched < 0 || touched > ECHO_MS) this.atPrompt = PROMPT_LINE.test(filled.find((r) => r.row === cursorRow)?.text ?? '')
 
+    this.bare = looksLikeShellPrompt(this.agent, lastLine) || looksLikeAgentPrompt(this.agent, lastLine)
+
     // The lowest question on screen is live if the cursor sits on it, or if nobody answered it
     // and the agent has not started working again below it.
     for (let k = recent.length - 1; k >= 0; k--) {
@@ -139,6 +143,11 @@ export class StatusTracker {
       return this.set('idle', this.status.state === 'starting' ? 'at its prompt' : 'back at its prompt', 'output')
     }
     return null
+  }
+
+  /** The screen, as last read, ends with a prompt and nothing behind it. */
+  atBarePrompt(): boolean {
+    return this.bare
   }
 
   /** True once after output that only answered what the user typed, soon after a prompt or in a quiet pane. */
