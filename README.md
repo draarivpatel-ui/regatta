@@ -6,7 +6,7 @@ Regatta is a macOS desktop app I built with Electron, React, TypeScript, and `no
 
 ## Download and Try It
 
-* **Download macOS Release (v0.1.6 DMG & ZIP):** [https://github.com/draarivpatel-ui/regatta/releases/tag/v0.1.6](https://github.com/draarivpatel-ui/regatta/releases/tag/v0.1.6)
+* **Download macOS Release (v0.1.7 DMG & ZIP):** [https://github.com/draarivpatel-ui/regatta/releases/tag/v0.1.7](https://github.com/draarivpatel-ui/regatta/releases/tag/v0.1.7)
 * **Video Walkthrough:** [https://aariv.xyz/regatta/docs/demo-720p.mp4](https://aariv.xyz/regatta/docs/demo-720p.mp4)
 
 ### Opening the Downloaded App on macOS
@@ -48,7 +48,7 @@ So I built Regatta around two main ideas: a live multi-pane terminal grid that t
 
 ## Building and Running from Source
 
-You need macOS on Apple Silicon (Intel is untested), Node.js 22.12 or newer, and `git`.
+You need macOS on Apple Silicon (Intel is untested), Node.js 22 (22.22.2 or newer) or 24.15 or newer, and `git`.
 
 ```sh
 git clone https://github.com/draarivpatel-ui/regatta.git
@@ -65,7 +65,7 @@ Other scripts in `package.json`:
 npm test        # run unit tests with Vitest
 npm run check   # run TypeScript typecheck + unit tests
 npm run e2e     # build and run the Playwright Electron end-to-end test suite
-npm run dist    # package dist/Regatta-0.1.6-arm64.dmg and .zip via electron-builder
+npm run dist    # package dist/Regatta-0.1.7-arm64.dmg and .zip via electron-builder
 ```
 
 ## Repository Layout

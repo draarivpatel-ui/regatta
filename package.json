@@ -1,6 +1,6 @@
 {
   "name": "regatta",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "description": "Run many coding agents side by side in one desktop window.",
   "license": "MIT",
@@ -40,5 +40,26 @@
     "vite": "8.3.7",
     "vitest": "5.0.4",
     "zustand": "5.0.15"
+  },
+  "overrides": {
+    "app-builder-lib": {
+      "tar": "8.0.2",
+      "minimatch": "11.0.10",
+      "@electron/rebuild": {
+        "node-gyp": "13.2.0"
+      },
+      "@electron/asar": {
+        "minimatch": "3.1.5"
+      },
+      "dir-compare": {
+        "minimatch": "3.1.5"
+      },
+      "filelist": {
+        "minimatch": "5.1.9"
+      },
+      "glob": {
+        "minimatch": "3.1.5"
+      }
+    }
   }
 }

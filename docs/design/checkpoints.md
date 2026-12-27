@@ -9,7 +9,7 @@ branches. Redo puts the step's version back.
 A private shadow repository per workspace at `~/.regatta/checkpoints/<sha1(workspace path) first 12>/`, or in `checkpoints/` of
 the app data folder when `REGATTA_USER_DATA` names one.
 The path is the one the folder has on disk (`realpathSync.native`), so a project opened with other capitals has the same
-store. Up to 0.1.5 it got one for each spelling. Those stay where they are, and their steps can still be rolled back.
+store. Up to 0.1.6 it got one for each spelling. Those stay where they are, and their steps can still be rolled back.
 All commands run with `GIT_DIR=<shadow>/git`, `GIT_WORK_TREE=<session cwd>` and
 `GIT_INDEX_FILE=<shadow>/index`, so the project's `.git` is never read or written. The project's
 `.gitignore` rules still apply. `snapshot(label)` is `git add -A` then

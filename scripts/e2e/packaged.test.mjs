@@ -30,7 +30,7 @@ export default async function packaged() {
 
   await t.step('app:info version', async () => {
     const info = await win.evaluate(() => window.regatta.invoke('app:info'))
-    t.check('app:info reports version 0.1.6', info.version === '0.1.6', String(info.version))
+    t.check('app:info reports version 0.1.7', info.version === '0.1.7', String(info.version))
   })
 
   await t.step('bundled video resource', async () => {
