@@ -54,7 +54,10 @@ export function heatStatusText(heat: HeatState, now: number): string {
       if (heat.mode === 'handoff') return `Handing off \u00B7 ${heat.lanes.filter((lane) => lane.startedAt !== null).length} of ${n} attempts`
       return `Racing \u00B7 ${n} ${n === 1 ? 'lane' : 'lanes'}`
     case 'decided':
-      if (heat.mode === 'handoff') return `Decided \u00B7 ${heat.lanes.filter((lane) => lane.startedAt !== null).length} attempts`
+      if (heat.mode === 'handoff') {
+        const started = heat.lanes.filter((lane) => lane.startedAt !== null).length
+        return `Decided \u00B7 ${started} ${started === 1 ? 'attempt' : 'attempts'}`
+      }
       return `Decided \u00B7 ${n} ${n === 1 ? 'lane' : 'lanes'} \u00B7 ${formatElapsed(longestLaneMs(heat, now))}`
     case 'merged':
       return 'Merged'
