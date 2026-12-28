@@ -40,9 +40,10 @@ function claudeArgs(opts: TurnArgs): string[] {
 function codexArgs(opts: TurnArgs): string[] {
   const args = ['exec']
   if (opts.reasoning) args.push('-c', `model_reasoning_effort=${opts.reasoning}`)
-  if (opts.sessionId) args.push('resume', opts.sessionId)
   args.push('--json', '-s', opts.access === 'read' ? 'read-only' : 'workspace-write')
   if (opts.model) args.push('--model', opts.model)
+  // The sandbox belongs to exec. The resume subcommand does not accept -s.
+  if (opts.sessionId) args.push('resume', opts.sessionId)
   args.push(promptArg(withInstructions(opts.text, opts.instructions)))
   return args
 }

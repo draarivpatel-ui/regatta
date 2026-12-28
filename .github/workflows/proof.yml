@@ -1,0 +1,70 @@
+name: Agent compatibility
+on:
+  push:
+    branches: ['proof/**']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+      - run: rm .github/workflows/proof.yml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Typecheck combined heads
+        run: npm run typecheck
+      - name: Exercise both Codex versions with help only
+        if: always()
+        run: |
+          for version in 0.180.0 0.100.0; do
+            base=$(mktemp -d)
+            export HOME="$base" CODEX_HOME="$base/codex"
+            mkdir "$CODEX_HOME"
+            npm install --prefix "$base" --no-audit --no-fund "@openai/codex@$version"
+            export PATH="$base/node_modules/.bin:$PATH"
+            echo "Codex $version"
+            node --experimental-strip-types --input-type=module <<'NODE'
+          import {chatArgs} from './src/main/chat/args.ts'
+          import {spawnSync} from 'node:child_process'
+          for (const access of ['read', 'write']) {
+            const args = chatArgs('codex', {text:'explain', sessionId:'01912345-1111-7888-8000-111111111111', access, model:'example', reasoning:'high'})
+            const r = spawnSync('codex', [...args, '--help'], {cwd:process.env.HOME, encoding:'utf8'})
+            console.log(args, r.status, r.stderr, r.stdout?.slice(0,300))
+            if (r.status !== 0) process.exitCode = 1
+          }
+          NODE
+          done
+      - name: Run focused agent tests
+        if: always()
+        run: npm test -- src/main/chat/args.test.ts src/main/sessions.steps.test.ts src/main/sessions.limit.test.ts src/main/typed-text.test.ts src/main/relay-service.test.ts src/main/status/tracker.test.ts src/main/sessions.pty.test.ts
+      - name: Run the whole suite
+        if: always()
+        run: |
+          set -o pipefail
+          NO_COLOR=1 npm test 2>&1 | tee "$RUNNER_TEMP/all.log"
+      - name: Recheck failing files on the original tree
+        if: failure()
+        run: |
+          set -e
+          original=$(mktemp -d)
+          git archive 9e1aa5af81c6933a957abc9ff1dd574559e4d5fb | tar -x -C "$original"
+          ln -s "$PWD/node_modules" "$original/node_modules"
+          files=$(grep -oE '(src|test)/[^[:space:]]+\.test\.ts' "$RUNNER_TEMP/all.log" | sort -u | while read -r testfile; do
+            if grep -F "$testfile" "$RUNNER_TEMP/all.log" | grep -Eq 'FAIL |[1-9][0-9]* failed'; then echo "$testfile"; fi
+          done)
+          cd "$original"
+          if [ -n "$files" ]; then npm test -- $files; fi
+      - name: Check all new regressions fail on old production files
+        if: always()
+        run: |
+          git restore --source=9e1aa5af81c6933a957abc9ff1dd574559e4d5fb -- src/main/chat/args.ts src/main/sessions.ts src/main/typed-text.ts src/main/relay-service.ts src/main/status/tracker.ts
+          set +e
+          npm test -- src/main/chat/args.test.ts src/main/sessions.steps.test.ts src/main/sessions.limit.test.ts src/main/typed-text.test.ts src/main/sessions.pty.test.ts -t 'resum|multiline paste|sending text to an agent|keeps pasted breaks|a multiline broadcast' --reporter=verbose
+          test $? = 1

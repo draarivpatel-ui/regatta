@@ -10,7 +10,7 @@ the CLI's own session id so the next turn continues the same conversation.
 | Agent | Command |
 |---|---|
 | Claude Code | `claude -p <text> --output-format stream-json --verbose --include-partial-messages --permission-mode <plan or acceptEdits> [--resume <session id>] [--append-system-prompt <instructions>] [--model <model>]` |
-| Codex | first turn `codex exec --json -s <read-only or workspace-write> <text>`, later turns `codex exec resume <session id> --json <text>` with the same sandbox flag |
+| Codex | first turn `codex exec --json -s <read-only or workspace-write> <text>`, later turns `codex exec --json -s <read-only or workspace-write> resume <session id> <text>` |
 | Test agent | `node scripts/fake-agent.mjs --chat <text>` (prints a reply; with access `read` and a text containing "edit", it asks for write access instead) |
 
 - Access `read` means the agent may look but not change files: Claude `plan`, Codex `read-only`.

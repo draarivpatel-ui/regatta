@@ -83,7 +83,13 @@ describe('chatArgs', () => {
 
     it('resumes its own session with the same sandbox flag', () => {
       expect(chatArgs('codex', { text: 'more', access: 'write', sessionId: '0199abc' })).toEqual([
-        'exec', 'resume', '0199abc', '--json', '-s', 'workspace-write', 'more'
+        'exec', '--json', '-s', 'workspace-write', 'resume', '0199abc', 'more'
+      ])
+    })
+
+    it('keeps exec options before resume on a read only turn with a model', () => {
+      expect(chatArgs('codex', { text: '- explain', access: 'read', model: 'example', sessionId: '0199abc' })).toEqual([
+        'exec', '--json', '-s', 'read-only', '--model', 'example', 'resume', '0199abc', ' - explain'
       ])
     })
 
@@ -107,7 +113,7 @@ describe('chatArgs', () => {
 
     it('adds reasoning effort before resume on a resumed turn', () => {
       expect(chatArgs('codex', { text: 'more', access: 'write', sessionId: '0199abc', reasoning: 'max' })).toEqual([
-        'exec', '-c', 'model_reasoning_effort=max', 'resume', '0199abc', '--json', '-s', 'workspace-write', 'more'
+        'exec', '-c', 'model_reasoning_effort=max', '--json', '-s', 'workspace-write', 'resume', '0199abc', 'more'
       ])
     })
   })
