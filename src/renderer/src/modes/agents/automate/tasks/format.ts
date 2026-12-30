@@ -1,6 +1,6 @@
 // Small helpers for the Tasks view: its columns, status colors and assignee wording.
 
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import type { Teammate } from '@shared/chat'
 import type { AgentKind } from '@shared/types'
 import type { Task, TaskStatus } from '@shared/tasks'
@@ -47,7 +47,7 @@ export function leadOf(task: Task, teammates: Teammate[]): AgentKind | null {
 /** "Claude Code" for an agent, the name for a crew member, and a plain line when either is gone. */
 export function assigneeName(task: Task, teammates: Teammate[]): string {
   const assignee = task.assignee
-  if (assignee.kind === 'agent') return AGENTS[assignee.agent]?.name ?? assignee.agent
+  if (assignee.kind === 'agent') return agentDefinition(assignee.agent).name ?? assignee.agent
   const mate = teammates.find((t) => t.id === assignee.teammateId)
   return mate ? mate.name : 'A crew member that no longer exists'
 }

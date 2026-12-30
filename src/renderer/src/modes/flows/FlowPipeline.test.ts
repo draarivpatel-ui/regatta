@@ -4,12 +4,12 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import type { FlowRun, FlowStep, StepRun, StepStatus } from '@shared/flows'
 import type { AgentKind, DetectedAgent } from '@shared/types'
 import { StepCard } from './FlowPipeline'
 
-const detected: DetectedAgent[] = (['claude', 'codex', 'fake'] as AgentKind[]).map((kind) => ({ ...AGENTS[kind], installed: kind !== 'codex', path: '/bin/x', version: null }))
+const detected: DetectedAgent[] = (['claude', 'codex', 'fake'] as AgentKind[]).map((kind) => ({ ...agentDefinition(kind), installed: kind !== 'codex', path: '/bin/x', version: null }))
 
 function stepOf(partial: Partial<FlowStep> = {}): FlowStep {
   return { id: 's1', kind: 'agent', title: 'Plan it', agent: 'claude', prompt: 'plan', command: '', ...partial }

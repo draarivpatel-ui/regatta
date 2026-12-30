@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { Plus, ExternalLink, Trash2, Check, FolderOpen } from 'lucide-react'
 import type { AccountInfo } from '@shared/types'
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import { AgentBadge } from '../../../components/marks'
 import { Button, Popover, MenuItem, MenuDivider, MenuLabel } from '../../../components/ui'
 import { useAccounts } from '../../../store/accounts'
@@ -77,7 +77,7 @@ export function CliCard({ cli, accounts }: CliCardProps): React.JSX.Element {
     }
   }
 
-  const def = AGENTS[cli]
+  const def = agentDefinition(cli)
 
   return (
     <div className="mt-4 space-y-2">

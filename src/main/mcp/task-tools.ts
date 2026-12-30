@@ -1,6 +1,6 @@
 // MCP tools for tasks: list them and create one. A client may never start a task.
 
-import { AGENTS } from '../../shared/agents'
+import { AGENTS, isBuiltInAgentKind } from '../../shared/agents'
 import type { AgentKind } from '../../shared/types'
 import type { Task, TaskStatus } from '../../shared/tasks'
 import { TASK_STATUS_LABEL } from '../../shared/tasks'
@@ -95,7 +95,7 @@ export function taskTools(store: TaskStore): McpTool[] {
         const agent = args['agent']
         if (typeof title !== 'string' || !title.trim()) return { text: 'Give the task a title.', isError: true }
         if (typeof prompt !== 'string' || !prompt.trim()) return { text: 'Write what the task is for.', isError: true }
-        if (typeof agent !== 'string' || !AGENTS[agent as AgentKind]) {
+        if (typeof agent !== 'string' || !isBuiltInAgentKind(agent)) {
           return { text: `Pick an agent Regatta knows: ${Object.keys(AGENTS).join(', ')}.`, isError: true }
         }
         try {

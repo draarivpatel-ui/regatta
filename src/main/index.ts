@@ -6,6 +6,7 @@ import { readlinkSync, symlinkSync, unlinkSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { INVOKE_CHANNELS, type EventChannels, type InvokeChannels, type SendChannels } from '../shared/ipc'
 import type { DetectedAgent, SessionStatus } from '../shared/types'
+import { isCustomAgentKind } from '../shared/agents'
 import { detectAgents, oneAtATime } from './agents'
 import { cleanEnv, findOnPath, loadShellEnv, stripRepoRoutingFromProcess } from './env'
 import { listDir, readFile, writeFile } from './files'
@@ -221,6 +222,7 @@ else if (!isFirst) {
   const defaultRoot = process.env['REGATTA_CWD'] || app.getPath('home')
   if (process.env['REGATTA_CWD']) settings.setWorkspace(process.env['REGATTA_CWD'])
   const root = (): string => settings.root(defaultRoot)
+  const detectAll = (): Promise<DetectedAgent[]> => detectAgents(shellEnv, { includeFake: isTest, appPath: app.getAppPath(), customAgents: settings.customAgents() })
 
   // The theme is known already: without it a light window would open dark.
   handle('prefs:get', () => settings.prefs())
@@ -251,7 +253,7 @@ else if (!isFirst) {
   })
 
   shellEnv = await loadShellEnv()
-  agents = await detectAgents(shellEnv, { includeFake: isTest, appPath: app.getAppPath() })
+  agents = await detectAll()
 
   let sessions: SessionManager | null = null
   const hooks = new HookServer((id, event, payload) => sessions?.onHook(id, event, payload))
@@ -456,6 +458,17 @@ else if (!isFirst) {
     if (/^https?:\/\//.test(url)) await shell.openExternal(url)
   })
   handle('agents:list', () => agents)
+  handle('agents:saveCustom', async (draft) => {
+    settings.saveCustomAgent(draft)
+    agents = await detectAll()
+    return agents
+  })
+  handle('agents:removeCustom', async (id) => {
+    if (!isCustomAgentKind(id)) throw new Error('That is not a custom agent.')
+    settings.removeCustomAgent(id)
+    agents = await detectAll()
+    return agents
+  })
   handle(
     'agents:rescan',
     oneAtATime(async () => {
@@ -464,7 +477,7 @@ else if (!isFirst) {
       shellEnv = await loadShellEnv(shellEnv, () => {
         problem = 'Your login shell could not be read, so an agent you just installed can be missing here.'
       })
-      agents = await detectAgents(shellEnv, { includeFake: isTest, appPath: app.getAppPath() })
+      agents = await detectAll()
       return { agents, problem }
     })
   )

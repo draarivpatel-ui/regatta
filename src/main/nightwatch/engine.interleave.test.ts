@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AGENTS } from '../../shared/agents'
+import { agentDefinition } from '../../shared/agents'
 import type { CheckSpec } from '../../shared/heats'
 import type { NightTask, NightTaskRun } from '../../shared/nightwatch'
 import type { AgentKind } from '../../shared/types'
@@ -226,7 +226,7 @@ async function finishedNight(wt: string = temp('regatta-night-interleave-wt-')):
     dataDir: temp('regatta-night-interleave-data-'),
     root: () => repo,
     env: () => ENV,
-    agents: () => kinds.map((kind) => ({ ...AGENTS[kind], installed: true, path: `/usr/bin/${AGENTS[kind].command}`, version: '1' })),
+    agents: () => kinds.map((kind) => ({ ...agentDefinition(kind), installed: true, path: `/usr/bin/${agentDefinition(kind).command}`, version: '1' })),
     run: fakeRun,
     emit: () => undefined,
     keepAwake: () => undefined,
@@ -471,7 +471,7 @@ function startableNight(checks: CheckSpec[]): {
     dataDir,
     root: () => repo,
     env: () => ENV,
-    agents: () => kinds.map((kind) => ({ ...AGENTS[kind], installed: true, path: `/usr/bin/${AGENTS[kind].command}`, version: '1' })),
+    agents: () => kinds.map((kind) => ({ ...agentDefinition(kind), installed: true, path: `/usr/bin/${agentDefinition(kind).command}`, version: '1' })),
     run: (opts) => {
       runs.push(opts)
       return fakeRun(opts)

@@ -5,7 +5,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSyn
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { AGENTS } from '../../shared/agents'
+import { agentDefinition } from '../../shared/agents'
 import type { CheckSpec, GateResult, HeatState, LaneState } from '../../shared/heats'
 import type { AgentKind } from '../../shared/types'
 import { HeatEngine } from './engine'
@@ -54,7 +54,7 @@ async function race(repo: string, agent: Agent, checks: CheckSpec[] = DONE): Pro
   const engine = new HeatEngine({
     root: () => repo,
     env: () => ({ PATH: process.env['PATH'] ?? '/usr/bin:/bin' }),
-    agents: () => (['claude', 'codex'] as AgentKind[]).map((kind) => ({ ...AGENTS[kind], installed: true, path: '/usr/bin/true', version: '1' })),
+    agents: () => (['claude', 'codex'] as AgentKind[]).map((kind) => ({ ...agentDefinition(kind), installed: true, path: '/usr/bin/true', version: '1' })),
     run: (opts) => ({
       done: (async () => {
         const patch = opts.agent === 'claude' ? await agent(opts.cwd, opts) : undefined

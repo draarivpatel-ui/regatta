@@ -16,7 +16,7 @@ import {
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
-import { AGENTS } from '../../shared/agents'
+import { agentDefinition } from '../../shared/agents'
 import { suggestOrder } from '../../shared/heats'
 import type { CheckSpec, HeatState } from '../../shared/heats'
 import type { StartHeatOptions } from '../../shared/ipc'
@@ -71,7 +71,7 @@ function harness(plan: Attempt[], patch: Partial<HeatEngineDeps> = {}) {
     env: () => ENV,
     agents: () =>
       (['fake', 'claude', 'codex', 'gemini'] as AgentKind[]).map((kind) => ({
-        ...AGENTS[kind],
+        ...agentDefinition(kind),
         installed: true,
         path: 'unused-stub',
         version: 'test'

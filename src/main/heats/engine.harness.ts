@@ -5,7 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync,
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterAll, expect } from 'vitest'
-import { AGENTS } from '../../shared/agents'
+import { agentDefinition } from '../../shared/agents'
 import type { CheckSpec, GateResult, HeatState, LaneState } from '../../shared/heats'
 import type { StartHeatOptions } from '../../shared/ipc'
 import type { AgentKind, DetectedAgent } from '../../shared/types'
@@ -166,9 +166,9 @@ export function makeHarness(kinds: AgentKind[], plan: Plan, patch: Partial<HeatE
 /** Agents that look installed, with an executable to run. */
 export function detectedAgents(kinds: AgentKind[]): DetectedAgent[] {
   return kinds.map((kind) => ({
-    ...AGENTS[kind],
+    ...agentDefinition(kind),
     installed: true,
-    path: `/usr/bin/${AGENTS[kind].command}`,
+    path: `/usr/bin/${agentDefinition(kind).command}`,
     version: '1.0'
   }))
 }

@@ -1,5 +1,6 @@
 import type { EventChannels } from '@shared/ipc'
 import { create } from 'zustand'
+import { registerAgentDefinitions } from '@shared/agents'
 import type { AgentKind, DetectedAgent, SessionInfo, WorkspaceInfo } from '@shared/types'
 import { bridge } from '../lib/bridge'
 import { useAccounts } from './accounts'
@@ -163,6 +164,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
         bridge.invoke('workspace:get'),
         bridge.invoke('session:list')
       ])
+      registerAgentDefinitions(agents)
       // Panes can come and go while the list is on its way, and what the events say is newer.
       set((s) => {
         const listed = existing.filter((info) => !removed.has(info.id))
@@ -228,8 +230,12 @@ export const useSessions = create<SessionsState>((set, get) => ({
   },
 
   restartSession: async (id) => {
-    disposeTerminal(id)
-    await bridge.invoke('session:restart', id)
+    try {
+      await bridge.invoke('session:restart', id)
+      disposeTerminal(id)
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err) })
+    }
   },
 
   focus: (id) => {

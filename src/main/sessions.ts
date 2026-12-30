@@ -6,6 +6,7 @@ import { basename } from 'node:path'
 import { promisify } from 'node:util'
 import { spawn, type IPty } from '@lydell/node-pty'
 import { Terminal as HeadlessTerminal } from '@xterm/headless'
+import { isCustomAgentKind } from '../shared/agents'
 import type { EventChannels } from '../shared/ipc'
 import type { AgentKind, CreateSessionOptions, DetectedAgent, ForegroundProgram, LaunchSetOptions, LimitInfo, PaneNotice, SessionInfo, SessionState, SessionStatus, WorktreeInfo } from '../shared/types'
 import type { HookServer } from './hooks'
@@ -230,6 +231,7 @@ function stillScreen(session: Session): string {
 export class SessionManager {
   private disposed = false
   private sessions = new Map<string, Session>()
+  private readonly knownAgentNames = new Map<AgentKind, string>()
   private ticker: NodeJS.Timeout
   /** Told when the user types into a pane. The relay service uses it to cancel a scheduled resume. */
   onUserInput: ((id: string) => void) | null = null
@@ -259,6 +261,7 @@ export class SessionManager {
     if (this.disposed) throw new Error('Regatta is quitting, so no new pane was started.')
     const agent = this.deps.agents().find((a) => a.kind === opts.agent)
     if (!agent) throw new Error(`Unknown agent: ${opts.agent}`)
+    this.knownAgentNames.set(agent.kind, agent.name)
     if (!agent.installed || !agent.path) throw new Error(`${agent.name} is not installed (could not find "${agent.command}" on PATH)`)
 
     const id = randomUUID().slice(0, 8)
@@ -409,10 +412,10 @@ export class SessionManager {
   /**
    * Reads the screen for a usage limit message (see docs/design/phase4.md, Relay).
    * The limit is stored on the session, pushed to the renderer for the pane card and the
-   * inbox, and reported to the tracker. Shells are never asked about limits.
+   * inbox, and reported to the tracker. Shells and custom agents are never asked about limits.
    */
   private checkLimit(session: Session, screen: string): void {
-    if (session.info.agent === 'shell') return
+    if (session.info.agent === 'shell' || isCustomAgentKind(session.info.agent)) return
     const found = detectLimit(screen, Date.now())
     if (found) {
       // The user already acted on this message: it must not come back until it has scrolled away,
@@ -889,6 +892,12 @@ export class SessionManager {
     if (!s) throw new Error(`No session ${id}`)
     const opts = { ...s.opts, cwd: s.info.cwd, title: s.info.title, isolate: false, account: s.info.account }
     const brief = s.info.notice?.brief
+    const agent = this.deps.agents().find((a) => a.kind === s.info.agent)
+    if (!agent) {
+      const name = this.knownAgentNames.get(s.info.agent) ?? 'This agent'
+      throw new Error(`${name} is not in Settings anymore. The pane stays open as text.`)
+    }
+    if (!agent.installed || !agent.path) throw new Error(`${agent.name} is not installed (could not find "${agent.command}" on PATH)`)
     this.remove(id)
     const info = await this.create(opts)
     // The note stood right above the Restart button and holds text the person may still need.

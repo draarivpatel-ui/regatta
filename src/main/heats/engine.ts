@@ -2,7 +2,7 @@
 
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve, sep } from 'node:path'
-import { AGENTS } from '../../shared/agents'
+import { agentDefinition, isCustomAgentKind } from '../../shared/agents'
 import { decide, duplicateNames, evaluateGates } from '../../shared/heats'
 import type { CheckSpec, GateResult, HandoffHistory, HeatState, LaneState } from '../../shared/heats'
 import type { MergeResult, StartHeatOptions } from '../../shared/ipc'
@@ -254,6 +254,7 @@ export class HeatEngine {
       throw new Error(`Each check needs its own name. Used more than once: ${repeated.join(', ')}.`)
     }
 
+    if (agents.some((kind) => isCustomAgentKind(kind))) throw new Error('Custom agents cannot run heats or hand-offs yet.')
     const detected = new Map(this.deps.agents().map((agent) => [agent.kind, agent]))
     const missing = agents
       .filter((kind) => !detected.get(kind)?.installed)
@@ -1381,7 +1382,7 @@ function newLane(agent: AgentKind, index: number, all: AgentKind[]): LaneState {
 }
 
 function nameOf(kind: AgentKind): string {
-  return AGENTS[kind]?.name ?? kind
+  return agentDefinition(kind).name ?? kind
 }
 
 function timeLimitMs(minutes: number): number {

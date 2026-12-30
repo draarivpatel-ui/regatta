@@ -10,6 +10,7 @@
 //
 // Silence never counts as finished. A silent agent is "quiet" until something says otherwise.
 
+import { isCustomAgentKind } from '../../shared/agents'
 import type { AgentKind, SessionState, SessionStatus, SignalSource } from '../../shared/types'
 import { hasVisibleText } from './ansi'
 import { openDialog } from './dialogs'
@@ -53,6 +54,7 @@ export class StatusTracker {
   private readonly quietAfterMs: number
   private readonly submitWindowMs: number
   private readonly hookAuthorityMs: number
+  private readonly screenGuesses: boolean
 
   constructor(
     private readonly agent: AgentKind,
@@ -64,6 +66,7 @@ export class StatusTracker {
     this.submitWindowMs = opts.submitWindowMs ?? 30000
     this.hookAuthorityMs = opts.hookAuthorityMs ?? 10 * 60 * 1000
     this.status = { state: 'starting', since: this.now(), reason: 'launched', source: 'process' }
+    this.screenGuesses = !isCustomAgentKind(agent)
   }
 
   /** What it does as far as anybody can tell. Whatever protects files or work goes by this. */
@@ -99,7 +102,7 @@ export class StatusTracker {
 
   /** Raw output arrived. Only counts as activity. */
   onOutput(chunk: string): SessionStatus | null {
-    if (this.isFinal() || !hasVisibleText(chunk)) return null
+    if (this.isFinal() || (!hasVisibleText(chunk) && !chunk.includes('\x07'))) return null
     const t = this.now()
     this.lastOutputAt = t
     if (this.hookAuthority(t)) return null
@@ -140,6 +143,12 @@ export class StatusTracker {
     const lastLine = filled[filled.length - 1]?.text ?? ''
     this.bare = looksLikeShellPrompt(this.agent, lastLine) || looksLikeAgentPrompt(this.agent, lastLine)
     this.boxOpen = false
+    if (!this.screenGuesses) {
+      // A program Regatta does not know may use the same words and prompts for something else entirely.
+      // Output activity, the bell, time and the process exit are all its status may use.
+      this.bare = false
+      return null
+    }
 
     // A dialog can stay on screen for a moment after the answer. Once it is gone, the same words are a new question.
     const dialog = openDialog(

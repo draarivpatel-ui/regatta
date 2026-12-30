@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { lstat, readlink } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
-import { AGENTS } from '../../shared/agents'
+import { agentDefinition, isCustomAgentKind } from '../../shared/agents'
 import { MAX_STEPS, fillPrompt } from '../../shared/flows'
 import type { Flow, FlowRun, StepRun } from '../../shared/flows'
 import type { MergeResult } from '../../shared/ipc'
@@ -240,6 +240,9 @@ export class FlowEngine {
       if (step.kind === 'agent' && (step.agent === null || step.prompt.trim().length === 0)) {
         throw new Error('Every agent step needs an agent and a prompt.')
       }
+      if (step.kind === 'agent' && step.agent !== null && isCustomAgentKind(step.agent)) {
+        throw new Error('Custom agents cannot run flows yet.')
+      }
       if (step.kind === 'check' && step.command.trim().length === 0) {
         throw new Error('Every check step needs a command.')
       }
@@ -335,6 +338,7 @@ export class FlowEngine {
     const detected = new Map(this.deps.agents().map((agent) => [agent.kind, agent]))
     for (const step of flow.steps) {
       if (step.kind !== 'agent' || step.agent === null) continue
+      if (isCustomAgentKind(step.agent)) throw new Error('Custom agents cannot run flows yet.')
       const agent = detected.get(step.agent)
       if (!agent?.installed) throw new Error(`Not installed: ${nameOf(step.agent)}.`)
     }
@@ -1597,7 +1601,7 @@ function withSentence(output: string, sentence: string): string {
 }
 
 function nameOf(kind: AgentKind | null): string {
-  return (kind && AGENTS[kind]?.name) || 'That agent'
+  return (kind && agentDefinition(kind).name) || 'That agent'
 }
 
 function messageOf(err: unknown): string {

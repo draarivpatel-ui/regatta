@@ -1,7 +1,7 @@
 // One task row: what it is, who it is handed to, how its heat is going, and the actions its status allows.
 
 import { FolderOpen, Moon, Pencil, Play, Trash2, Check } from 'lucide-react'
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import type { HeatState } from '@shared/heats'
 import type { Teammate } from '@shared/chat'
 import type { Task } from '@shared/tasks'
@@ -55,8 +55,8 @@ export function TaskCard({ task, heat, teammates, now, busy, onRun, onOpen, onDo
           {assignee}
         </span>
         {task.backups.length > 0 && (
-          <span className="min-w-0 truncate text-muted" title={task.backups.map((kind) => AGENTS[kind]?.short ?? kind).join(', ')}>
-            + {task.backups.map((kind) => AGENTS[kind]?.short ?? kind).join(', ')}
+          <span className="min-w-0 truncate text-muted" title={task.backups.map((kind) => agentDefinition(kind).short ?? kind).join(', ')}>
+            + {task.backups.map((kind) => agentDefinition(kind).short ?? kind).join(', ')}
           </span>
         )}
       </div>

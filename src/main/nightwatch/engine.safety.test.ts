@@ -9,7 +9,7 @@ import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirS
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { AGENTS } from '../../shared/agents'
+import { agentDefinition } from '../../shared/agents'
 import type { CheckSpec } from '../../shared/heats'
 import type { NightState, NightTask, NightTaskRun } from '../../shared/nightwatch'
 import type { AgentKind, DetectedAgent } from '../../shared/types'
@@ -221,9 +221,9 @@ function makeHarness(kinds: AgentKind[], plan: Plan, options: HarnessOptions = {
 
 function detectedAgents(kinds: AgentKind[]): DetectedAgent[] {
   return kinds.map((kind) => ({
-    ...AGENTS[kind],
+    ...agentDefinition(kind),
     installed: true,
-    path: `/usr/bin/${AGENTS[kind].command}`,
+    path: `/usr/bin/${agentDefinition(kind).command}`,
     version: '1.0'
   }))
 }

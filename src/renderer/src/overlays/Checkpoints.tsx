@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronRight, RotateCcw, Undo2 } from 'lucide-react'
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import type { CheckpointStep, RollbackFile, RollbackResult } from '@shared/checkpoints'
 import { bridge } from '../lib/bridge'
 import { basename, cleanError } from '../lib/format'
@@ -110,7 +110,7 @@ function StepRow({
   const ask = useRef<HTMLButtonElement>(null)
   const planned = plan && !plan.refused ? planText(plan.files) : null
   // An agent this version does not know can be in the saved list.
-  const agent = AGENTS[step.agent]
+  const agent = agentDefinition(step.agent)
   const name = `checkpoint-label-${step.id}`
   return (
     <div role="listitem" data-testid="checkpoint-step" className="rounded-lg border border-line px-3 py-2.5">
@@ -395,7 +395,7 @@ export function CheckpointsPanel({ onClose }: { onClose: () => void }): React.JS
   }
 
   const undone = result && result.direction !== 'redo' ? steps.find((s) => s.id === result.stepId) : undefined
-  const subtitle = session ? `${AGENTS[session.agent].name} in ${basename(session.cwd)}` : cwd && basename(cwd)
+  const subtitle = session ? `${agentDefinition(session.agent).name} in ${basename(session.cwd)}` : cwd && basename(cwd)
 
   return (
     <SlideOver title="Checkpoints" subtitle={subtitle} onClose={onClose} testId="checkpoints-panel">

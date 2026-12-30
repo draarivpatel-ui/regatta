@@ -8,7 +8,7 @@ import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AGENTS } from '../../shared/agents'
+import { agentDefinition } from '../../shared/agents'
 import type { CheckSpec } from '../../shared/heats'
 import type { NightTask, NightTaskRun } from '../../shared/nightwatch'
 import type { AgentKind } from '../../shared/types'
@@ -232,7 +232,7 @@ function makeHarness(options: { layout?: Layout; behave?: Behave; prepare?: (roo
     dataDir,
     root: () => root,
     env: () => ENV,
-    agents: () => (['claude', 'codex'] as AgentKind[]).map((kind) => ({ ...AGENTS[kind], installed: true, path: `/usr/bin/${AGENTS[kind].command}`, version: '1.0' })),
+    agents: () => (['claude', 'codex'] as AgentKind[]).map((kind) => ({ ...agentDefinition(kind), installed: true, path: `/usr/bin/${agentDefinition(kind).command}`, version: '1.0' })),
     run: (opts) => fakeAgent(behave, seen, opts),
     emit: () => undefined,
     keepAwake: () => undefined,

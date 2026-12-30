@@ -28,7 +28,7 @@
 
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, writeSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
-import { AGENTS } from '../../shared/agents'
+import { agentDefinition, isCustomAgentKind } from '../../shared/agents'
 import { evaluateGates } from '../../shared/heats'
 import type { CheckResult, CheckSpec, GateResult, TestCounts } from '../../shared/heats'
 import type { MergeResult } from '../../shared/ipc'
@@ -675,9 +675,10 @@ export class NightWatch {
   private validateTask(task: Omit<NightTask, 'id' | 'createdAt'>): void {
     if (!task.prompt || !task.prompt.trim()) throw new Error('A task needs a prompt.')
     if (task.checks.length === 0) throw new Error('A task needs at least one check.')
+    if (isCustomAgentKind(task.agent)) throw new Error('Custom agents cannot run night tasks yet.')
     const detected = new Map(this.deps.agents().map((a) => [a.kind, a]))
     const agent = detected.get(task.agent)
-    if (!agent || !agent.installed) throw new Error(`${AGENTS[task.agent]?.name ?? task.agent} is not installed.`)
+    if (!agent || !agent.installed) throw new Error(`${agentDefinition(task.agent).name ?? task.agent} is not installed.`)
   }
 
   addTask(task: Omit<NightTask, 'id' | 'createdAt'>): NightState {
@@ -1770,7 +1771,7 @@ function clockText(ms: number): string {
 }
 
 function nameOf(kind: AgentKind): string {
-  return AGENTS[kind]?.name ?? kind
+  return agentDefinition(kind).name ?? kind
 }
 
 function messageOf(err: unknown): string {

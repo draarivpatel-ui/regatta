@@ -263,7 +263,7 @@ export function headlessArgs(agent: AgentKind, prompt: string, cwd: string, allo
       return ['--headless', prompt]
     }
     default: {
-      const agentNames: Record<AgentKind, string> = {
+      const agentNames: Partial<Record<AgentKind, string>> = {
         claude: 'Claude Code',
         codex: 'Codex',
         gemini: 'Gemini CLI',

@@ -1,6 +1,6 @@
 // Regatta's own marks: the app logo, agent monogram badges and the status chip.
 
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import type { AgentKind, SessionStatus } from '@shared/types'
 import { SquareTerminal } from 'lucide-react'
 import { STATE_COLOR, STATE_LABEL, ago } from '../lib/format'
@@ -24,7 +24,7 @@ export function Logo({ size = 22 }: { size?: number }): React.JSX.Element {
 }
 
 export function AgentBadge({ kind, size = 18 }: { kind: AgentKind; size?: number }): React.JSX.Element {
-  const def = AGENTS[kind]
+  const def = agentDefinition(kind)
   if (kind === 'shell') {
     return (
       <span className="inline-flex items-center justify-center text-muted" style={{ width: size, height: size }}>

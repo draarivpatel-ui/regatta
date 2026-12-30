@@ -27,6 +27,8 @@ import type {
   SimDevice,
   ThreadMessage,
   CreateSessionOptions,
+  CustomAgentDraft,
+  CustomAgentKind,
   DetectedAgent,
   ForegroundProgram,
   FileContent,
@@ -57,6 +59,8 @@ export interface InvokeChannels {
   'app:info': () => AppInfo
   'app:openExternal': (url: string) => void
   'agents:list': () => DetectedAgent[]
+  'agents:saveCustom': (draft: CustomAgentDraft) => DetectedAgent[]
+  'agents:removeCustom': (id: CustomAgentKind) => DetectedAgent[]
   /** `problem` says what kept the search from being complete. */
   'agents:rescan': () => { agents: DetectedAgent[]; problem: string | null }
   'session:create': (opts: CreateSessionOptions) => SessionInfo
@@ -338,6 +342,8 @@ export const INVOKE_CHANNELS = [
   'app:info',
   'app:openExternal',
   'agents:list',
+  'agents:saveCustom',
+  'agents:removeCustom',
   'agents:rescan',
   'session:create',
   'session:list',

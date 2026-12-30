@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { BellRing, Forward, X } from 'lucide-react'
-import { AGENTS } from '@shared/agents'
+import { agentDefinition, isCustomAgentKind } from '@shared/agents'
 import { formatResetTime } from '@shared/reset-time'
 import type { SessionInfo } from '@shared/types'
 import { useSessions } from '../../store/sessions'
@@ -34,10 +34,10 @@ export function RelayCard({ session }: { session: SessionInfo }): React.JSX.Elem
   }, [menuOpen])
   if (!limit) return null
   const { id, agent } = session
-  const name = AGENTS[agent].name
+  const name = agentDefinition(agent).name
   const resetsAt = limit.resetsAt
   const resetsLabel = resetsAt !== null ? formatResetTime(resetsAt) : null
-  const choices = agents.filter((a) => a.installed && a.kind !== 'shell')
+  const choices = agents.filter((a) => a.installed && a.kind !== 'shell' && !isCustomAgentKind(a.kind))
 
   return (
     <div

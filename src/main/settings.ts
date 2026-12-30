@@ -1,20 +1,65 @@
 // Small JSON settings file in the app's user data folder.
 
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
-import type { Prefs, WorkspaceInfo } from '../shared/types'
+import { isCustomAgentKind } from '../shared/agents'
+import type { CustomAgentConfig, CustomAgentDraft, Prefs, WorkspaceInfo } from '../shared/types'
 import { writeFileAtomic } from './atomic'
 
 interface StoredSettings {
   workspaceRoot: string | null
   recent: string[]
   prefs: Prefs
+  customAgents: CustomAgentConfig[]
 }
 
 export const DEFAULT_PREFS: Prefs = { notifications: true, quietAfterSec: 8, confirmClosePane: false, theme: 'harbor', accent: null, labs: { video: false, board: false, anywhere: false }, welcomeSeen: false }
 
+
+function sanitizeCustomAgent(raw: unknown): CustomAgentConfig | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const r = raw as Record<string, unknown>
+  if (typeof r['id'] !== 'string' || !isCustomAgentKind(r['id'])) return null
+  if (typeof r['name'] !== 'string' || typeof r['command'] !== 'string' || !Array.isArray(r['args'])) return null
+  const name = r['name'].trim()
+  const command = r['command'].trim()
+  const args = r['args'].filter((arg): arg is string => typeof arg === 'string')
+  if (!name || name.length > 60 || !command || command.length > 500 || args.length !== r['args'].length || args.length > 32 || args.some((arg) => arg.length > 1000)) return null
+  return { id: r['id'], name, command, args: [...args] }
+}
+
+function sanitizeCustomAgents(raw: unknown): CustomAgentConfig[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: CustomAgentConfig[] = []
+  for (const entry of raw) {
+    const agent = sanitizeCustomAgent(entry)
+    if (agent && !seen.has(agent.id)) {
+      seen.add(agent.id)
+      out.push(agent)
+    }
+  }
+  return out
+}
+
+function validDraft(draft: CustomAgentDraft): { name: string; command: string; args: string[] } {
+  if (typeof draft !== 'object' || draft === null) throw new Error('Give the agent a name.')
+  if (draft.id !== undefined && !isCustomAgentKind(draft.id)) throw new Error('That is not a custom agent.')
+  const name = typeof draft.name === 'string' ? draft.name.trim() : ''
+  const command = typeof draft.command === 'string' ? draft.command.trim() : ''
+  if (!name) throw new Error('Give the agent a name.')
+  if (name.length > 60) throw new Error('Keep the name under 60 characters.')
+  if (!command) throw new Error('Give the command to start.')
+  if (command.length > 500) throw new Error('Keep the command under 500 characters.')
+  if (!Array.isArray(draft.args) || draft.args.some((arg) => typeof arg !== 'string')) throw new Error('Arguments must be text.')
+  if (draft.args.length > 32) throw new Error('Use at most 32 arguments.')
+  if (draft.args.some((arg) => arg.length > 1000)) throw new Error('Keep every argument under 1000 characters.')
+  return { name, command, args: [...draft.args] }
+}
+
 export class SettingsStore {
-  private data: StoredSettings = { workspaceRoot: null, recent: [], prefs: { ...DEFAULT_PREFS } }
+  private data: StoredSettings = { workspaceRoot: null, recent: [], prefs: { ...DEFAULT_PREFS }, customAgents: [] }
   private readonly file: string
   /** The folder the window shows as its project. It stays that also when the folder is not there any more. */
   private opened: string | null = null
@@ -28,7 +73,7 @@ export class SettingsStore {
     try {
       if (existsSync(this.file)) {
         const stored = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<StoredSettings>
-        this.data = { ...this.data, ...stored, prefs: { ...DEFAULT_PREFS, ...stored.prefs } }
+        this.data = { ...this.data, ...stored, prefs: { ...DEFAULT_PREFS, ...stored.prefs }, customAgents: sanitizeCustomAgents(stored.customAgents) }
       }
     } catch {
       // A broken settings file falls back to defaults.
@@ -65,6 +110,33 @@ export class SettingsStore {
 
   prefs(): Prefs {
     return this.data.prefs
+  }
+
+
+  customAgents(): CustomAgentConfig[] {
+    return this.data.customAgents.map((agent) => ({ ...agent, args: [...agent.args] }))
+  }
+
+  saveCustomAgent(draft: CustomAgentDraft): CustomAgentConfig[] {
+    const clean = validDraft(draft)
+    const agents = this.customAgents()
+    if (draft.id !== undefined) {
+      const index = agents.findIndex((agent) => agent.id === draft.id)
+      if (index === -1) throw new Error('That agent is not in Settings anymore.')
+      agents[index] = { ...clean, id: draft.id }
+    } else {
+      let id = `custom:${randomBytes(8).toString('hex')}` as CustomAgentConfig['id']
+      while (agents.some((agent) => agent.id === id)) id = `custom:${randomBytes(8).toString('hex')}` as CustomAgentConfig['id']
+      agents.push({ ...clean, id })
+    }
+    this.save({ ...this.data, customAgents: agents })
+    return this.customAgents()
+  }
+
+  removeCustomAgent(id: CustomAgentConfig['id']): CustomAgentConfig[] {
+    if (!this.data.customAgents.some((agent) => agent.id === id)) throw new Error('That agent is not in Settings anymore.')
+    this.save({ ...this.data, customAgents: this.data.customAgents.filter((agent) => agent.id !== id) })
+    return this.customAgents()
   }
 
   setPrefs(patch: Partial<Prefs>): Prefs {
