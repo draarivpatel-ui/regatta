@@ -579,7 +579,13 @@ function sameDiskEntry(root: string, first: string, second: string): boolean {
   try {
     const a = lstatSync(join(root, ...first.split('/')), { throwIfNoEntry: false })
     const b = lstatSync(join(root, ...second.split('/')), { throwIfNoEntry: false })
-    return !!a && !!b && a.dev === b.dev && a.ino === b.ino
+    if (!a || !b || a.dev !== b.dev || a.ino !== b.ino) return false
+    if (a.isDirectory() || a.nlink === 1) return true
+    // Two hard links are two names of one file. A disk that takes both spellings for one name lists only one of them.
+    const [folder, other] = [dirname(first), dirname(second)]
+    if (folder !== other && !sameDiskEntry(root, folder, other)) return false
+    const names = readdirSync(join(root, ...folder.split('/')))
+    return basename(first) === basename(second) || !(names.includes(basename(first)) && names.includes(basename(second)))
   } catch {
     return false
   }

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -244,6 +244,32 @@ describe('rollback on a disk that folds Unicode spellings', () => {
     expect((await c.redo(id)).verified).toBe(true)
     expect(read(cwd, NFC_FILE)).toBe('nfc-after')
     expect(existsSync(join(cwd, NFD_FILE))).toBe(false)
+  })
+
+  it('takes back a hard link whose name differs only in its Unicode form', async () => {
+    const { c, cwd } = setup({ [NFC_FILE]: 'text' })
+    if (aliases(cwd, NFC_FILE)) return
+    await c.stepStart('pane-link', 'fake', cwd, 'link')
+    linkSync(join(cwd, NFC_FILE), join(cwd, NFD_FILE))
+    await c.stepEnd('pane-link')
+    const id = c.list('pane-link')[0]!.id
+
+    expect((await c.rollback(id)).verified).toBe(true)
+    expect(readdirSync(cwd)).toEqual([NFC_FILE])
+    expect(read(cwd, NFC_FILE)).toBe('text')
+  })
+
+  it('keeps a file with a second hard link whose spelling changed', async () => {
+    const { c, cwd, base } = setup({ [NFC_FILE]: 'before' })
+    if (!aliases(cwd, NFC_FILE)) return
+    linkSync(join(cwd, NFC_FILE), join(base, 'second-link'))
+    await c.stepStart('pane-linked', 'fake', cwd, 'linked')
+    renameSync(join(cwd, NFC_FILE), join(cwd, NFD_FILE))
+    await c.stepEnd('pane-linked')
+    const id = c.list('pane-linked')[0]!.id
+
+    expect((await c.rollback(id)).verified).toBe(true)
+    expect(read(cwd, NFC_FILE)).toBe('before')
   })
 
   it('does not remove either spelling from an old store whose snapshot holds both', async () => {
