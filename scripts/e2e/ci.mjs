@@ -32,6 +32,7 @@ export const SECONDS = {
   'handover-note': 10,
   heats: 9,
   inbox: 9,
+  'isolated-setup': 14,
   mcp: 9,
   memory: 4,
   night: 48,

@@ -2,7 +2,8 @@
 
 import { execFile as execFileCb } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { basename } from 'node:path'
+import { lstatSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { spawn, type IPty } from '@lydell/node-pty'
 import { Terminal as HeadlessTerminal } from '@xterm/headless'
@@ -10,6 +11,8 @@ import { isCustomAgentKind } from '../shared/agents'
 import type { EventChannels } from '../shared/ipc'
 import type { AgentKind, CreateSessionOptions, DetectedAgent, ForegroundProgram, LaunchSetOptions, LimitInfo, PaneNotice, SessionInfo, SessionState, SessionStatus, WorktreeInfo } from '../shared/types'
 import type { HookServer } from './hooks'
+import { runShell, tail } from './heats/checks'
+import { ModulesSupply } from './heats/modules-supply'
 import { detectLimit, formatResetTime } from './relay'
 import { readRows } from './status/rows'
 import { StatusTracker } from './status/tracker'
@@ -91,6 +94,16 @@ interface Asked {
   screen: string
 }
 
+interface PanePreparation {
+  root: string
+  worktree: string
+  branch: string | null
+  /** True once the folder is ready, so that Restart does not prepare it again. */
+  done: boolean
+  /** What was typed before the agent could take it. Restart takes it along. */
+  held: [data: string, fromUser: boolean, control?: WriteControl][]
+}
+
 interface Session {
   info: SessionInfo
   opts: CreateSessionOptions
@@ -152,6 +165,14 @@ interface Session {
   epoch: number
   /** The limit message the user acted on, so it must not come back while it stays on screen. */
   limitHandled: LimitInfo | null
+  preparation:
+    | (PanePreparation & {
+        abort: AbortController
+        stopRequested: boolean
+        /** Resolves once the setup command and everything it started has ended. */
+        ended: Promise<void>
+      })
+    | null
 }
 
 /** How far apart two readings of one counted down reset time ("in 2h 10m", then "in 2h 9m") can be. */
@@ -190,6 +211,8 @@ export interface SessionDeps {
   stepCeilingMs?: number
   /** Creates an isolated worktree for a new session. */
   createWorktree: (name: string, root: string) => Promise<WorktreeInfo>
+  /** The setup command typed for this project on this machine, or an empty string. */
+  projectSetup?: (root: string) => string
   /** Sign-ins: the effective account for a new pane and the environment that selects it. */
   accounts?: {
     resolve: (agent: AgentKind, account: string | null) => string | null
@@ -257,7 +280,7 @@ export class SessionManager {
     return this.sessions.get(id)?.info
   }
 
-  async create(opts: CreateSessionOptions, project?: string): Promise<SessionInfo> {
+  async create(opts: CreateSessionOptions, project?: string, restartPreparation: PanePreparation | null = null): Promise<SessionInfo> {
     if (this.disposed) throw new Error('Regatta is quitting, so no new pane was started.')
     const agent = this.deps.agents().find((a) => a.kind === opts.agent)
     if (!agent) throw new Error(`Unknown agent: ${opts.agent}`)
@@ -269,10 +292,12 @@ export class SessionManager {
     const root = opts.cwd && !opts.isolate ? opts.cwd : (project ?? this.deps.workspaceRoot())
     let cwd = opts.cwd || root
     let worktree: WorktreeInfo | null = null
+    let preparation = restartPreparation
     if (opts.isolate) {
       worktree = await this.deps.createWorktree(`${agent.short}-${id}`, root)
       if (this.disposed) throw new Error(`Regatta is quitting, so no new pane was started. Its worktree was kept at ${worktree.path}.`)
       cwd = worktree.cwd
+      preparation = { root, worktree: worktree.path, branch: worktree.branch, done: false, held: [] }
     }
     const info: SessionInfo = {
       id,
@@ -286,8 +311,8 @@ export class SessionManager {
       status: { state: 'starting', since: Date.now(), reason: 'launched', source: 'process' },
       exitCode: null,
       signals: agent.signals,
-      worktree: worktree?.path ?? null,
-      branch: worktree?.branch ?? null,
+      worktree: worktree?.path ?? preparation?.worktree ?? null,
+      branch: worktree?.branch ?? preparation?.branch ?? null,
       limit: null,
       transcriptPath: null,
       account: this.deps.accounts?.resolve(agent.kind, opts.account ?? null) ?? null
@@ -326,7 +351,14 @@ export class SessionManager {
       opening: null,
       late: null,
       epoch: 0,
-      limitHandled: null
+      limitHandled: null,
+      preparation: preparation && { ...preparation, abort: new AbortController(), stopRequested: false, ended: Promise.resolve() }
+    }
+    if (session.preparation && !session.preparation.done) {
+      this.sessions.set(id, session)
+      this.deps.emit('session:created', info)
+      session.preparation.ended = this.prepareAndLaunch(session, agent)
+      return info
     }
     try {
       this.launch(session, agent)
@@ -339,6 +371,85 @@ export class SessionManager {
     this.deps.emit('session:created', info)
     if (info.agent !== 'shell') this.deps.steps?.prepare?.(info.id, info.cwd)
     return info
+  }
+
+  private async prepareAndLaunch(session: Session, agent: DetectedAgent): Promise<void> {
+    const preparation = session.preparation
+    if (!preparation) return
+    const active = (): boolean => this.sessions.get(session.info.id) === session && !this.disposed
+    try {
+      const command = (this.deps.projectSetup?.(preparation.root) ?? '').trim()
+      if (command) {
+        const result = await runShell(command, {
+          cwd: session.info.cwd,
+          env: this.deps.env(),
+          signal: preparation.abort.signal,
+          onOutput: (chunk) => {
+            if (active()) this.appendOutput(session, chunk.replace(/(?<!\r)\n/g, '\r\n'), false)
+          }
+        })
+        if (!active() || result.cancelled) {
+          if (active() && preparation.stopRequested) this.failBeforeAgent(session, null, null)
+          return
+        }
+        if (result.stuck) {
+          this.failBeforeAgent(session, null, 'The setup command left programs running that could not be stopped.')
+          return
+        }
+        if (result.timedOut) {
+          this.failBeforeAgent(session, null, 'Setup failed: it took too long and was stopped.')
+          return
+        }
+        if (result.code !== 0) {
+          this.failBeforeAgent(session, result.code, `Setup failed: ${tail(result.output, 1) || `exit code ${result.code}`}`)
+          return
+        }
+      } else if (!lstatSync(join(session.info.cwd, 'node_modules'), { throwIfNoEntry: false })) {
+        const supply = new ModulesSupply(preparation.root, dirname(resolve(preparation.worktree)), preparation.abort.signal)
+        let note: string | null = null
+        try {
+          note = (await supply.provide(session.info.cwd)).note
+        } finally {
+          await supply.close()
+        }
+        if (!active()) return
+        if (note) this.appendOutput(session, `\x1b[2m${note}\x1b[0m\r\n`, false)
+      }
+      if (!active() || preparation.abort.signal.aborted) {
+        if (active() && preparation.stopRequested) this.failBeforeAgent(session, null, null)
+        return
+      }
+      preparation.done = true
+      // The agent starts only now: how long the setup took says nothing about it.
+      session.tracker = new StatusTracker(agent.kind, agent.signals, { quietAfterMs: this.deps.quietAfterSec() * 1000 })
+      try {
+        this.launch(session, agent)
+      } catch (err) {
+        this.failBeforeAgent(session, null, err instanceof Error ? err.message : String(err))
+        return
+      }
+      if (!active()) {
+        session.pty?.kill()
+        return
+      }
+      if (session.info.agent !== 'shell') this.deps.steps?.prepare?.(session.info.id, session.info.cwd)
+      for (const typed of preparation.held.splice(0)) this.write(session.info.id, ...typed)
+    } catch (err) {
+      if (!active() || preparation.abort.signal.aborted) {
+        if (active() && preparation.stopRequested) this.failBeforeAgent(session, null, null)
+        return
+      }
+      this.failBeforeAgent(session, null, err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  private failBeforeAgent(session: Session, code: number | null, message: string | null): void {
+    if (message !== null) this.appendOutput(session, `\r\n${message}\r\n`, false)
+    this.flush(session)
+    session.info.exitCode = code
+    this.applyStatus(session, session.tracker.onExit(code))
+    this.deps.emit('session:exit', { id: session.info.id, exitCode: code })
+    this.onSessionExit?.(session.info.id)
   }
 
   private launch(session: Session, agent: DetectedAgent): void {
@@ -377,6 +488,10 @@ export class SessionManager {
 
   private onData(session: Session, data: string): void {
     this.applyStatus(session, session.tracker.onOutput(data))
+    this.appendOutput(session, data, true)
+  }
+
+  private appendOutput(session: Session, data: string, analyze: boolean): void {
     session.chunks.push(data)
     session.chunkBytes += data.length
     session.outputEnd += data.length
@@ -384,7 +499,7 @@ export class SessionManager {
       session.chunkBytes -= session.chunks.shift()!.length
     }
     session.screen.write(data)
-    if (!session.screenTimer) {
+    if (analyze && !session.screenTimer) {
       session.screenTimer = setTimeout(() => {
         session.screenTimer = null
         // The empty write resolves only after every earlier chunk is parsed, so we read the final screen.
@@ -743,6 +858,11 @@ export class SessionManager {
 
   write(id: string, data: string, fromUser = true, control?: WriteControl): void {
     const s = this.sessions.get(id)
+    if (s?.preparation && !s.preparation.done && s.info.status.state === 'starting') {
+      if (data.includes('\x03')) this.kill(id)
+      else if (!isTerminalReport(data)) s.preparation.held.push([data, fromUser, control])
+      return
+    }
     if (!s?.pty) return
     // An Enter in one piece with a Ctrl-C waits like any other, before it or after it.
     if (data.length > 1 && data.includes('\x03') && /[\r\n]/.test(data)) {
@@ -836,7 +956,7 @@ export class SessionManager {
     let sent = 0
     for (const id of ids) {
       const s = this.sessions.get(id)
-      if (!s?.pty) continue
+      if (!s?.pty && s?.info.status.state !== 'starting') continue
       this.paste(id, text)
       setTimeout(() => this.write(id, '\r'), enterDelay(text))
       sent++
@@ -845,7 +965,10 @@ export class SessionManager {
   }
 
   kill(id: string): void {
-    this.sessions.get(id)?.pty?.kill()
+    const s = this.sessions.get(id)
+    if (s?.preparation) s.preparation.stopRequested = true
+    s?.preparation?.abort.abort()
+    s?.pty?.kill()
   }
 
   /**
@@ -874,6 +997,7 @@ export class SessionManager {
   remove(id: string): void {
     const s = this.sessions.get(id)
     if (!s) return
+    s.preparation?.abort.abort()
     s.pty?.kill()
     this.cancelQueued(s)
     void this.endStep(s)
@@ -890,7 +1014,14 @@ export class SessionManager {
   async restart(id: string): Promise<SessionInfo> {
     const s = this.sessions.get(id)
     if (!s) throw new Error(`No session ${id}`)
+    // Two setups must not work in one folder. The pane stays until the old one has ended.
+    if (s.preparation && !s.preparation.done) {
+      s.preparation.abort.abort()
+      await s.preparation.ended
+      if (this.sessions.get(id) !== s) throw new Error(`No session ${id}`)
+    }
     const opts = { ...s.opts, cwd: s.info.cwd, title: s.info.title, isolate: false, account: s.info.account }
+    const preparation = s.preparation && { ...s.preparation }
     const brief = s.info.notice?.brief
     const agent = this.deps.agents().find((a) => a.kind === s.info.agent)
     if (!agent) {
@@ -899,7 +1030,7 @@ export class SessionManager {
     }
     if (!agent.installed || !agent.path) throw new Error(`${agent.name} is not installed (could not find "${agent.command}" on PATH)`)
     this.remove(id)
-    const info = await this.create(opts)
+    const info = await this.create(opts, undefined, preparation)
     // The note stood right above the Restart button and holds text the person may still need.
     if (brief !== undefined) this.notify(info.id, { text: 'The handover brief from before the restart.', brief })
     return info
@@ -973,6 +1104,7 @@ export class SessionManager {
 
   private tickAll(): void {
     for (const s of this.sessions.values()) {
+      if (s.preparation && !s.preparation.done) continue
       this.applyStatus(s, s.tracker.tick())
       // Taken for no answer. An open step would hold up the roll backs in this folder, and take in what the user changes.
       if (s.asked && !s.draining && s.tracker.stillAsks()) void this.endStep(s)

@@ -125,6 +125,8 @@ export interface ShellOptions {
   signal?: AbortSignal
   /** Shutdown timings, for tests. */
   supervise?: SuperviseOptions
+  /** Every output chunk as it arrives, for a caller that shows the command live. */
+  onOutput?: (chunk: string) => void
 }
 
 /**
@@ -151,6 +153,7 @@ export function runShell(command: string, opts: ShellOptions): Promise<ShellResu
     const collect = (chunk: string): void => {
       output += chunk
       if (output.length > MAX_OUTPUT_CHARS) output = output.slice(output.length - MAX_OUTPUT_CHARS)
+      opts.onOutput?.(chunk)
     }
     // Decoded by the stream, which keeps a letter whole when its bytes arrive in two chunks.
     child.stdout?.setEncoding('utf8')

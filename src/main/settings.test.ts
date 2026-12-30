@@ -1,6 +1,6 @@
 // Which folder is the project when the one that was opened is not there.
 
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -66,4 +66,14 @@ it('lets unattended work run in the home folder when no project was ever opened'
   rmSync(join(dir, 'regatta-settings.json'))
   expect(existsSync(home)).toBe(true)
   expect(new SettingsStore(dir).root(home, true)).toBe(home)
+})
+
+it('keeps per-project setup commands when other preferences change', () => {
+  const file = join(dir, 'regatta-settings.json')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(file, JSON.stringify({ workspaceRoot: project, recent: [], prefs: { projectSetupCommands: { [project]: 'npm install' } } }))
+  const settings = new SettingsStore(dir)
+  expect(settings.prefs().projectSetupCommands?.[project]).toBe('npm install')
+  settings.setPrefs({ quietAfterSec: 9 })
+  expect(new SettingsStore(dir).prefs().projectSetupCommands?.[project]).toBe('npm install')
 })
