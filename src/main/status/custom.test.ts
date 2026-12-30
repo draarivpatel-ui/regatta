@@ -32,3 +32,13 @@ it('counts the terminal bell as output without turning it into a guess', () => {
   now = 4000
   expect(tracker.tick()?.state).toBe('quiet')
 })
+
+it('leaves a quiet built-in agent quiet when only the bell rings', () => {
+  let now = 0
+  const tracker = new StatusTracker('codex', 'output', { now: () => now, quietAfterMs: 1000 })
+  tracker.onInput('do work\r')
+  now = 2000
+  expect(tracker.tick()?.state).toBe('quiet')
+  expect(tracker.onOutput('\x07')).toBe(null)
+  expect(tracker.get().state).toBe('quiet')
+})

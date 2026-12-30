@@ -102,7 +102,9 @@ export class StatusTracker {
 
   /** Raw output arrived. Only counts as activity. */
   onOutput(chunk: string): SessionStatus | null {
-    if (this.isFinal() || (!hasVisibleText(chunk) && !chunk.includes('\x07'))) return null
+    // For a program Regatta does not know, the bell alone is a sign of life too.
+    const rang = !this.screenGuesses && chunk.includes('\x07')
+    if (this.isFinal() || (!hasVisibleText(chunk) && !rang)) return null
     const t = this.now()
     this.lastOutputAt = t
     if (this.hookAuthority(t)) return null

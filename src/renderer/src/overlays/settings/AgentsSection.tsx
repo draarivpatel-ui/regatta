@@ -144,7 +144,7 @@ export function AgentsSection(): React.JSX.Element {
                 <input data-testid="settings-custom-command" value={draft.command} onChange={(e) => setDraft({ ...draft, command: e.target.value })} className={`${INPUT} mt-1.5 w-full font-mono text-[12px]`} />
               </label>
             </div>
-            <label className="block text-[12.5px] font-medium">Arguments
+            <label className="block text-[12.5px] font-medium">Arguments, one per line
               <textarea data-testid="settings-custom-args" value={draft.argsText} onChange={(e) => setDraft({ ...draft, argsText: e.target.value })} rows={3} className={`${INPUT} mt-1.5 h-auto w-full resize-none py-2 font-mono text-[12px]`} />
             </label>
             {customError && <p role="alert" data-testid="settings-custom-error" className="text-[12px] text-st-failed">{customError}</p>}
