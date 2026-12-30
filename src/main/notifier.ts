@@ -2,7 +2,7 @@
 
 import { Notification } from 'electron'
 import type { SessionInfo, SessionState, SessionStatus } from '../shared/types'
-import { AGENTS } from '../shared/agents'
+import { agentDefinition } from '../shared/agents'
 
 export interface NotifierDeps {
   prefs: () => { notifications: boolean }
@@ -45,7 +45,7 @@ export class Notifier {
     const session = this.deps.session(id)
     if (!session) return
 
-    const agentDef = AGENTS[session.agent]
+    const agentDef = agentDefinition(session.agent)
     const agentName = agentDef?.name ?? session.agent
     const folderName = session.cwd.split('/').pop() ?? session.cwd
 

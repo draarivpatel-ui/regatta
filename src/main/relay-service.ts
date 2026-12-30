@@ -1,7 +1,7 @@
 // Relay actions on live sessions: resume at reset, or continue now in another agent.
 
 import { execFile } from 'node:child_process'
-import { AGENTS } from '../shared/agents'
+import { agentDefinition, isCustomAgentKind } from '../shared/agents'
 import type { AgentKind, LimitInfo, SessionInfo } from '../shared/types'
 import type { SessionManager } from './sessions'
 import { withoutRepoRouting } from './env'
@@ -170,13 +170,14 @@ export class RelayService {
    */
   async continueIn(sessionId: string, agent: AgentKind): Promise<SessionInfo> {
     if (agent === 'shell') throw new Error('Pick an agent, not the Terminal')
+    if (isCustomAgentKind(agent)) throw new Error('Custom agents cannot take over a limit yet.')
     const from = this.deps.sessions.get(sessionId)
     if (!from) throw new Error(`No session ${sessionId}`)
     // The handoff has started: nothing the old plan had waiting may write into this pane after now.
     this.cancelPlan(sessionId)
     const [gitStatus, diffStat] = await Promise.all([this.git(['status', '--short'], from.cwd), this.git(['diff', '--stat'], from.cwd)])
     const brief = buildBrief({
-      agentName: AGENTS[from.agent].name,
+      agentName: agentDefinition(from.agent).name,
       lastPrompt: this.deps.sessions.lastPrompt(sessionId),
       gitStatus,
       diffStat,
@@ -237,7 +238,7 @@ export class RelayService {
       const info = this.deps.sessions.get(id)
       if (!info || this.handovers.get(id) !== handover) return
       const { agent, status } = info
-      const { name } = AGENTS[agent]
+      const { name } = agentDefinition(agent)
       const now = Date.now()
       openSince = this.deps.sessions.pasteReady(id) && this.boxOpen(info) ? (openSince ?? now) : null
       if (ended(info)) this.offerBrief(id, handover, `${name} ended before it got the handover brief.`)
@@ -274,7 +275,7 @@ export class RelayService {
     if (!handover) return
     this.handovers.delete(id)
     const info = this.deps.sessions.get(id)
-    const name = info ? AGENTS[info.agent].name : 'The agent'
+    const name = info ? agentDefinition(info.agent).name : 'The agent'
     const again = 'Copy the brief and paste it into a restarted pane, or hand over again from the old pane.'
     const text =
       handover.phase === 'typed' || handover.phase === 'placed'
@@ -321,7 +322,7 @@ export class RelayService {
     const handover = this.handovers.get(id)
     const info = this.deps.sessions.get(id)
     if (handover?.phase !== 'offered' || !info) return
-    const { name } = AGENTS[info.agent]
+    const { name } = agentDefinition(info.agent)
     const wait = ((): string | null => {
       if (ended(info)) return `${name} ended before it got the handover brief.`
       // Without paste every line of the brief would be a message of its own.

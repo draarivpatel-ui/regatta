@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, join, sep } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { AGENTS } from '../../shared/agents'
+import { agentDefinition } from '../../shared/agents'
 import type { CheckSpec } from '../../shared/heats'
 import { HeatEngine } from './engine'
 import { emptyTrash, listTrash } from './git-ops'
@@ -56,7 +56,7 @@ describe('a clear winner', () => {
       expect(run.cwd).toBe(join(harness.worktrees, `heat-${id}-${run.agent}`))
       expect(run.env).toEqual(ENV)
       expect(run.allowCommands).toBe(false)
-      expect(run.command).toBe(`/usr/bin/${AGENTS[run.agent].command}`)
+      expect(run.command).toBe(`/usr/bin/${agentDefinition(run.agent).command}`)
     }
   })
 

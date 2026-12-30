@@ -1,7 +1,7 @@
 // Shared formatting and small decisions for the Night watch views.
 // Everything here is pure, so helpers.test.ts can check it without a window.
 
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import type { CheckSpec, GateId, TestCounts } from '@shared/heats'
 import type { Night, NightState, NightTaskRun, NightTaskStatus } from '@shared/nightwatch'
 import type { AgentKind } from '@shared/types'
@@ -17,7 +17,7 @@ export function cleanError(err: unknown): string {
 
 /** What an agent is called on screen. */
 export function agentName(kind: AgentKind): string {
-  return AGENTS[kind]?.name ?? kind
+  return agentDefinition(kind).name ?? kind
 }
 
 /** The last folder of a path, for example "my-app" for "/Users/me/code/my-app". */

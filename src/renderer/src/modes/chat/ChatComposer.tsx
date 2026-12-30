@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { BudgetState } from '@shared/budgets'
 import type { Access, ChatAgent, Conversation, Reasoning } from '@shared/chat'
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import { REASONING_LABEL, REASONING_LEVELS } from '@shared/chat'
 import { Send, Square, ChevronDown, Check } from 'lucide-react'
 import { Button, IconButton, Popover, MenuItem, cx } from '../../components/ui'
@@ -148,7 +148,7 @@ export function ChatComposer({
     <div className="shrink-0 border-t border-line bg-chrome/50 p-4">
       {overBudget && (
         <p data-testid="chat-budget-warning" className="mb-2 text-[12px] text-st-waiting">
-          Past today&apos;s budget for {AGENTS[currentAgent]?.name ?? currentAgent}. Turns still run.
+          Past today&apos;s budget for {agentDefinition(currentAgent).name ?? currentAgent}. Turns still run.
         </p>
       )}
       <div className="rounded-xl border border-line-strong bg-panel p-2.5 shadow-sm transition-colors focus-within:border-accent/60">
@@ -172,7 +172,7 @@ export function ChatComposer({
             >
               {availableAgents.map((kind) => (
                 <option key={kind} value={kind}>
-                  {AGENTS[kind]?.name ?? kind}
+                  {agentDefinition(kind).name ?? kind}
                 </option>
               ))}
             </select>

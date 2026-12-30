@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
-import { AGENTS } from '@shared/agents'
+import { agentDefinition, isCustomAgentKind } from '@shared/agents'
 import type { CheckSpec } from '@shared/heats'
 import type { Teammate } from '@shared/chat'
 import type { AgentKind, DetectedAgent } from '@shared/types'
@@ -32,7 +32,7 @@ interface TaskDraft {
 }
 
 function draftOf(task: Task | null, agents: DetectedAgent[], teammates: Teammate[]): TaskDraft {
-  const installed = agents.filter((agent) => agent.installed).map((agent) => agent.kind)
+  const installed = agents.filter((agent) => agent.installed && !isCustomAgentKind(agent.kind)).map((agent) => agent.kind)
   if (task) {
     return {
       title: task.title,
@@ -76,12 +76,12 @@ export function TaskEditor({ task, agents, teammates, saving, serverError, onSav
     setLocalError(null)
   }
 
-  const installed = agents.filter((agent) => agent.installed)
+  const installed = agents.filter((agent) => agent.installed && !isCustomAgentKind(agent.kind))
   const lead = draft.kind === 'agent' ? draft.agent : (teammates.find((mate) => mate.id === draft.teammateId)?.agent ?? null)
   const backupChoices = installed.filter((agent) => agent.kind !== lead).map((agent) => agent.kind)
   const agentChoices = installed.length > 0
     ? installed.map((agent) => ({ kind: agent.kind, name: agent.name }))
-    : [{ kind: draft.agent, name: AGENTS[draft.agent]?.name ?? draft.agent }]
+    : [{ kind: draft.agent, name: agentDefinition(draft.agent).name ?? draft.agent }]
   const patchCheck = (index: number, patch: Partial<CheckSpec>): void =>
     set({ checks: draft.checks.map((check, i) => (i === index ? { ...check, ...patch } : check)) })
 
@@ -236,7 +236,7 @@ export function TaskEditor({ task, agents, teammates, saving, serverError, onSav
         <div>
           <span className="block text-[12px] font-medium text-fg">Backups</span>
           <p className="mt-0.5 text-[11.5px] text-faint">
-            These agents continue the same work when {lead ? (AGENTS[lead]?.name ?? lead) : 'the lead'} leaves the checks failing.
+            These agents continue the same work when {lead ? (agentDefinition(lead).name ?? lead) : 'the lead'} leaves the checks failing.
           </p>
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
             {backupChoices.length === 0 && <p className="text-[11.5px] text-faint">No other agent is installed, so this runs solo.</p>}
@@ -253,7 +253,7 @@ export function TaskEditor({ task, agents, teammates, saving, serverError, onSav
                   }
                   className="accent-accent"
                 />
-                {AGENTS[kind]?.name ?? kind}
+                {agentDefinition(kind).name ?? kind}
               </label>
             ))}
           </div>

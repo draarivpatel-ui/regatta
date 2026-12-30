@@ -1,11 +1,11 @@
 // Shared formatting for the Skipper heat views.
 
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import type { HeatState, LaneState } from '@shared/heats'
 
 /** What a lane is called: its label when the same agent races more than once, else the agent name. */
 export function laneName(lane: Pick<LaneState, 'agent' | 'label'>): string {
-  return lane.label ?? AGENTS[lane.agent]?.name ?? lane.agent
+  return lane.label ?? agentDefinition(lane.agent).name ?? lane.agent
 }
 
 /** Tokens as "86.3k", a plain count, or "not reported" when the agent said nothing. */

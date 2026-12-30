@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { AGENTS } from '../shared/agents'
+import { agentDefinition } from '../shared/agents'
 import type { BudgetState } from '../shared/budgets'
 import type { AgentKind } from '../shared/types'
 import type { UsageSummary } from '../shared/usage'
@@ -60,7 +60,7 @@ describe('BudgetGuard', () => {
         calls += 1
         return emptySummary()
       },
-      agentName: (agent) => AGENTS[agent]?.name ?? agent,
+      agentName: (agent) => agentDefinition(agent).name ?? agent,
       emit: (s) => emitted.push(s),
       now: () => NOW,
       ...overrides
@@ -221,7 +221,7 @@ describe('BudgetGuard', () => {
           agents: [{ agent: 'claude', runs: 1, tokensToday: calls * 100, tokensMonth: 100, daily: [], reported: true }]
         })
       },
-      agentName: (a) => AGENTS[a]?.name ?? a,
+      agentName: (a) => agentDefinition(a).name ?? a,
       emit: () => undefined,
       now: () => clock
     })
@@ -252,7 +252,7 @@ describe('BudgetGuard', () => {
         emptySummary({
           agents: [{ agent: 'claude', runs: 1, tokensToday, tokensMonth: tokensToday, daily: [], reported: true }]
         }),
-      agentName: (a) => AGENTS[a]?.name ?? a,
+      agentName: (a) => agentDefinition(a).name ?? a,
       emit: (s) => emitted.push(s),
       now: () => clock
     })
@@ -723,7 +723,7 @@ describe('BudgetGuard review regressions', () => {
     const guard = new BudgetGuard({
       dataDir,
       usage: async () => emptySummary(),
-      agentName: (agent) => AGENTS[agent]?.name ?? agent,
+      agentName: (agent) => agentDefinition(agent).name ?? agent,
       emit: () => undefined,
       now: () => NOW,
       ...overrides

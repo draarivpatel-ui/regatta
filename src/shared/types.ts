@@ -1,6 +1,6 @@
 // Types shared by the main process, the preload bridge and the renderer.
 
-export type AgentKind =
+export type BuiltInAgentKind =
   | 'claude'
   | 'codex'
   | 'gemini'
@@ -12,6 +12,27 @@ export type AgentKind =
   | 'amp'
   | 'shell'
   | 'fake'
+
+/** A command line agent the person added in Settings. The part after `custom:` is generated and stable. */
+export type CustomAgentKind = `custom:${string}`
+
+export type AgentKind = BuiltInAgentKind | CustomAgentKind
+
+/** What Settings keeps for one custom agent. This is data only: reading it never starts the command. */
+export interface CustomAgentConfig {
+  id: CustomAgentKind
+  name: string
+  command: string
+  args: string[]
+}
+
+/** The fields the custom agent form sends. An existing id means edit that row. */
+export interface CustomAgentDraft {
+  id?: CustomAgentKind
+  name: string
+  command: string
+  args: string[]
+}
 
 /** How Regatta learns what an agent is doing. */
 export type SignalSource = 'hooks' | 'notify' | 'output'

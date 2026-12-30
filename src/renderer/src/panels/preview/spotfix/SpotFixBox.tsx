@@ -2,7 +2,7 @@
 // chosen here: the result card offers "Run checks" after the user has read the changed files.
 
 import { useEffect, useState } from 'react'
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import { SPOTFIX_AGENTS } from '@shared/spotfix'
 import type { SpotFixPick } from '@shared/spotfix'
 import type { AgentKind, DetectedAgent } from '@shared/types'
@@ -125,7 +125,7 @@ export function SpotFixBox({ pick, anchor, agents, error, onSend, onCancel }: Sp
           >
             {agents.map((a) => (
               <option key={a.kind} value={a.kind}>
-                {AGENTS[a.kind]?.name ?? a.kind}
+                {agentDefinition(a.kind).name ?? a.kind}
               </option>
             ))}
           </select>

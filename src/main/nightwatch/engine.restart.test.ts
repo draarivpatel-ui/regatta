@@ -7,7 +7,7 @@ import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mk
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { AGENTS } from '../../shared/agents'
+import { agentDefinition } from '../../shared/agents'
 import type { CheckSpec } from '../../shared/heats'
 import type { NightState, NightTask, NightTaskRun } from '../../shared/nightwatch'
 import type { AgentKind, DetectedAgent } from '../../shared/types'
@@ -170,7 +170,7 @@ function makeHarness(kinds: AgentKind[], plan: Plan, options: { prepare?: (repo:
 }
 
 function detectedAgents(kinds: AgentKind[]): DetectedAgent[] {
-  return kinds.map((kind) => ({ ...AGENTS[kind], installed: true, path: `/usr/bin/${AGENTS[kind].command}`, version: '1.0' }))
+  return kinds.map((kind) => ({ ...agentDefinition(kind), installed: true, path: `/usr/bin/${agentDefinition(kind).command}`, version: '1.0' }))
 }
 
 function task(prompt: string, agent: AgentKind = 'claude', checks: CheckSpec[] = CHECKS): Omit<NightTask, 'id' | 'createdAt'> {

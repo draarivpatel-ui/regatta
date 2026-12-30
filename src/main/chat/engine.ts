@@ -4,7 +4,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { closeSync, openSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { AGENTS } from '../../shared/agents'
+import { agentDefinition } from '../../shared/agents'
 import { CHAT_AGENTS, REASONING_LEVELS } from '../../shared/chat'
 import type { Access, ChatAgent, ChatMessage, Conversation, NewConversation, Reasoning, Skill, Teammate } from '../../shared/chat'
 import type { AgentKind, DetectedAgent } from '../../shared/types'
@@ -636,7 +636,7 @@ export class ChatEngine {
 
   private agentFor(agent: ChatAgent): DetectedAgent & { path: string } {
     const found = this.deps.agents().find((a) => a.kind === agent)
-    if (!found || !found.installed || !found.path) throw new Error(`${AGENTS[agent]?.name ?? agent} is not installed.`)
+    if (!found || !found.installed || !found.path) throw new Error(`${agentDefinition(agent).name ?? agent} is not installed.`)
     return found as DetectedAgent & { path: string }
   }
 

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
-import { AGENTS, agentOrder } from '@shared/agents'
+import { agentDefinition, agentOrder, isCustomAgentKind } from '@shared/agents'
 import type { AgentKind, DetectedAgent } from '@shared/types'
 import { DAILY_DAYS, recentDays, type AgentUsage, type LiveLimits, type UsageSummary } from '@shared/usage'
 import { bridge } from '../../lib/bridge'
@@ -158,15 +158,15 @@ export function UsageSection(): React.JSX.Element {
     const rows: { agent: DetectedAgent; usage: AgentUsage | null }[] = []
     const seen = new Set<AgentKind>()
     for (const agent of agents) {
-      if (agent.internal || seen.has(agent.kind)) continue
+      if (agent.internal || isCustomAgentKind(agent.kind) || seen.has(agent.kind)) continue
       const usage = byKind.get(agent.kind) ?? null
       if (!agent.installed && !usage) continue
       seen.add(agent.kind)
       rows.push({ agent, usage })
     }
     for (const [kind, usage] of byKind) {
-      if (seen.has(kind)) continue
-      rows.push({ agent: { ...AGENTS[kind], installed: true, path: null, version: null }, usage })
+      if (seen.has(kind) || isCustomAgentKind(kind)) continue
+      rows.push({ agent: { ...agentDefinition(kind), installed: true, path: null, version: null }, usage })
     }
     return rows.sort((a, b) => agentOrder(a.agent.kind) - agentOrder(b.agent.kind))
   }, [agents, summary])

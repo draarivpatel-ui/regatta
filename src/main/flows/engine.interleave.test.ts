@@ -6,7 +6,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AGENTS } from '../../shared/agents'
+import { agentDefinition } from '../../shared/agents'
 import type { Flow, FlowRun, FlowStep } from '../../shared/flows'
 import type { AgentKind } from '../../shared/types'
 import { FlowEngine } from './engine'
@@ -165,7 +165,7 @@ function setup(steps: FlowStep[] = [AGENT_STEP, DEFAULT_CHECK]): Setup {
     dataDir: temp('regatta-flow-interleave-data-'),
     root: () => repo,
     env: () => ENV,
-    agents: () => kinds.map((kind) => ({ ...AGENTS[kind], installed: true, path: `/usr/bin/${AGENTS[kind].command}`, version: '1' })),
+    agents: () => kinds.map((kind) => ({ ...agentDefinition(kind), installed: true, path: `/usr/bin/${agentDefinition(kind).command}`, version: '1' })),
     run: fakeRun,
     emitFlows: () => undefined,
     emitRun: () => undefined,

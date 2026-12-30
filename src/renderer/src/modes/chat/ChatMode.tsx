@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Access, ChatAgent, Conversation } from '@shared/chat'
 import { CHAT_AGENTS } from '@shared/chat'
-import { AGENTS } from '@shared/agents'
+import { AGENTS, agentDefinition } from '@shared/agents'
 import { useChat } from '../../store/chat'
 import { useSessions } from '../../store/sessions'
 import { ChatList } from './ChatList'
@@ -168,7 +168,7 @@ export function ChatMode(): React.JSX.Element {
       <section className="flex h-full min-w-0 flex-1 flex-col bg-bg">
         <ChatHeader
           conversation={activeChat}
-          agentName={AGENTS[headerAgent]?.name ?? headerAgent}
+          agentName={agentDefinition(headerAgent).name ?? headerAgent}
           installed={installedFor(headerAgent)}
           onRename={(title) => void handleRename(title)}
         />
