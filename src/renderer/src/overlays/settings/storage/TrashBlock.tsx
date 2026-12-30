@@ -20,6 +20,16 @@ function specialEntryState(entry: TrashEntry): string | null {
   return null
 }
 
+/** Branches in the list whose commits no other branch or remote reaches, from the counts made when the confirmation opened. */
+function uniqueBranchCount(entries: TrashEntry[], counts: Record<string, number>): number {
+  return entries.filter((e) => (counts[e.trashPath] ?? 0) > 0).length
+}
+
+/** How the count of commits only this branch holds is said, in the confirm panel and the result. */
+export function uniqueCommitsText(count: number): string {
+  return count === 1 ? '1 commit in no other branch or remote' : `${count} commits in no other branch or remote`
+}
+
 function changedSinceMovedText(state: TrashEntry['changedSinceMoved']): string {
   if (state === 'yes') return 'changed since moved (by modification time)'
   if (state === 'unknown') return 'could not check every file'
@@ -31,6 +41,7 @@ export function TrashBlock({
   now,
   scanning,
   emptying,
+  branchCounts,
   showConfirm,
   emptyError,
   outcomes,
@@ -43,6 +54,8 @@ export function TrashBlock({
   now: number
   scanning: boolean
   emptying: boolean
+  /** Commits only each branch holds, counted when the confirmation opened, keyed by trash path; null while counting. */
+  branchCounts: Record<string, number> | null
   showConfirm: boolean
   emptyError: string | null
   outcomes: EmptyTrashEntryReport[] | null
@@ -160,6 +173,15 @@ export function TrashBlock({
                 </p>
               )}
 
+              {toDelete.length > 0 && branchCounts !== null && uniqueBranchCount(toDelete, branchCounts) > 0 && (
+                <p className="mt-1.5 text-[12px] text-muted" data-testid="storage-empty-trash-unique-summary">
+                  {uniqueBranchCount(toDelete, branchCounts) === 1
+                    ? '1 of these branches holds commits that are in no other branch or remote.'
+                    : `${uniqueBranchCount(toDelete, branchCounts)} of these branches hold commits that are in no other branch or remote.`}{' '}
+                  Regatta keeps those commits under refs/regatta/discarded.
+                </p>
+              )}
+
               {toSkip.length > 0 && (
                 <div className="mt-1 text-[12px] text-st-waiting" data-testid="storage-empty-trash-will-skip">
                   <span>Will skip ({toSkip.length}): </span>
@@ -176,8 +198,9 @@ export function TrashBlock({
 
               {toDelete.length > 0 && (
                 <p className="mt-1 text-[12px] text-muted" data-testid="storage-empty-trash-whole-folder">
-                  Each folder is deleted with everything in it, including any repository nested inside it (a volume mounted inside is never entered). The lane&apos;s own
-                  commits stay under refs/regatta/discarded. Branches may be kept even when their folders are deleted.
+                  Each folder is deleted with everything in it, including any repository nested inside it (a volume mounted inside is never entered). A branch made for a
+                  heat, flow or night run goes when it still points at the commit Regatta recorded, was never pushed and is checked out nowhere. Any other branch goes only
+                  when another branch or tag holds its tip. The commits stay under refs/regatta/discarded either way.
                 </p>
               )}
 
@@ -202,7 +225,7 @@ export function TrashBlock({
             <p key={o.entryPath} data-testid="storage-empty-trash-outcome">
               <span className="font-mono">{basename(o.originalPath)}</span>:{' '}
               {o.status === 'deleted'
-                ? `Deleted folder${o.branchDeleted && o.branch ? ` and branch ${o.branch}` : ''}${o.keepRef ? ` (commits kept at ${o.keepRef})` : ''}.${o.reason ? ` ${o.reason}` : ''}`
+                ? `Deleted folder${o.branchDeleted && o.branch ? ` and branch ${o.branch}` : ''}${o.keepRef ? ` (commits kept at ${o.keepRef})` : ''}${o.branchDeleted && o.branchUniqueCommits ? `; ${uniqueCommitsText(o.branchUniqueCommits)}` : ''}.${o.reason ? ` ${o.reason}` : ''}`
                 : (o.reason ?? o.status)}
             </p>
           ))}

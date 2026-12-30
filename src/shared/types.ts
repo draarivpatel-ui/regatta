@@ -429,6 +429,8 @@ export interface EmptyTrashEntryReport {
   keepRef?: string
   branchDeleted?: boolean
   branchParked?: string
+  /** Commits only the branch held, counted just before it was deleted. */
+  branchUniqueCommits?: number
   branchOutcome?: string | null
 }
 

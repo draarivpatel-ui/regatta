@@ -37,9 +37,14 @@ its changes would not be part of what is merged. Merge and Discard move the run'
 trash (`<worktreesDir>/.regatta-trash/<entry>/<name>`) instead of deleting it, and keep its branch in
 place until the user empties the trash in Settings > Storage. A folder a program is using stays where
 it is, with the reason on the run, and a later discard tries again. Emptying the trash deletes the
-branch only when another branch or tag holds its latest commit, and keeps it with the reason otherwise.
-A discarded run's last commit is usually on no other ref, so its branch then stays until the user
-deletes it with `git branch -D`.
+branch when it still points at the commit Regatta recorded, is checked out nowhere and was never
+pushed, because everything it could be the last holder of is parked under `refs/regatta/discarded/`
+before the delete; a branch that was renamed, moved, pushed or built upon since stays, with the
+reason. That recorded commit exists only for the lanes of heats, flows and night runs: a leftover
+branch moved to the trash from Settings > Storage, which the person may have built on for days, is
+deleted only when another branch or tag holds its tip, and stays with the reason otherwise. The
+confirmation says once how many of the branches hold commits no other branch or remote reaches, and
+the result repeats the count for each deleted branch.
 Before the folder moves, a keep commit
 under `refs/regatta/discarded/` is made that holds the run's commits (its first parent is the tip),
 whoever else holds them. What is trashed or kept stays on the run with the reason (its notes). The note

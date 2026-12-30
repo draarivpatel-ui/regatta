@@ -165,6 +165,8 @@ export interface InvokeChannels {
   'storage:removeWorktrees': (paths: string[]) => StorageReport & { moved: string[] }
   /** Permanently deletes entries in Regatta's trash and their branches, skipping any in use. */
   'storage:emptyTrash': () => EmptyTrashResult
+  /** Counts the commits only each trash branch holds, asked only when the Empty trash confirmation opens, keyed by trash path. */
+  'storage:countTrashBranches': () => Record<string, number>
   /** Shows a folder from the last scan in Finder. */
   'storage:reveal': (path: string) => void
   'about:licenses': () => LicenseNotice[]
@@ -431,6 +433,7 @@ export const INVOKE_CHANNELS = [
   'storage:scan',
   'storage:removeWorktrees',
   'storage:emptyTrash',
+  'storage:countTrashBranches',
   'storage:reveal',
   'about:licenses',
   'video:list',
