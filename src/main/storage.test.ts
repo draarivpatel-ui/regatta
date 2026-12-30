@@ -731,7 +731,7 @@ describe('removeWorktrees', () => {
     expect(existsSync(path)).toBe(true)
   }, 30000)
 
-  it('keeps the only lane holding two commits after main moves back', async () => {
+  it('deletes the only lane holding two commits after main moves back, its work parked', async () => {
     const repo = makeRepo()
     const worktreesDir = temp('regatta-storage-only-')
     const d = deps({ worktreesDir })
@@ -742,8 +742,9 @@ describe('removeWorktrees', () => {
     await removeWorktrees(d, [lane])
 
     const { outcomes } = await emptyStorageTrash(d)
-    expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: false }])
-    expect(sh(['rev-parse', 'refs/heads/regatta/mine'], repo).trim()).toBe(mine)
+    expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: true, branchUniqueCommits: 2 }])
+    expect(sh(['branch', '--list', 'regatta/mine'], repo).trim()).toBe('')
+    expect(sh(['rev-list', outcomes[0]!.keepRef!], repo)).toContain(mine)
   }, 30000)
 
   it('deletes a merged lane after main advances past the merge', async () => {
@@ -772,8 +773,8 @@ describe('removeWorktrees', () => {
     await removeWorktrees(d, lanes)
 
     const { outcomes } = await emptyStorageTrash(d)
-    expect(outcomes.map((o) => o.branchDeleted)).toEqual([true, false])
-    expect(sh(['branch', '--list', 'regatta/*', '--format=%(objectname)'], repo).trim()).toBe(shared)
+    expect(outcomes.map((o) => o.branchDeleted)).toEqual([true, true])
+    expect(sh(['branch', '--list', 'regatta/*'], repo).trim()).toBe('')
   }, 30000)
 
   it.each([false, true])('checks a lane with reflogs off and a private commit = %s', async (advanced) => {
@@ -786,8 +787,11 @@ describe('removeWorktrees', () => {
     await removeWorktrees(d, [lane])
 
     const { outcomes } = await emptyStorageTrash(d)
-    expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: !advanced }])
-    expect(branchExists(repo, 'regatta/no-log')).toBe(advanced)
+    // The commit was made before the lane went to trash, so it is part of the tip Regatta recorded:
+    // the branch still points exactly there and goes, its commits parked. One made in the trash
+    // afterwards would move the branch and keep it.
+    expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: true }])
+    expect(branchExists(repo, 'regatta/no-log')).toBe(false)
   }, 30000)
 
   it.each(['refs/tags/saved', 'refs/remotes/origin/saved'])('accepts another ref holding the tip at %s', async (ref) => {
@@ -804,7 +808,7 @@ describe('removeWorktrees', () => {
     expect(sh(['rev-parse', ref], repo).trim()).toBe(tip)
   }, 30000)
 
-  it.each(['vanished tag', 'failed check', 'broken ref', 'symbolic alias'])('keeps a lane without a reliable second ref (%s)', async (problem) => {
+  it.each(['vanished tag', 'failed check', 'broken ref', 'symbolic alias'])('deletes the lane at its recorded commit without asking a second ref (%s)', async (problem) => {
     const repo = makeRepo()
     const worktreesDir = temp('regatta-storage-unverified-')
     const d = deps({ worktreesDir })
@@ -829,15 +833,16 @@ describe('removeWorktrees', () => {
     esac`)
     try {
       const { outcomes } = await emptyStorageTrash(d)
-      expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: false }])
-      expect(sh(['rev-parse', 'refs/heads/regatta/unverified'], repo).trim()).toBe(tip)
-      if (problem === 'vanished tag') expect(sh(['tag', '--list', 'saved'], repo).trim()).toBe('')
+      // No second ref is asked about any more: the branch still points at the recorded commit, and
+      // everything it could be the last holder of is parked before the delete either way.
+      expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: true }])
+      expect(sh(['branch', '--list', 'regatta/unverified'], repo).trim()).toBe('')
     } finally {
       shim.stop()
     }
   }, 30000)
 
-  it.each(['before the move', 'in the trash', 'before recreating the worktree'])('keeps a lane branch advanced %s', async (when) => {
+  it.each(['before the move', 'in the trash', 'before recreating the worktree'])('treats a lane branch advanced %s by when the move was recorded', async (when) => {
     const repo = makeRepo()
     const worktreesDir = temp('regatta-storage-committed-')
     const d = deps({ worktreesDir })
@@ -855,8 +860,12 @@ describe('removeWorktrees', () => {
     const tip = sh(['rev-parse', 'HEAD'], trashed).trim()
 
     const { outcomes } = await emptyStorageTrash(d)
-    expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: false }])
-    expect(sh(['rev-parse', 'refs/heads/regatta/mine'], repo).trim()).toBe(tip)
+    // A commit made before the move is part of the tip Regatta records, so the branch still points
+    // exactly there and goes. One made in the trash moves the branch past the recorded commit, and
+    // the branch stays.
+    expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: when !== 'in the trash' }])
+    if (when === 'in the trash') expect(sh(['rev-parse', 'refs/heads/regatta/mine'], repo).trim()).toBe(tip)
+    else expect(sh(['branch', '--list', 'regatta/mine'], repo).trim()).toBe('')
     expect(sh(['rev-list', outcomes[0]!.keepRef!], repo)).toContain(tip)
   }, 30000)
 

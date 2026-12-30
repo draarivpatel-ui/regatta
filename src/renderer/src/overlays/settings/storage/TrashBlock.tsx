@@ -20,6 +20,11 @@ function specialEntryState(entry: TrashEntry): string | null {
   return null
 }
 
+/** How the count of commits only this branch holds is said, in the confirm panel and the result. */
+export function uniqueCommitsText(count: number): string {
+  return count === 1 ? '1 commit in no other branch or remote' : `${count} commits in no other branch or remote`
+}
+
 function changedSinceMovedText(state: TrashEntry['changedSinceMoved']): string {
   if (state === 'yes') return 'changed since moved (by modification time)'
   if (state === 'unknown') return 'could not check every file'
@@ -151,7 +156,13 @@ export function TrashBlock({
                 <div className="mt-1.5 text-[12px] text-muted" data-testid="storage-empty-trash-will-delete">
                   <span>Folders to delete ({toDelete.length}) </span>
                   <span className="font-mono">
-                    {toDelete.map((e) => `${basename(e.originalPath)}${e.branch ? ` (${e.branch})` : ''}`).join(', ')}
+                    {toDelete
+                      .map((e) => {
+                        const count = e.branchUniqueCommits
+                        const detail = e.branch ? ` (${e.branch}${count ? `, ${uniqueCommitsText(count)}` : ''})` : ''
+                        return `${basename(e.originalPath)}${detail}`
+                      })
+                      .join(', ')}
                   </span>
                 </div>
               ) : (
@@ -177,7 +188,7 @@ export function TrashBlock({
               {toDelete.length > 0 && (
                 <p className="mt-1 text-[12px] text-muted" data-testid="storage-empty-trash-whole-folder">
                   Each folder is deleted with everything in it, including any repository nested inside it (a volume mounted inside is never entered). The lane&apos;s own
-                  commits stay under refs/regatta/discarded. Branches may be kept even when their folders are deleted.
+                  commits stay under refs/regatta/discarded. A branch is kept when it was renamed, moved, pushed, built upon or is checked out somewhere.
                 </p>
               )}
 
@@ -202,7 +213,7 @@ export function TrashBlock({
             <p key={o.entryPath} data-testid="storage-empty-trash-outcome">
               <span className="font-mono">{basename(o.originalPath)}</span>:{' '}
               {o.status === 'deleted'
-                ? `Deleted folder${o.branchDeleted && o.branch ? ` and branch ${o.branch}` : ''}${o.keepRef ? ` (commits kept at ${o.keepRef})` : ''}.${o.reason ? ` ${o.reason}` : ''}`
+                ? `Deleted folder${o.branchDeleted && o.branch ? ` and branch ${o.branch}` : ''}${o.keepRef ? ` (commits kept at ${o.keepRef})` : ''}${o.branchDeleted && o.branchUniqueCommits ? `; ${uniqueCommitsText(o.branchUniqueCommits)}` : ''}.${o.reason ? ` ${o.reason}` : ''}`
                 : (o.reason ?? o.status)}
             </p>
           ))}

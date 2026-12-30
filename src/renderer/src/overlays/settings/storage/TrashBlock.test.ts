@@ -7,7 +7,7 @@ import { TrashBlock } from './TrashBlock'
 it('confirms folder deletion without promising to delete the branch', () => {
   const entry = {
     entryId: 'mine', entryPath: '/trash/mine', originalPath: '/lanes/mine',
-    branch: 'regatta/mine', inUse: [], movedAt: new Date().toISOString(), bytes: 0
+    branch: 'regatta/mine', branchUniqueCommits: 2, inUse: [], movedAt: new Date().toISOString(), bytes: 0
   } as unknown as TrashEntry
   const html = renderToStaticMarkup(createElement(TrashBlock, {
     trash: [entry], now: Date.now(), scanning: false, emptying: false, showConfirm: true,
@@ -17,5 +17,23 @@ it('confirms folder deletion without promising to delete the branch', () => {
   const confirm = html.split('data-testid="storage-empty-trash-confirm-panel"')[1]!
   expect(confirm).toContain('Folders to delete (1)')
   expect(confirm).toContain('regatta/mine')
-  expect(confirm).toContain('Branches may be kept')
+  expect(confirm).toContain('2 commits in no other branch or remote')
+  expect(confirm).toContain('A branch is kept when it was renamed, moved, pushed, built upon or is checked out somewhere')
+})
+
+it('says in the result how many commits only a deleted branch held', () => {
+  const outcome = {
+    entryId: 'mine', entryPath: '/trash/mine', originalPath: '/lanes/mine', trashPath: '/trash/mine/mine',
+    branch: 'regatta/mine', status: 'deleted' as const, reason: null, keepRef: 'refs/regatta/discarded/mine',
+    branchDeleted: true, branchUniqueCommits: 1
+  }
+  const html = renderToStaticMarkup(createElement(TrashBlock, {
+    trash: [], now: Date.now(), scanning: false, emptying: false, showConfirm: false,
+    emptyError: null, outcomes: [outcome], onOpenConfirm: vi.fn(), onCancelConfirm: vi.fn(),
+    onConfirmEmpty: vi.fn(), onReveal: vi.fn()
+  }))
+  const result = html.split('data-testid="storage-empty-trash-result"')[1]!
+  expect(result).toContain('Deleted folder and branch regatta/mine')
+  expect(result).toContain('1 commit in no other branch or remote')
+  expect(result).toContain('refs/regatta/discarded/mine')
 })

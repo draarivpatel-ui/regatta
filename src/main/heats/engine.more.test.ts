@@ -263,13 +263,9 @@ describe('owning only what it made', () => {
     expect(sh(['rev-parse', 'regatta/heat-clash0001-claude'], harness.repo).trim()).toBe(theirBranch)
     expect(readFileSync(join(harness.worktrees, 'heat-clash0002-codex', 'mine.txt'), 'utf8')).toBe('mine\n')
     expect(existsSync(join(harness.worktrees, 'heat-clash0003-base'))).toBe(true)
-    // Someone else's branch is untouched; both lanes of the discarded heat committed work no other
-    // ref holds, so Empty trash kept their branches.
-    expect(branches(harness.repo)).toEqual([
-      'regatta/heat-clash0001-claude',
-      'regatta/heat-fresh0004-claude',
-      'regatta/heat-fresh0004-codex'
-    ])
+    // Someone else's branch is untouched; both lanes of the discarded heat still pointed at their
+    // recorded commits, so Empty trash deleted their branches and parked the work.
+    expect(branches(harness.repo)).toEqual(['regatta/heat-clash0001-claude'])
   }, 60000)
 
   it('gives up with a clear message when no free id can be found', async () => {
@@ -317,13 +313,11 @@ describe('cleanup that can run twice', () => {
     await harness.engine.discard(id)
     expect(existsSync(lane.worktree!)).toBe(false)
     await emptyTrash(harness.worktrees)
-    // The winner's commit is on no other branch or tag, so Empty trash kept its branch; the other
-    // lane never committed, and its branch went with the base commit main holds.
-    expect(branches(harness.repo)).toEqual([lane.branch])
+    // Both lanes still pointed at their recorded commits, so Empty trash deleted both branches and
+    // parked the winner's work under refs/regatta/discarded.
+    expect(branches(harness.repo)).toEqual([])
 
-    // The user deletes the kept branch (the note says where its commits are kept) and makes a new
-    // worktree on a new branch with the very same names.
-    sh(['branch', '-D', lane.branch!], harness.repo)
+    // The user makes a new worktree on a new branch with the very same names.
     sh(['worktree', 'add', '-b', lane.branch!, lane.worktree!, 'main'], harness.repo)
     writeFileSync(join(lane.worktree!, 'MINE.txt'), 'mine\n')
     const theirs = sh(['rev-parse', lane.branch!], harness.repo).trim()
@@ -375,9 +369,9 @@ describe('cleanup that can run twice', () => {
     await harness.engine.discard(id)
     await emptyTrash(harness.worktrees)
     expect(sh(['rev-parse', other.branch!], harness.repo).trim()).toBe(extra)
-    // The moved-on branch stays as before; the winner's branch stays too now: the heat was
-    // discarded, not merged, so its recorded commit is on no other branch or tag.
-    expect(branches(harness.repo).sort()).toEqual([lane.branch!, other.branch!].sort())
+    // The moved-on branch stays; the winner's branch still pointed at its recorded commit, so it
+    // was deleted and its work parked.
+    expect(branches(harness.repo)).toEqual([other.branch])
     expect(existsSync(lane.worktree!)).toBe(false)
   }, 60000)
 })

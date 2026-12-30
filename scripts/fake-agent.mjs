@@ -169,7 +169,8 @@ async function headlessWork(task) {
   }
 
   if (scenario !== 'no-change') {
-    writeFileSync(join(process.cwd(), 'DONE.txt'), `done: ${task}`)
+    const unique = process.env.REGATTA_FAKE_UNIQUE === '1' ? `\n${randomUUID()}` : ''
+    writeFileSync(join(process.cwd(), 'DONE.txt'), `done: ${task}${unique}`)
     const appPath = join(process.cwd(), 'src/app.js')
     mkdirSync(join(process.cwd(), 'src'), { recursive: true })
     appendFileSync(appPath, '// changed by test agent\n')

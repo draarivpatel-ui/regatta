@@ -512,9 +512,9 @@ describe('hand-off execution', () => {
     expect(existsSync(w2)).toBe(false)
     expect(await listTrash(h.worktrees)).toHaveLength(2)
     await emptyTrash(h.worktrees)
-    // Attempt 1's tip is inside attempt 2's history, so its branch goes; attempt 2's own commit is
-    // on no other branch or tag, so Empty trash keeps that branch and says so.
-    expect(git(h.repo, 'branch', '--list', `regatta/heat-${heat.id}-*`)).toBe(`regatta/heat-${heat.id}-a2`)
+    // Both attempts' branches still pointed at their recorded commits, so Empty trash deleted them
+    // both; the work stays reachable from the parked keep commits.
+    expect(git(h.repo, 'branch', '--list', `regatta/heat-${heat.id}-*`)).toBe('')
   }, 60000)
 
   it('shared names are reserved against pre-existing branches and folders', async () => {

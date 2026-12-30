@@ -446,7 +446,8 @@ describe('deleteOwnedBranch', () => {
     expect(await deleteOwnedBranch(repo, 'regatta/heat-x-claude', tip)).toEqual({
       deleted: true,
       reason: null,
-      parked: 'refs/regatta/discarded/heat-x-claude'
+      parked: 'refs/regatta/discarded/heat-x-claude',
+      uniqueCommits: 1
     })
     expect(sh(['branch', '--list', 'regatta/*'], repo).trim()).toBe('')
     // Gone already: not an error and nothing to say.
@@ -505,7 +506,7 @@ describe('deleteOwnedBranch keeps everything, unconditionally', () => {
     const mine = commit(repo, { 'users.txt': "the user's own commit\n" }, 'user commit in the lane')
     sh(['checkout', '-q', 'main'], repo)
     const result = await deleteOwnedBranch(repo, 'regatta/heat-x-claude', mine)
-    expect(result).toEqual({ deleted: true, reason: null, parked: keepRef })
+    expect(result).toEqual({ deleted: true, reason: null, parked: keepRef, uniqueCommits: 1 })
     expect(sh(['branch', '--list', 'regatta/*'], repo).trim()).toBe('')
     // One keep commit with an empty tree; the tip is its first parent.
     expect(sh(['rev-parse', `${keepRef}^1`], repo).trim()).toBe(mine)
@@ -611,7 +612,7 @@ describe('deleteOwnedBranch keeps everything, unconditionally', () => {
     const tip = lane(repo, { 'a.txt': 'a\n' }, 'regatta/heat-x-claude')
     sh(['merge', '--ff-only', tip], repo)
     const result = await deleteOwnedBranch(repo, 'regatta/heat-x-claude', tip)
-    expect(result).toEqual({ deleted: true, reason: null, parked: keepRef })
+    expect(result).toEqual({ deleted: true, reason: null, parked: keepRef, uniqueCommits: 0 })
   }, 30000)
 
   it('chains the keep commits when there are more commits than one holds', async () => {

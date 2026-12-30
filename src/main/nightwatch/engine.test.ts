@@ -560,8 +560,8 @@ describe('discarding a run', () => {
     expect(existsSync(worktree)).toBe(false)
     expect(await listTrash(harness.worktrees)).toHaveLength(1)
     await emptyTrash(harness.worktrees)
-    // The run was discarded, not merged, so its tested commit is on no other branch or tag: the branch stays.
-    expect(sh(['branch', '--list', branch], harness.repo).trim()).toBe(branch)
+    // The branch still pointed at the recorded commit, so Empty trash deleted it and parked the work.
+    expect(sh(['branch', '--list', branch], harness.repo).trim()).toBe('')
   }, 60000)
 
   it('refuses to discard a merged run', async () => {
