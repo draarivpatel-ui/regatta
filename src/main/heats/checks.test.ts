@@ -152,6 +152,19 @@ describe('runCheck', () => {
     expect(result.output).toBe('caf\u00e9')
   })
 
+  it('streams output while the command is still running', async () => {
+    const seen: string[] = []
+    const running = runShell("printf 'first\\n'; sleep 0.3; printf 'second\\n'", {
+      cwd: tmpdir(),
+      env: { PATH: process.env['PATH'] ?? '' },
+      onOutput: (chunk) => seen.push(chunk)
+    })
+    await vi.waitUntil(() => seen.join('').includes('first'), { timeout: 1000, interval: 10 })
+    expect(seen.join('')).not.toContain('second')
+    expect((await running).output).toBe('first\nsecond\n')
+    expect(seen.join('')).toContain('second')
+  })
+
   it('runs in the folder it is given with the environment it is given', async () => {
     const dir = temp()
     write(dir, 'marker.txt', 'here\n')

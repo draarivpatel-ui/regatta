@@ -1,0 +1,338 @@
+// Isolated panes prepare their fresh worktree before the agent starts: the project's dependencies are
+// copied the way heats copy them, or the project's typed setup command runs first, visibly and stoppably.
+
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { DetectedAgent } from '../shared/types'
+import { createWorktree } from './git'
+
+interface FakePty {
+  pid: number
+  write: ReturnType<typeof vi.fn>
+  resize: ReturnType<typeof vi.fn>
+  kill: ReturnType<typeof vi.fn>
+  onData: (cb: (d: string) => void) => void
+  onExit: (cb: (e: { exitCode: number; signal: number }) => void) => void
+}
+
+const ptys: FakePty[] = []
+const spawned: { file: string; args: string[]; cwd: string }[] = []
+
+vi.mock('@lydell/node-pty', () => ({
+  spawn: vi.fn((file: string, args: string[], opts: { cwd: string }) => {
+    spawned.push({ file, args, cwd: opts.cwd })
+    const pty: FakePty = {
+      pid: 4242 + ptys.length,
+      write: vi.fn(),
+      resize: vi.fn(),
+      kill: vi.fn(),
+      onData: () => undefined,
+      onExit: () => undefined
+    }
+    ptys.push(pty)
+    return pty
+  })
+}))
+
+const { SessionManager } = await import('./sessions')
+
+const made: string[] = []
+const managers: InstanceType<typeof SessionManager>[] = []
+
+function temp(prefix = 'regatta-pane-setup-'): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)))
+  made.push(dir)
+  return dir
+}
+
+function git(args: string[], cwd: string): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 15000 })
+}
+
+function makeRepo(): string {
+  const repo = temp('regatta-pane-repo-')
+  git(['init', '-q', '-b', 'main'], repo)
+  writeFileSync(join(repo, 'README.md'), '# made up project\n')
+  git(['add', '.'], repo)
+  git(['-c', 'user.name=Regatta Test', '-c', 'user.email=test@example.org', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'first'], repo)
+  return repo
+}
+
+function testAgent(): DetectedAgent {
+  return {
+    kind: 'gemini',
+    name: 'Made Up Agent',
+    short: 'madeup',
+    command: 'madeup',
+    args: [],
+    monogram: 'Mu',
+    color: '#000000',
+    signals: 'output',
+    installed: true,
+    path: '/bin/madeup',
+    version: null
+  }
+}
+
+function setupManager(repo: string, setupCommand = '', prepare?: (id: string, cwd: string) => void) {
+  const data: string[] = []
+  const steps = {
+    prepare: vi.fn(prepare ?? (() => undefined)),
+    release: vi.fn(),
+    start: vi.fn(),
+    end: vi.fn()
+  }
+  const manager = new SessionManager({
+    env: () => ({ PATH: process.env['PATH'] ?? '/usr/bin:/bin' }),
+    agents: () => [testAgent()],
+    hooks: {} as never,
+    workspaceRoot: () => repo,
+    emit: (channel: string, payload: unknown) => {
+      if (channel === 'session:data') data.push((payload as { data: string }).data)
+    },
+    quietAfterSec: () => 60,
+    createWorktree: (name, root) => createWorktree(root, name),
+    projectSetup: () => setupCommand,
+    steps
+  })
+  managers.push(manager)
+  return { manager, steps, output: () => data.join('') }
+}
+
+afterEach(async () => {
+  for (const manager of managers.splice(0)) manager.disposeAll()
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  ptys.length = 0
+  spawned.length = 0
+  vi.unstubAllEnvs()
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+async function waitFor(condition: () => boolean, timeout = 8000): Promise<void> {
+  await vi.waitUntil(condition, { timeout, interval: 20 })
+  expect(condition()).toBe(true)
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+  } catch {
+    return false
+  }
+  try {
+    const stat = execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim()
+    return stat !== '' && !stat.startsWith('Z')
+  } catch {
+    return false
+  }
+}
+
+describe('preparing an isolated pane', () => {
+  it('copies node_modules into the fresh worktree before the agent starts, without copying a root .env', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    mkdirSync(join(repo, 'node_modules', 'madeup-package'), { recursive: true })
+    writeFileSync(join(repo, 'node_modules', 'madeup-package', 'index.js'), 'module.exports = 1\n')
+    writeFileSync(join(repo, '.env'), 'MADE_UP_SECRET=1\n')
+    const { manager } = setupManager(repo)
+
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    await waitFor(() => spawned.length === 1)
+
+    expect(readFileSync(join(info.cwd, 'node_modules', 'madeup-package', 'index.js'), 'utf8')).toBe('module.exports = 1\n')
+    expect(existsSync(join(info.cwd, '.env'))).toBe(false)
+    expect(spawned[0]!.cwd).toBe(info.cwd)
+  })
+
+  it('puts the packages of a project in a subfolder of its repository into that subfolder', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const app = join(repo, 'app')
+    mkdirSync(join(app, 'node_modules', 'madeup-package'), { recursive: true })
+    writeFileSync(join(app, 'package.json'), '{}\n')
+    writeFileSync(join(app, 'node_modules', 'madeup-package', 'index.js'), 'module.exports = 1\n')
+    git(['add', 'app/package.json'], repo)
+    git(['-c', 'user.name=Regatta Test', '-c', 'user.email=test@example.org', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'app'], repo)
+    const { manager } = setupManager(app)
+
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    await waitFor(() => spawned.length === 1)
+
+    expect(info.cwd).toBe(join(info.worktree!, 'app'))
+    expect(existsSync(join(info.cwd, 'node_modules', 'madeup-package', 'index.js'))).toBe(true)
+    expect(existsSync(join(info.worktree!, 'node_modules'))).toBe(false)
+  })
+
+  it('does not run a finished setup again on Restart', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const { manager } = setupManager(repo, 'echo ran >> ran.txt')
+    const first = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    await waitFor(() => spawned.length === 1)
+
+    const second = await manager.restart(first.id)
+    await waitFor(() => spawned.length === 2)
+
+    expect(second.cwd).toBe(first.cwd)
+    expect(second.worktree).toBe(first.worktree)
+    expect(readFileSync(join(first.cwd, 'ran.txt'), 'utf8')).toBe('ran\n')
+  })
+
+  it('Ctrl-C stops a running setup command', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const { manager, output } = setupManager(repo, 'echo begun; sleep 30')
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    await waitFor(() => output().includes('begun'))
+
+    manager.write(info.id, '\x03')
+    await waitFor(() => manager.get(info.id)!.status.state !== 'starting')
+    expect(spawned).toHaveLength(0)
+  })
+
+  it('does not prepare a pane that is not isolated', async () => {
+    const repo = makeRepo()
+    mkdirSync(join(repo, 'node_modules', 'madeup-package'), { recursive: true })
+    writeFileSync(join(repo, 'node_modules', 'madeup-package', 'index.js'), 'module.exports = 1\n')
+    const plain = temp('regatta-pane-plain-')
+    const { manager } = setupManager(repo, 'echo setup-ran > setup-ran.txt')
+
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, cwd: plain })
+    expect(spawned).toHaveLength(1)
+    expect(info.cwd).toBe(plain)
+    expect(existsSync(join(plain, 'node_modules'))).toBe(false)
+    expect(existsSync(join(plain, 'setup-ran.txt'))).toBe(false)
+  })
+
+  it('runs the typed setup in the worktree, shows its output, and only then starts the agent', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    let setupDoneAtPrepare = false
+    const { manager, steps } = setupManager(repo, "printf 'setup ready\n'; echo made > setup-made.txt", (_id, cwd) => {
+      setupDoneAtPrepare = existsSync(join(cwd, 'setup-made.txt'))
+    })
+
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    expect(spawned).toHaveLength(0)
+    await waitFor(() => spawned.length === 1)
+
+    expect(readFileSync(join(info.cwd, 'setup-made.txt'), 'utf8')).toBe('made\n')
+    expect(manager.snapshot(info.id).data).toContain('setup ready')
+    expect(steps.prepare).toHaveBeenCalledWith(info.id, info.cwd)
+    expect(setupDoneAtPrepare).toBe(true)
+  })
+
+  it('does not copy node_modules when a setup command is typed, as in heats', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    mkdirSync(join(repo, 'node_modules', 'madeup-package'), { recursive: true })
+    writeFileSync(join(repo, 'node_modules', 'madeup-package', 'index.js'), 'module.exports = 1\n')
+    const { manager } = setupManager(repo, 'true')
+
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    await waitFor(() => spawned.length === 1)
+    expect(existsSync(join(info.cwd, 'node_modules'))).toBe(false)
+  })
+
+  it('makes no copy when the commit brings its own node_modules, as in heats', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    mkdirSync(join(repo, 'node_modules', 'madeup-package'), { recursive: true })
+    writeFileSync(join(repo, 'node_modules', 'madeup-package', 'index.js'), 'module.exports = 2\n')
+    git(['add', '-f', 'node_modules'], repo)
+    git(['-c', 'user.name=Regatta Test', '-c', 'user.email=test@example.org', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'track dependencies'], repo)
+    const { manager } = setupManager(repo)
+
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    await waitFor(() => spawned.length === 1)
+
+    expect(readFileSync(join(info.cwd, 'node_modules', 'madeup-package', 'index.js'), 'utf8')).toBe('module.exports = 2\n')
+    expect(existsSync(join(dirname(info.cwd), '.regatta-tmp'))).toBe(false)
+  })
+
+  it('keeps the folder, says the setup failed, and never starts the agent when the command fails', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const { manager } = setupManager(repo, "printf 'half way there\\n'; exit 7")
+
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    await waitFor(() => manager.get(info.id)?.status.state === 'failed')
+
+    expect(spawned).toHaveLength(0)
+    expect(existsSync(info.cwd)).toBe(true)
+    expect(manager.snapshot(info.id).data).toContain('half way there')
+    expect(manager.snapshot(info.id).data).toContain('Setup failed:')
+    expect(manager.get(info.id)?.status.reason).toBe('exited with code 7')
+  })
+
+  it('never reads idle or done while setup output is still running, even when it looks like a prompt', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const { manager } = setupManager(repo, "printf '> '; sleep 1")
+
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    await waitFor(() => manager.snapshot(info.id).data.includes('> '))
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(['idle', 'done']).not.toContain(manager.get(info.id)?.status.state)
+    await waitFor(() => spawned.length === 1)
+  })
+
+  it('Restart stops a running setup command and runs it again before the restarted agent', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const pidfile = join(temp('regatta-pane-control-'), 'pids')
+    const command = `sleep 30 & echo $! >> '${pidfile}'; printf 'setup started\n'; wait`
+    const { manager } = setupManager(repo, command)
+
+    const first = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    await waitFor(() => existsSync(pidfile) && readFileSync(pidfile, 'utf8').trim().split('\n').filter(Boolean).length === 1)
+    const firstPid = Number(readFileSync(pidfile, 'utf8').trim().split('\n').filter(Boolean)[0])
+    expect(alive(firstPid)).toBe(true)
+
+    const restarted = await manager.restart(first.id)
+    expect(restarted.id).not.toBe(first.id)
+    await waitFor(() => existsSync(pidfile) && readFileSync(pidfile, 'utf8').trim().split('\n').filter(Boolean).length === 2)
+    const pids = readFileSync(pidfile, 'utf8').trim().split('\n').filter(Boolean).map(Number)
+    expect(pids[0]).toBe(firstPid)
+    expect(pids[1]).not.toBe(firstPid)
+    await waitFor(() => !alive(firstPid), 6000)
+    expect(alive(pids[1]!)).toBe(true)
+    expect(spawned).toHaveLength(0)
+  })
+
+  it('Stop process ends a running setup as stopped and stops its children', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const command = "sleep 30 & echo $! > child.pid; printf 'setup started\n'; wait"
+    const { manager } = setupManager(repo, command)
+
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    await waitFor(() => manager.snapshot(info.id).data.includes('setup started') && existsSync(join(info.cwd, 'child.pid')))
+    const pid = Number(readFileSync(join(info.cwd, 'child.pid'), 'utf8').trim())
+
+    manager.kill(info.id)
+    await waitFor(() => manager.get(info.id)?.status.state === 'failed', 6000)
+    expect(manager.get(info.id)?.status.reason).toBe('process was stopped')
+    await waitFor(() => !alive(pid), 6000)
+    expect(spawned).toHaveLength(0)
+  })
+
+  it('closing the pane stops the setup command and the processes it started', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const command = "sleep 30 & echo $! > child.pid; printf 'setup started\\n'; wait"
+    const { manager } = setupManager(repo, command)
+
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    await waitFor(() => manager.snapshot(info.id).data.includes('setup started') && existsSync(join(info.cwd, 'child.pid')))
+    const pid = Number(readFileSync(join(info.cwd, 'child.pid'), 'utf8').trim())
+    expect(alive(pid)).toBe(true)
+
+    manager.remove(info.id)
+    await waitFor(() => !alive(pid), 6000)
+    expect(spawned).toHaveLength(0)
+  })
+})

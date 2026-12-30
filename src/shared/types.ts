@@ -285,6 +285,8 @@ export interface Prefs {
   labs: { video: boolean; board: boolean; anywhere: boolean }
   /** True once the first-run welcome sheet was closed. */
   welcomeSeen: boolean
+  /** One shell command per project folder, run in isolated panes before the agent starts. */
+  projectSetupCommands?: Record<string, string>
 }
 
 export interface MemorySample {
