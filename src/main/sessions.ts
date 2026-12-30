@@ -99,6 +99,8 @@ interface PanePreparation {
   branch: string | null
   /** True once the folder is ready, so that Restart does not prepare it again. */
   done: boolean
+  /** What was typed before the agent could take it. Restart takes it along. */
+  held: [data: string, fromUser: boolean, control?: WriteControl][]
 }
 
 interface Session {
@@ -166,8 +168,6 @@ interface Session {
     | (PanePreparation & {
         abort: AbortController
         stopRequested: boolean
-        /** What was typed before the agent could take it. */
-        held: [data: string, fromUser: boolean, control?: WriteControl][]
         /** Resolves once the setup command and everything it started has ended. */
         ended: Promise<void>
       })
@@ -294,7 +294,7 @@ export class SessionManager {
       worktree = await this.deps.createWorktree(`${agent.short}-${id}`, root)
       if (this.disposed) throw new Error(`Regatta is quitting, so no new pane was started. Its worktree was kept at ${worktree.path}.`)
       cwd = worktree.cwd
-      preparation = { root, worktree: worktree.path, branch: worktree.branch, done: false }
+      preparation = { root, worktree: worktree.path, branch: worktree.branch, done: false, held: [] }
     }
     const info: SessionInfo = {
       id,
@@ -349,7 +349,7 @@ export class SessionManager {
       late: null,
       epoch: 0,
       limitHandled: null,
-      preparation: preparation && { ...preparation, abort: new AbortController(), stopRequested: false, held: [], ended: Promise.resolve() }
+      preparation: preparation && { ...preparation, abort: new AbortController(), stopRequested: false, ended: Promise.resolve() }
     }
     if (session.preparation && !session.preparation.done) {
       this.sessions.set(id, session)
@@ -857,7 +857,7 @@ export class SessionManager {
     const s = this.sessions.get(id)
     if (s?.preparation && !s.preparation.done && s.info.status.state === 'starting') {
       if (data.includes('\x03')) this.kill(id)
-      else s.preparation.held.push([data, fromUser, control])
+      else if (!isTerminalReport(data)) s.preparation.held.push([data, fromUser, control])
       return
     }
     if (!s?.pty) return
@@ -1011,12 +1011,16 @@ export class SessionManager {
   async restart(id: string): Promise<SessionInfo> {
     const s = this.sessions.get(id)
     if (!s) throw new Error(`No session ${id}`)
+    // Two setups must not work in one folder. The pane stays until the old one has ended.
+    if (s.preparation && !s.preparation.done) {
+      s.preparation.abort.abort()
+      await s.preparation.ended
+      if (this.sessions.get(id) !== s) throw new Error(`No session ${id}`)
+    }
     const opts = { ...s.opts, cwd: s.info.cwd, title: s.info.title, isolate: false, account: s.info.account }
-    const preparation = s.preparation && { root: s.preparation.root, worktree: s.preparation.worktree, branch: s.preparation.branch, done: s.preparation.done }
+    const preparation = s.preparation && { ...s.preparation }
     const brief = s.info.notice?.brief
     this.remove(id)
-    // Two setups must not work in one folder.
-    await s.preparation?.ended
     const info = await this.create(opts, undefined, preparation)
     // The note stood right above the Restart button and holds text the person may still need.
     if (brief !== undefined) this.notify(info.id, { text: 'The handover brief from before the restart.', brief })

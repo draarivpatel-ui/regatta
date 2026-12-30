@@ -195,6 +195,21 @@ describe('preparing an isolated pane', () => {
     await waitFor(() => ptys[0]!.write.mock.calls.some(([data]) => data === 'fix the tests'))
   })
 
+  it('keeps what was typed when the setup fails and the pane is restarted', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const { manager } = setupManager(repo, 'sleep 1; test -e again || { touch again; exit 1; }')
+    const first = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    manager.write(first.id, 'fix the tests')
+    manager.write(first.id, '\x1b[I')
+    await waitFor(() => manager.get(first.id)!.status.state === 'failed')
+
+    await manager.restart(first.id)
+    await waitFor(() => spawned.length === 1)
+    await waitFor(() => ptys[0]!.write.mock.calls.length > 0)
+    expect(ptys[0]!.write.mock.calls.map(([data]) => data)).toEqual(['fix the tests'])
+  })
+
   it('is not called quiet while the setup runs, nor right after it', async () => {
     const repo = makeRepo()
     vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
