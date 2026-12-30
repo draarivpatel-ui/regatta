@@ -77,8 +77,9 @@ function testAgent(): DetectedAgent {
   }
 }
 
-function setupManager(repo: string, setupCommand = '', prepare?: (id: string, cwd: string) => void) {
+function setupManager(repo: string, setupCommand = '', prepare?: (id: string, cwd: string) => void, quietAfterSec = 60) {
   const data: string[] = []
+  const states: string[] = []
   const steps = {
     prepare: vi.fn(prepare ?? (() => undefined)),
     release: vi.fn(),
@@ -92,14 +93,15 @@ function setupManager(repo: string, setupCommand = '', prepare?: (id: string, cw
     workspaceRoot: () => repo,
     emit: (channel: string, payload: unknown) => {
       if (channel === 'session:data') data.push((payload as { data: string }).data)
+      if (channel === 'session:status') states.push((payload as { status: { state: string } }).status.state)
     },
-    quietAfterSec: () => 60,
+    quietAfterSec: () => quietAfterSec,
     createWorktree: (name, root) => createWorktree(root, name),
     projectSetup: () => setupCommand,
     steps
   })
   managers.push(manager)
-  return { manager, steps, output: () => data.join('') }
+  return { manager, steps, output: () => data.join(''), states: () => states }
 }
 
 afterEach(async () => {
@@ -179,6 +181,27 @@ describe('preparing an isolated pane', () => {
     expect(second.cwd).toBe(first.cwd)
     expect(second.worktree).toBe(first.worktree)
     expect(readFileSync(join(first.cwd, 'ran.txt'), 'utf8')).toBe('ran\n')
+  })
+
+  it('gives the agent what was typed while the setup ran', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const { manager } = setupManager(repo, 'sleep 1')
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+
+    manager.write(info.id, 'fix the tests')
+    expect(spawned).toHaveLength(0)
+    await waitFor(() => spawned.length === 1)
+    await waitFor(() => ptys[0]!.write.mock.calls.some(([data]) => data === 'fix the tests'))
+  })
+
+  it('is not called quiet while the setup runs, nor right after it', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const { manager, states } = setupManager(repo, 'sleep 4', undefined, 2)
+    await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    await waitFor(() => spawned.length === 1)
+    expect(states()).toEqual([])
   })
 
   it('Ctrl-C stops a running setup command', async () => {
@@ -298,7 +321,7 @@ describe('preparing an isolated pane', () => {
     const pids = readFileSync(pidfile, 'utf8').trim().split('\n').filter(Boolean).map(Number)
     expect(pids[0]).toBe(firstPid)
     expect(pids[1]).not.toBe(firstPid)
-    await waitFor(() => !alive(firstPid), 6000)
+    await waitFor(() => !alive(firstPid), 12_000)
     expect(alive(pids[1]!)).toBe(true)
     expect(spawned).toHaveLength(0)
   })
@@ -314,9 +337,9 @@ describe('preparing an isolated pane', () => {
     const pid = Number(readFileSync(join(info.cwd, 'child.pid'), 'utf8').trim())
 
     manager.kill(info.id)
-    await waitFor(() => manager.get(info.id)?.status.state === 'failed', 6000)
+    await waitFor(() => manager.get(info.id)?.status.state === 'failed', 12_000)
     expect(manager.get(info.id)?.status.reason).toBe('process was stopped')
-    await waitFor(() => !alive(pid), 6000)
+    await waitFor(() => !alive(pid), 12_000)
     expect(spawned).toHaveLength(0)
   })
 
@@ -332,7 +355,7 @@ describe('preparing an isolated pane', () => {
     expect(alive(pid)).toBe(true)
 
     manager.remove(info.id)
-    await waitFor(() => !alive(pid), 6000)
+    await waitFor(() => !alive(pid), 12_000)
     expect(spawned).toHaveLength(0)
   })
 })

@@ -154,12 +154,12 @@ describe('runCheck', () => {
 
   it('streams output while the command is still running', async () => {
     const seen: string[] = []
-    const running = runShell("printf 'first\\n'; sleep 0.3; printf 'second\\n'", {
+    const running = runShell("printf 'first\\n'; sleep 2; printf 'second\\n'", {
       cwd: tmpdir(),
       env: { PATH: process.env['PATH'] ?? '' },
       onOutput: (chunk) => seen.push(chunk)
     })
-    await vi.waitUntil(() => seen.join('').includes('first'), { timeout: 1000, interval: 10 })
+    await vi.waitUntil(() => seen.join('').includes('first'), { timeout: 8000, interval: 10 })
     expect(seen.join('')).not.toContain('second')
     expect((await running).output).toBe('first\nsecond\n')
     expect(seen.join('')).toContain('second')

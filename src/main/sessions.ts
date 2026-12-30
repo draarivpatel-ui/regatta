@@ -162,7 +162,16 @@ interface Session {
   epoch: number
   /** The limit message the user acted on, so it must not come back while it stays on screen. */
   limitHandled: LimitInfo | null
-  preparation: (PanePreparation & { abort: AbortController; stopRequested: boolean }) | null
+  preparation:
+    | (PanePreparation & {
+        abort: AbortController
+        stopRequested: boolean
+        /** What was typed before the agent could take it. */
+        held: [data: string, fromUser: boolean, control?: WriteControl][]
+        /** Resolves once the setup command and everything it started has ended. */
+        ended: Promise<void>
+      })
+    | null
 }
 
 /** How far apart two readings of one counted down reset time ("in 2h 10m", then "in 2h 9m") can be. */
@@ -340,12 +349,12 @@ export class SessionManager {
       late: null,
       epoch: 0,
       limitHandled: null,
-      preparation: preparation === null ? null : { ...preparation, abort: new AbortController(), stopRequested: false }
+      preparation: preparation && { ...preparation, abort: new AbortController(), stopRequested: false, held: [], ended: Promise.resolve() }
     }
     if (session.preparation && !session.preparation.done) {
       this.sessions.set(id, session)
       this.deps.emit('session:created', info)
-      void this.prepareAndLaunch(session, agent)
+      session.preparation.ended = this.prepareAndLaunch(session, agent)
       return info
     }
     try {
@@ -384,6 +393,10 @@ export class SessionManager {
           this.failBeforeAgent(session, null, 'The setup command left programs running that could not be stopped.')
           return
         }
+        if (result.timedOut) {
+          this.failBeforeAgent(session, null, 'Setup failed: it took too long and was stopped.')
+          return
+        }
         if (result.code !== 0) {
           this.failBeforeAgent(session, result.code, `Setup failed: ${tail(result.output, 1) || `exit code ${result.code}`}`)
           return
@@ -404,6 +417,8 @@ export class SessionManager {
         return
       }
       preparation.done = true
+      // The agent starts only now: how long the setup took says nothing about it.
+      session.tracker = new StatusTracker(agent.kind, agent.signals, { quietAfterMs: this.deps.quietAfterSec() * 1000 })
       try {
         this.launch(session, agent)
       } catch (err) {
@@ -415,6 +430,7 @@ export class SessionManager {
         return
       }
       if (session.info.agent !== 'shell') this.deps.steps?.prepare?.(session.info.id, session.info.cwd)
+      for (const typed of preparation.held.splice(0)) this.write(session.info.id, ...typed)
     } catch (err) {
       if (!active() || preparation.abort.signal.aborted) {
         if (active() && preparation.stopRequested) this.failBeforeAgent(session, null, null)
@@ -839,7 +855,11 @@ export class SessionManager {
 
   write(id: string, data: string, fromUser = true, control?: WriteControl): void {
     const s = this.sessions.get(id)
-    if (s?.preparation && !s.preparation.done && data.includes('\x03')) return this.kill(id)
+    if (s?.preparation && !s.preparation.done && s.info.status.state === 'starting') {
+      if (data.includes('\x03')) this.kill(id)
+      else s.preparation.held.push([data, fromUser, control])
+      return
+    }
     if (!s?.pty) return
     // An Enter in one piece with a Ctrl-C waits like any other, before it or after it.
     if (data.length > 1 && data.includes('\x03') && /[\r\n]/.test(data)) {
@@ -933,7 +953,7 @@ export class SessionManager {
     let sent = 0
     for (const id of ids) {
       const s = this.sessions.get(id)
-      if (!s?.pty) continue
+      if (!s?.pty && s?.info.status.state !== 'starting') continue
       this.paste(id, text)
       setTimeout(() => this.write(id, '\r'), enterDelay(text))
       sent++
@@ -995,6 +1015,8 @@ export class SessionManager {
     const preparation = s.preparation && { root: s.preparation.root, worktree: s.preparation.worktree, branch: s.preparation.branch, done: s.preparation.done }
     const brief = s.info.notice?.brief
     this.remove(id)
+    // Two setups must not work in one folder.
+    await s.preparation?.ended
     const info = await this.create(opts, undefined, preparation)
     // The note stood right above the Restart button and holds text the person may still need.
     if (brief !== undefined) this.notify(info.id, { text: 'The handover brief from before the restart.', brief })
@@ -1069,6 +1091,7 @@ export class SessionManager {
 
   private tickAll(): void {
     for (const s of this.sessions.values()) {
+      if (s.preparation && !s.preparation.done) continue
       this.applyStatus(s, s.tracker.tick())
       // Taken for no answer. An open step would hold up the roll backs in this folder, and take in what the user changes.
       if (s.asked && !s.draining && s.tracker.stillAsks()) void this.endStep(s)
