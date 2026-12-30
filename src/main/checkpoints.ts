@@ -559,6 +559,32 @@ function spelledSo(dir: string, name: string, link: boolean): boolean {
   return (!link && same(basename(onDisk(join(dir, name))))) || readdirSync(dir).some(same)
 }
 
+/** Full-path NFC/NFD spellings, exact spelling first, capped without ever returning a partial path. */
+function unicodeSpellings(path: string): string[] {
+  const parts = path.split('/').map((part) => [...new Set([part, part.normalize('NFC'), part.normalize('NFD')])])
+  if (parts.every((spellings) => spellings.length === 1)) return [path]
+  const out: string[] = []
+  const walk = (at: number, prefix: string): void => {
+    if (out.length >= 32) return
+    if (at === parts.length) return void out.push(prefix)
+    for (const spelling of parts[at]!) walk(at + 1, prefix ? `${prefix}/${spelling}` : spelling)
+  }
+  walk(0, '')
+  // Put the exact and uniform forms first, so the cap cannot hide them in a deep mixed path.
+  return [...new Set([path, path.normalize('NFC'), path.normalize('NFD'), ...out])].slice(0, 32)
+}
+
+/** Whether two paths are the same directory entry on this disk. Any error means they cannot be treated as one. */
+function sameDiskEntry(root: string, first: string, second: string): boolean {
+  try {
+    const a = lstatSync(join(root, ...first.split('/')), { throwIfNoEntry: false })
+    const b = lstatSync(join(root, ...second.split('/')), { throwIfNoEntry: false })
+    return !!a && !!b && a.dev === b.dev && a.ino === b.ino
+  } catch {
+    return false
+  }
+}
+
 /** Says which link on the way to `path` leads to something that is not there, for example a disk that is not connected. */
 function brokenLink(path: string): string | null {
   for (let at = path; !existsSync(at) && at !== dirname(at); at = dirname(at)) {
@@ -1092,6 +1118,8 @@ type TreeEntry =
   | { kind: 'file'; oid: string; exec: boolean; size: number }
   | { kind: 'symlink'; oid: string; size: number }
 
+type FileTreeEntry = Extract<TreeEntry, { kind: 'file' }> | Extract<TreeEntry, { kind: 'symlink' }>
+
 type Current =
   | { kind: 'absent' }
   | { kind: 'dir' }
@@ -1158,6 +1186,12 @@ interface PlanItem {
   extracted?: string
   /** Only folders that must be empty before this file can take their place, deepest first. */
   folders?: Map<string, Stats>
+  /** When this deletion has another Unicode spelling in the target snapshot, the copy to save there instead. */
+  aliasTarget?: { path: string; entry: FileTreeEntry; extracted?: string }
+  /** That spelling was already written in this operation, so matching it is our work rather than a user's. */
+  aliasReady?: boolean
+  /** The deletion was satisfied by writing that spelling, so read that target back instead of expecting absence. */
+  aliasUsed?: boolean
 }
 
 /** What another step left in a file: its blob id, 'dir' for a tree, null for no entry, or undefined when git cannot be asked by this name. */
@@ -3989,6 +4023,13 @@ export class Checkpoints {
       if (err instanceof ChangedWhileReading) return { kept: 'you edited it since' }
       throw err
     }
+    const alias = item.aliasTarget
+    const aliasSame = alias ? sameDiskEntry(ctx.root, item.file.path, alias.path) : false
+    if (alias && item.aliasReady && aliasSame && entryMatches(cur, alias.entry)) {
+      item.aliasUsed = true
+      write(() => null)
+      return 'applied'
+    }
     if (!entryMatches(cur, item.from)) return { kept: 'you edited it since' }
     const checked = (change: () => string | void): string | null =>
       write(() => this.lastCheck(ctx, item.file.path, cur) ?? (change() || null))
@@ -3998,6 +4039,21 @@ export class Checkpoints {
       if (cur.kind === 'absent') {
         write(() => null)
         return 'applied'
+      }
+      if (alias && aliasSame) {
+        if (!alias.extracted) return { kept: 'not touched: the same file has another spelling' }
+        const aliased: PlanItem = {
+          ...item,
+          file: { ...item.file, path: alias.path },
+          to: alias.entry,
+          extracted: alias.extracted,
+          aliasTarget: undefined,
+          aliasReady: undefined,
+          aliasUsed: undefined
+        }
+        const res = await this.applyOne(ctx, aliased, write)
+        if (res === 'applied') item.aliasUsed = true
+        return res
       }
       if (cur.kind === 'file' && (await this.openForWriting(g.abs))) return { kept: OPEN_WRITER }
       const why = checked(() => unlinkSync(g.abs))
@@ -4337,12 +4393,13 @@ export class Checkpoints {
       let others: Map<string, OtherVersion[]>
       try {
         const paths = candidates.map((f) => f.path)
-        fromTree = await this.lookupTree(ctx, fromSha, paths)
-        toTree = await this.lookupTree(ctx, toSha, paths)
+        const treePaths = [...new Set(paths.flatMap((path) => unicodeSpellings(path)))]
+        fromTree = await this.lookupTree(ctx, fromSha, treePaths)
+        toTree = await this.lookupTree(ctx, toSha, treePaths)
         if (done || (dir === 'rollback' && step.partialDirection === 'rollback')) left = await this.leftBehind(ctx, step, toTree)
         others = await this.otherVersions(ctx, step, dir, candidates)
         // A previous try restored these files. Check what is still there for the result, but never write them again.
-        const previous = await this.lookupTree(ctx, toSha, earlierRedo.map((f) => f.path))
+        const previous = await this.lookupTree(ctx, toSha, [...new Set(earlierRedo.flatMap((f) => unicodeSpellings(f.path)))])
         for (const f of earlierRedo) {
           const g = this.gate(root, base, f.path)
           const target = previous.get(f.path)!
@@ -4373,6 +4430,14 @@ export class Checkpoints {
         const oid = cur.kind === 'absent' ? null : 'oid' in cur ? cur.oid : cur.kind
         const same = others.get(path)!.filter((v) => v.oid === undefined || v.oid === oid)
         return same.find((v) => !v.undone) ?? same[0]
+      }
+      const aliasedEntry = (tree: Map<string, TreeEntry>, path: string): { path: string; entry: FileTreeEntry } | undefined => {
+        for (const spelling of unicodeSpellings(path)) {
+          if (spelling === path) continue
+          const entry = tree.get(spelling)
+          if (entry?.kind === 'file' || entry?.kind === 'symlink') return { path: spelling, entry }
+        }
+        return undefined
       }
       const nameOf = this.folderNames()
       const keepForLater = (f: StepFile, later: StoredStep): void => {
@@ -4407,6 +4472,10 @@ export class Checkpoints {
       // Files the step left behind and a folder replaced: moving the folder away is not enough, the file must be back too.
       const fileBack = new Set<string>()
       const holdBack = (path: string, why: string): void => void heldBack.set(path, `${path} ${why.replace('not touched: ', '')}`)
+      // A crash can leave only one of two Unicode spellings in the journal. On a folding disk that one write did both.
+      const rewoundHere = (path: string): boolean =>
+        rewound.has(path) ||
+        unicodeSpellings(path).some((other) => other !== path && rewound.has(other) && sameDiskEntry(root, path, other))
       mkdirSync(tmpDir, { recursive: true })
       let n = 0
       for (const f of candidates) {
@@ -4462,6 +4531,18 @@ export class Checkpoints {
           // A git or disk failure is not a user edit: stop before anything is changed.
           return refuse(`Nothing was changed: Regatta could not check ${f.path} (${errText(err)}).`)
         }
+        if (step.partial && to.kind === 'absent' && rewoundHere(f.path)) {
+          const alias = aliasedEntry(toTree, f.path)
+          if (alias && sameDiskEntry(root, f.path, alias.path) && entryMatches(cur, alias.entry)) {
+            note(f, verb, '')
+            continue
+          }
+        }
+        let expectedFrom = from
+        if (from.kind === 'absent' && cur.kind !== 'absent') {
+          const start = aliasedEntry(fromTree, f.path)
+          if (start && entryMatches(cur, start.entry) && sameDiskEntry(root, f.path, start.path)) expectedFrom = start.entry
+        }
         if (parent === f.path && (cur.kind === 'file' || cur.kind === 'symlink')) leaves.add(parent)
         if (parent && settled.has(parent) && to.kind === 'absent' && cur.kind === 'absent' && !rewound.has(f.path)) {
           note(f, 'kept', ALREADY_BACK)
@@ -4491,7 +4572,7 @@ export class Checkpoints {
         } else if (cur.kind !== 'absent' && entryMatches(cur, to) && !entryMatches(cur, from)) {
           // What belongs here is here. After an unfinished redo that is our own work. Otherwise the user has put it
           // back: it must not count as ours, or a later redo could delete their file. A folder is compared by its files.
-          const ours = step.partial && rewound.has(f.path)
+          const ours = step.partial && rewoundHere(f.path)
           if (to.kind !== 'dir' ? ours || parent : back && (ours || back.some)) {
             if (parent === f.path) settled.add(parent)
             note(f, ours ? verb : 'kept', ours ? '' : to.kind === 'dir' ? FOLDER_BACK : ALREADY_BACK)
@@ -4520,8 +4601,8 @@ export class Checkpoints {
         // In a replacement, what had to go may be gone already: that is in nobody's way.
         const gone = parent !== undefined && cur.kind === 'absent'
         const owner = ownerOf(f.path, cur)
-        if (dir === 'redo' && !entryMatches(cur, to) && (owner || !entryMatches(cur, from))) toRedo.add(f.path)
-        if (!entryMatches(cur, from) && !gone) {
+        if (dir === 'redo' && !entryMatches(cur, to) && (owner || !entryMatches(cur, expectedFrom))) toRedo.add(f.path)
+        if (!entryMatches(cur, expectedFrom) && !gone) {
           if (owner?.undone) {
             return refuse(`Nothing was changed: "${owner.step.label}" came before this step, changed ${f.path} too and is rolled back. Redo that step first.`)
           }
@@ -4548,7 +4629,7 @@ export class Checkpoints {
           note(f, 'kept', 'not touched: it was here before this step began')
           continue
         }
-        const item: PlanItem = { file: f, from: gone && from.kind !== 'dir' ? { kind: 'absent' } : from, to, cur }
+        const item: PlanItem = { file: f, from: gone && from.kind !== 'dir' ? { kind: 'absent' } : expectedFrom, to, cur }
         if (to.kind === 'file' || to.kind === 'symlink') {
           item.extracted = join(tmpDir, String(n++))
           try {
@@ -4558,6 +4639,51 @@ export class Checkpoints {
           }
         }
         eligible.push(item)
+      }
+
+      // ---- Unicode spellings are separate in git, but sometimes one entry on this disk ----
+      // Never guess from the operating system: dev+ino decides, and only while the entry is there.
+      const protectedForms = new Map<string, StepFile[]>()
+      const itemsByForm = new Map<string, PlanItem[]>()
+      for (const f of candidates) {
+        const said = outcome.get(f.path)
+        if (said?.action === 'kept' && said.note !== ALREADY_BACK && said.note !== FOLDER_BACK) {
+          const key = f.path.normalize()
+          protectedForms.set(key, [...(protectedForms.get(key) ?? []), f])
+        }
+      }
+      for (const item of eligible) {
+        const key = item.file.path.normalize()
+        itemsByForm.set(key, [...(itemsByForm.get(key) ?? []), item])
+      }
+      const keepShared = new Set<PlanItem>()
+      for (const item of eligible) {
+        const key = item.file.path.normalize()
+        const group = itemsByForm.get(key) ?? []
+        const kept = (protectedForms.get(key) ?? []).find((f) => f.path !== item.file.path && sameDiskEntry(root, f.path, item.file.path))
+        const conflict = group.find(
+          (other) =>
+            other !== item && (other.to.kind === 'file' || other.to.kind === 'symlink') && (item.to.kind === 'file' || item.to.kind === 'symlink') &&
+            !sameEntry(other.to, item.to) && sameDiskEntry(root, other.file.path, item.file.path)
+        )
+        if (!kept && !conflict) continue
+        note(item.file, 'kept', kept ? `not touched: the same file is kept as ${kept.path}` : 'not touched: the disk cannot hold both spellings of this name')
+        keepShared.add(item)
+      }
+      if (keepShared.size) eligible = eligible.filter((item) => !keepShared.has(item))
+
+      // Before a path is unlinked, the target may hold another spelling of this same entry.
+      for (const item of eligible) {
+        if (item.to.kind !== 'absent') continue
+        const target = aliasedEntry(toTree, item.file.path)
+        if (!target) continue
+        item.aliasTarget = { ...target }
+        item.aliasTarget.extracted = join(tmpDir, String(n++))
+        try {
+          await this.extractBlob(ctx, target.entry.oid, target.entry.size, item.aliasTarget.extracted)
+        } catch (err) {
+          return refuse(`Nothing was changed: Regatta could not read the saved copy of ${target.path} (${errText(err)}).`)
+        }
       }
 
       // ---- programs that have a file open for writing would lose what they write into the replaced file ----
@@ -4688,7 +4814,15 @@ export class Checkpoints {
       // The line break in front keeps a line that a crash cut short from joining this one.
       const record = (path: string, refused = false): void =>
         appendFileSync(join(step.shadowDir, 'op.applied'), `\n${writeRecord(opId, path, refused)}\n`, { flush: true })
+      const satisfied = new Set<string>()
+      const written = new Set<string>()
       for (const item of eligible) {
+        if (satisfied.has(item.file.path)) {
+          applied.push(item)
+          note(item.file, verb, '')
+          continue
+        }
+        if (item.aliasTarget && written.has(item.aliasTarget.path)) item.aliasReady = true
         try {
           const parent = replacements.get(item.file.path)
           if (parent && parent !== item.file.path && outcome.get(parent)?.action === 'kept') throw new Error(`could not replace ${parent}`)
@@ -4714,6 +4848,13 @@ export class Checkpoints {
           if (res === 'applied') {
             applied.push(item)
             note(item.file, verb, '')
+            if (item.to.kind === 'file' || item.to.kind === 'symlink') written.add(item.file.path)
+            if (item.aliasUsed && item.aliasTarget) satisfied.add(item.aliasTarget.path)
+            for (const other of itemsByForm.get(item.file.path.normalize()) ?? []) {
+              if (other !== item && sameEntry(other.to, item.to) && sameDiskEntry(root, other.file.path, item.file.path)) {
+                satisfied.add(other.file.path)
+              }
+            }
           } else if (parent && res.kept !== OPEN_WRITER) {
             throw new Error(res.kept)
           } else {
@@ -4735,10 +4876,12 @@ export class Checkpoints {
           // The parent is itself read back below. Never look through a restored link.
           const parent = replacements.get(item.file.path)
           if (parent && parent !== item.file.path && item.to.kind === 'absent' && outcome.get(parent)?.action === verb) continue
-          const g = this.gate(root, base, item.file.path)
+          const checkPath = item.aliasUsed && item.aliasTarget ? item.aliasTarget.path : item.file.path
+          const wanted = item.aliasUsed && item.aliasTarget ? item.aliasTarget.entry : item.to
+          const g = this.gate(root, base, checkPath)
           const cur = g.ok ? await this.describeCurrent(ctx, g) : null
           // A folder that held only a nested repository is not made again.
-          if (!cur || !(entryMatches(cur, item.to) || (item.to.kind === 'dir' && cur.kind === 'absent'))) unverified.add(item.file.path)
+          if (!cur || !(entryMatches(cur, wanted) || (wanted.kind === 'dir' && cur.kind === 'absent'))) unverified.add(item.file.path)
         } catch {
           unverified.add(item.file.path)
         }

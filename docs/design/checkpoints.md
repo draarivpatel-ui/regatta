@@ -309,6 +309,11 @@ the roll backs left there: the `start` of this step, or that of an older step wh
 A restore writes a copy beside the file (`.regatta-<12 hex>.tmp`) and then puts it in place. After a crash the next start
 removes such copies from the folders of the unfinished operation, before anything takes them for a file of the user.
 
+Names that differ only in Unicode form stay byte exact in the store. Before roll back or redo unlinks one, Regatta asks
+the disk whether another spelling in the target snapshot is the same entry (`dev` and `ino`). Only then the target bytes are
+written instead of unlinking the last copy; on a disk that keeps both spellings, each path is handled on its own. A kept
+spelling protects that shared entry, and the spelling of the directory entry is not rewritten.
+
 **Steps come off a file in order.** Any step that is kept can be rolled back, also one of last week with others after it. For
 each file, Regatta looks which steps changed it later. If what is on disk is what such a step left, and that step is not
 rolled back, the file stays and the result names the step. The other files go back.
