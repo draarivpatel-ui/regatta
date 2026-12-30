@@ -21,6 +21,7 @@ import { BudgetGuard } from './budgets'
 import { SpotFixEngine } from './spotfix'
 import { related } from './paths'
 import { emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, type StorageDeps } from './storage'
+import { countCommitsOnlyOnBranch } from './heats/git-ops'
 import type { StorageReport } from '../shared/types'
 import type { RunOptions } from './heats/runner'
 import { SkillStore } from './skills'
@@ -612,6 +613,20 @@ else if (!isFirst) {
   let lastScan: StorageReport | null = null
   handle('storage:scan', async () => (lastScan = await scanStorage(storageDeps)))
   handle('storage:removeWorktrees', async (paths) => (lastScan = await removeWorktrees(storageDeps, paths)))
+  handle('storage:countTrashBranches', async () => {
+    // Counted only when the person opens the Empty trash confirmation, never on a scan, and one git
+    // process at a time: a big repository pays nothing for a panel it only looks at.
+    const out: Record<string, number> = {}
+    for (const entry of lastScan?.trash ?? []) {
+      if (!entry.branch?.startsWith('regatta/') || !entry.root) continue
+      try {
+        out[entry.trashPath] = await countCommitsOnlyOnBranch(entry.root, entry.branch)
+      } catch {
+        // A branch that cannot be counted simply adds nothing to the sentence.
+      }
+    }
+    return out
+  })
   handle('storage:emptyTrash', async () => {
     const res = await emptyStorageTrash(storageDeps)
     lastScan = res.report

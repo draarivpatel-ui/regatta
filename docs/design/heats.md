@@ -39,7 +39,9 @@ project's own checks decide which change to keep. Nothing reaches the user's bra
    git folder, and deletes its branch through `deleteOwnedBranch` when it still points at the recorded
    commit, is checked out nowhere and was never pushed, keeping the branch and saying so otherwise.
    Because the commits are parked first, a branch no other ref holds is deleted too, and the result
-   says how many commits only it held.
+   says how many commits only it held. Only engine lanes go by the recorded commit: a leftover branch
+   moved to the trash from Settings > Storage is deleted solely when another branch or tag holds its
+   tip.
    **Discard** asks first, then moves every lane worktree to Regatta's trash the same way.
 
 **Copies of the dependencies.** A heat of two lanes needs five copies of `node_modules`: for the baseline, for each lane,

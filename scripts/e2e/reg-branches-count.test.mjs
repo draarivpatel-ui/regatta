@@ -132,8 +132,11 @@ export default async function regBranchesCount() {
       await win.waitForTimeout(300)
       await t.shot('confirm-dark')
 
+      await win.waitForSelector('[data-testid=storage-empty-trash-unique-summary]', { timeout: 15000 })
+      const uniqueSummary = await win.locator('[data-testid=storage-empty-trash-unique-summary]').textContent()
+      t.check('the confirm panel says once how many branches hold commits in no other branch or remote', (uniqueSummary ?? '').includes('of these branches hold commits that are in no other branch or remote') && (uniqueSummary ?? '').includes('Regatta keeps those commits under refs/regatta/discarded'), (uniqueSummary ?? '').slice(0, 160))
       const willDelete = await win.locator('[data-testid=storage-empty-trash-will-delete]').textContent()
-      t.check('the confirm panel names the commits in no other branch or remote', (willDelete ?? '').includes('commit') && (willDelete ?? '').includes('in no other branch or remote'), (willDelete ?? '').slice(0, 160))
+      t.check('the names in the panel carry no per-branch counts', !(willDelete ?? '').includes('in no other branch or remote'), (willDelete ?? '').slice(0, 120))
 
       await win.click('[data-testid=storage-empty-trash-confirm]')
       await win.waitForFunction((count) => document.querySelectorAll('[data-testid=storage-empty-trash-outcome]').length === count, 20, { timeout: 120000 })

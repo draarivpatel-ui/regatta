@@ -391,8 +391,6 @@ export interface TrashEntry {
   /** Program names running inside the entry right now. */
   inUse: string[]
   changedSinceMoved: 'no' | 'yes' | 'unknown'
-  /** Commits the branch holds that no other branch, remote-tracking branch or tag reaches, when it could be counted. */
-  branchUniqueCommits?: number
   emptyError?: string | null
   lastEmptyError?: string | null
 }

@@ -1214,6 +1214,7 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
   it('deletes the branch at its recorded commit despite broken ref copies, because its commits are parked either way', async () => {
     const { repo, worktreesDir, branch, record } = await makeLane('warning')
     const tip = sh(['rev-parse', 'HEAD'], repo).trim()
+    record.expectedBranchTip = tip
     expect((await trashOwnedWorktree(record)).status).toBe('trashed')
     // A sync tool left copies of the main ref with invalid names. They no longer keep the branch:
     // everything it could be the last holder of is parked under refs/regatta/discarded before the delete.

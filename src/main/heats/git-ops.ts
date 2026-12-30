@@ -1781,8 +1781,6 @@ export interface ListedTrashEntry {
   inUse: string[]
   changedSinceMoved: 'yes' | 'no' | 'unknown'
   repaired: boolean
-  /** Commits the branch holds that no other branch, remote-tracking branch or tag reaches, when it could be counted. */
-  branchUniqueCommits?: number
   note?: string | null
   repairError?: string | null
   emptyError?: string | null
@@ -2225,13 +2223,10 @@ export async function trashOwnedWorktree(record: OwnedWorktree): Promise<Worktre
   })()
 
   const branch = record.branch !== undefined ? record.branch : readWorktreeBranchFromIdentity(record.identity)
-  // The commit the branch points at now is the one before any later commits in the trash: recorded
-  // here when the caller did not, so Empty trash can tell a branch a person built upon from the one
-  // Regatta left. Unreadable is not an error; the entry then falls back to keeping unique branches.
-  let expectedBranchTip = record.expectedBranchTip
-  if (!expectedBranchTip && branch?.startsWith('regatta/')) {
-    expectedBranchTip = (await tryGit(['rev-parse', '--verify', '-q', `refs/heads/${branch}`], effectiveRoot))?.trim() || undefined
-  }
+  // Only the engines record the tip (when they retire a lane). A caller that gives none, like a
+  // leftover pane moved to trash from Settings > Storage, leaves it unset: the person may have
+  // built on that branch for days, so Empty trash applies the stricter rule to it.
+  const expectedBranchTip = record.expectedBranchTip
   let keepRef: string
   try {
     keepRef = await keepWorktreeHistory(
@@ -2880,13 +2875,6 @@ export async function listTrash(worktreesDir: string, emptyErrors?: ReadonlyMap<
       ...(emptyError ? { emptyError, lastEmptyError: emptyError } : {})
     })
   }
-  // Count what only each branch holds, for the Empty trash dialog. Best-effort and beside the scan:
-  // a branch that cannot be counted simply shows nothing, and Empty trash counts again before deleting.
-  await mapLimit(out, 2, async (entry) => {
-    if (!entry.branch?.startsWith('regatta/') || !entry.root || entry.note) return
-    const count = await countCommitsOnlyOnBranch(entry.root, entry.branch).catch(() => undefined)
-    if (count !== undefined) entry.branchUniqueCommits = count
-  })
   return out
 }
 
