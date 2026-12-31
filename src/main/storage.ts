@@ -629,7 +629,7 @@ async function unwatchedFileChanged(real: string, unwatched: IndexNotes['unwatch
       onDisk = new Set((await readdir(join(real, folder))).map(spelling))
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
-      if (code !== 'ENOENT') throw err
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err
       onDisk = new Set()
     }
     for (const [path, { oid, mode, skip }] of files) {

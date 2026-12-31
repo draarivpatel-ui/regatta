@@ -3440,13 +3440,6 @@ export async function emptyTrash(
     const folderPresent = folderState === 'present'
     const originalPath = meta?.originalPath ?? trashPath
 
-    if (!key || key !== trashEntryKey(entryPath)) {
-      outcomes.push({ entryId: name, entryPath, trashPath, originalPath, branch: meta?.branch ?? null, status: 'skipped', reason: notConfirmed })
-      continue
-    }
-    const entryId = directoryId(entryPath)
-    const childId = nonMeta.length === 1 ? directoryId(join(entryPath, nonMeta[0]!)) : null
-
     // 1. Check if in use before locking.
     try {
       const users = await processesInside(entryPath, isCaseInsensitive(entryPath))
@@ -3482,6 +3475,17 @@ export async function emptyTrash(
     const entryCommonDir = idGit?.commonDir ?? recovered?.commonDir ?? ''
     const worktreeGitDir = idGit?.gitDir ?? recovered?.gitDir ?? ''
     const entryBranch = meta ? meta.branch : (recovered?.branch ?? null)
+
+    // Nothing was written so far, and an entry that was not confirmed ends here. The window sends no entry that it
+    // said will be skipped, so why it stays is said again: in use (above), or used from another place.
+    if (!key || key !== trashEntryKey(entryPath)) {
+      const usedFrom = worktreeGitDir ? attachedElsewhere(worktreeGitDir, trashPath, meta?.originalPath ?? join(realDir, childName), meta?.repaired === true) : null
+      const reason = usedFrom ? reattachedText(usedFrom, entryRoot, trashPath) : notConfirmed
+      outcomes.push({ entryId: name, entryPath, trashPath, originalPath, branch: entryBranch, status: 'skipped', reason })
+      continue
+    }
+    const entryId = directoryId(entryPath)
+    const childId = nonMeta.length === 1 ? directoryId(join(entryPath, nonMeta[0]!)) : null
 
     if (!entryRoot || !entryCommonDir || !worktreeGitDir) {
       const reason = meta
