@@ -1465,12 +1465,12 @@ describe('removeWorktrees', () => {
     sh(['add', '.'], work)
     sh([...IDENTITY, 'commit', '-m', 'first commit'], work)
     const fromSeparate = addWorktree(work, worktreesDir, 'proj', 'from-separate')
+    writeFileSync(join(fromSeparate, 'notes.txt'), 'mine\n')
     const d = deps({ worktreesDir })
 
     const scanned = await scanStorage(d)
     expect(rowOf(scanned, 'from-bare')).toMatchObject({ repo: realpathSync(bare), removable: true, reason: null })
     expect(rowOf(scanned, 'from-separate')).toMatchObject({ repo: realpathSync(separate), removable: true, reason: null })
-    writeFileSync(join(fromSeparate, 'notes.txt'), 'mine\n')
 
     const report = await removeWorktrees(d, [fromBare, fromSeparate])
     expect(existsSync(fromBare)).toBe(false)
