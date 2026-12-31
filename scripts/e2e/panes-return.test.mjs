@@ -1,0 +1,235 @@
+// Panes that come back after a restart: off is as it was, on brings them back without starting anything, and a press starts one.
+// Every agent here is a stand-in that writes down each call and every byte it gets.
+
+import { execFileSync, spawn } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { launch, makeWorld, removeWorld, repo } from './lib.mjs'
+
+const AGENT = `
+const { appendFileSync, mkdirSync, writeFileSync } = require('node:fs')
+const { spawnSync } = require('node:child_process')
+const [log, name, ...args] = process.argv.slice(2)
+appendFileSync(log + '/calls', JSON.stringify([name, ...args]) + '\\n')
+if (args[0] === '--version') { console.log('0.0.0'); process.exit(0) }
+const resumed = args[args.findIndex((a) => a === '--resume' || a === 'resume') + 1]
+let chat = args.some((a) => a === '--resume' || a === 'resume') ? resumed : null
+if (chat && require('node:fs').existsSync(log + '/gone-' + name)) { console.log('No saved session found with ID ' + chat); process.exit(1) }
+const send = (command, payload) => spawnSync('/bin/sh', ['-c', command], { input: JSON.stringify(payload) })
+const settings = args.includes('--settings') ? JSON.parse(args[args.indexOf('--settings') + 1]) : null
+const hook = (event, more) => settings && send(settings.hooks[event][0].hooks[0].command, { hook_event_name: event, session_id: chat, ...more })
+if (settings) { const source = chat ? 'resume' : 'startup'; chat ||= require('node:crypto').randomUUID(); hook('SessionStart', { source }) }
+if (name === 'codex' && !chat) {
+  const now = new Date(), hex = now.getTime().toString(16).padStart(12, '0')
+  chat = hex.slice(0, 8) + '-' + hex.slice(8) + '-7000-8000-000000000001'
+  const day = process.env.HOME + '/.codex/sessions/' + [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('/')
+  mkdirSync(day, { recursive: true })
+  writeFileSync(day + '/rollout-x-' + chat + '.jsonl', JSON.stringify({ type: 'session_meta', payload: { id: chat, source: 'cli' } }) + '\\n')
+}
+process.stdin.setRawMode?.(true)
+process.stdout.write(name + (resumed && chat === resumed ? ' continues ' + chat : ' is new') + '\\r\\n> ')
+process.stdin.on('data', (data) => {
+  appendFileSync(log + '/bytes', JSON.stringify([name, String(data)]) + '\\n')
+  process.stdout.write(String(data).replace(/\\r/g, '\\r\\n'))
+  if (!String(data).includes('\\r')) return
+  hook('UserPromptSubmit', { prompt: 'words' })
+  hook('Stop')
+  const notify = args.find((a) => a.startsWith('notify='))
+  if (notify) { const [command, ...rest] = JSON.parse(notify.slice(7)); spawnSync(command, [...rest, JSON.stringify({ type: 'agent-turn-complete', 'thread-id': chat, 'last-assistant-message': 'words' })]) }
+  process.stdout.write('done\\r\\n> ')
+})
+`
+
+export default async function panesReturn() {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'regatta-e2e-return-')))
+  const at = (...parts) => join(base, ...parts)
+  const [profile, log, shop, notes, api] = ['profile', 'log', 'shop', 'notes', 'api'].map((name) => (mkdirSync(at(name)), at(name)))
+  // One home for all starts, with the usual stand-ins behind our own.
+  const { world, env: worldEnv } = makeWorld()
+  mkdirSync(at('bin'))
+  writeFileSync(at('agent.cjs'), AGENT)
+  for (const name of ['claude', 'codex', 'gemini', 'mine']) {
+    writeFileSync(at('bin', name), `#!/bin/sh\nexec node "${at('agent.cjs')}" "${log}" ${name} "$@"\n`)
+    chmodSync(at('bin', name), 0o755)
+  }
+  for (const args of [['init', '-q', '-b', 'main'], ['commit', '-qm', 'first', '--allow-empty']]) execFileSync('git', args, { cwd: api })
+  const env = { ...worldEnv, PATH: `${at('bin')}:${worldEnv.PATH}` }
+
+  const file = join(profile, 'regatta-panes.json')
+  const count = join(profile, 'regatta-panes-start.json')
+  const saved = () => JSON.parse(readFileSync(file, 'utf8')).panes
+  const lines = (name) => (existsSync(join(log, name)) ? readFileSync(join(log, name), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [])
+  /** Every start of an agent that was more than the question for its version. */
+  const starts = () => lines('calls').filter((call) => call[1] !== '--version')
+  const others = () => (existsSync(join(world, 'standins.log')) ? readFileSync(join(world, 'standins.log'), 'utf8') : '').split('\n').filter((line) => line && !/ --?version$/.test(line))
+  const stamp = (path) => `${statSync(path).mtimeMs} ${readFileSync(path, 'utf8')}`
+
+  /** The checks of each start. A check made after its app was closed still lands in its list. */
+  const results = []
+  /** Opens the app with the same app data, home and folders as before. */
+  const open = (name) => launch(`panes-return-${name}`, { cwd: api, profile, env })
+  const quit = async (t) => void results.push(await t.close())
+  const shown = (t) => t.win.locator('[data-testid=pane-grid] > section').evaluateAll((panes) => panes.map((p) => `${p.dataset.testid === 'pane' ? 'live' : p.dataset.kind} ${p.querySelector('header .font-mono:not([title])')?.textContent}`))
+  const returned = (t, i) => t.win.locator('[data-testid=returned-pane]').nth(i)
+  const create = (t, opts) => t.win.evaluate((o) => window.regatta.invoke('session:create', { cols: 80, rows: 24, ...o }), opts)
+  const sessions = (t) => t.win.evaluate(() => window.regatta.invoke('session:list'))
+  const until = async (t, ok, ms = 10000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await t.win.waitForTimeout(50)) if (await ok()) return true
+    return false
+  }
+  /** The window has said by then that it showed the panes. */
+  const drawn = (t) => t.win.waitForTimeout(900)
+
+  try {
+    let t = await open('off')
+    await t.step('off', async () => {
+      await t.close()
+      const planted = JSON.stringify({ version: 1, layout: null, panes: [{ agent: 'claude', cwd: shop, worktree: null, branch: null, account: 'claude:system', chat: null, lastUsed: 1, setupDone: true }] })
+      writeFileSync(file, planted, { mode: 0o600 })
+      writeFileSync(count, '{"starts":2}', { mode: 0o600 })
+      const before = [file, count].map(stamp).join()
+      t = await open('off-planted')
+      await t.win.waitForTimeout(1500)
+      t.check('off: the app opens empty, whatever lies in its folder', (await t.win.locator('[data-testid=empty-card]').count()) === 1 && (await shown(t)).length === 0)
+      t.check('off: no word about it either', (await t.win.locator('[data-testid=return-notice]').count()) === 0)
+      await t.startAgent('Terminal')
+      await t.win.waitForTimeout(800)
+      await quit(t)
+      t.check('off: both files keep their bytes and times', [file, count].map(stamp).join() === before)
+      t.check('off: agents are only asked for their version', starts().length === 0 && others().length === 0, JSON.stringify([starts(), others()]))
+      rmSync(file)
+      rmSync(count)
+    })
+
+    // One pane of each kind, in four folders.
+    t = await open('first')
+    await t.step('turning it on', async () => {
+      await t.win.evaluate((project) => window.regatta.invoke('prefs:set', { projectSetupCommands: { [project]: 'echo ran >> "$HOME/setup-ran"; exit 0' } }), api)
+      await t.win.evaluate((command) => window.regatta.invoke('agents:saveCustom', { name: 'My Agent', command, args: ['--key', 'key-in-an-argument'] }), at('bin', 'mine'))
+      await t.win.keyboard.press('Meta+,')
+      const toggle = t.win.locator('[data-testid=pref-return-panes]')
+      await toggle.waitFor({ timeout: 5000 })
+      t.check('the setting is off until it is turned on', (await toggle.getAttribute('aria-checked')) === 'false')
+      await toggle.click()
+      await t.win.waitForFunction(() => document.querySelector('[data-testid=pref-return-panes]')?.getAttribute('aria-checked') === 'true', null, { timeout: 5000 })
+      await t.win.keyboard.press('Escape')
+      const agents = await t.win.evaluate(() => window.regatta.invoke('agents:list'))
+      const mine = agents.find((a) => a.kind.startsWith('custom:')).kind
+      await create(t, { agent: 'claude', cwd: shop })
+      await create(t, { agent: 'codex', cwd: notes })
+      await create(t, { agent: mine, cwd: shop })
+      await create(t, { agent: 'shell', cwd: notes })
+      await create(t, { agent: 'gemini', isolate: true })
+      await until(t, () => starts().length === 4)
+      for (const i of [0, 1]) await t.typeInto(i, 'words of a prompt')
+      t.check('the chats of Claude Code and Codex are saved after a prompt', await until(t, () => existsSync(file) && saved().filter((p) => p.chat).length === 2))
+      await t.win.click('[data-testid=layout-button]')
+      await t.win.click('[data-testid=layout-nine]')
+      await t.win.waitForTimeout(700)
+    })
+    await quit(t)
+    const panes = saved()
+    t.check('a normal quit leaves all panes in the file', panes.map((p) => p.agent.replace(/:.*/, '')).join() === 'claude,codex,custom,shell,gemini', panes.map((p) => p.agent).join())
+    t.check('the file is for this person only and holds no secret and no text', (statSync(file).mode & 0o777) === 0o600 && !/words|key-in|setup-ran|notify|\/bin\//.test(readFileSync(file, 'utf8')))
+    t.check('after a normal quit no start is counted', !existsSync(count))
+    const lane = panes[4].worktree
+    const calls = starts().length
+    const bytes = lines('bytes').length
+    const setups = readFileSync(join(worldEnv.HOME, 'setup-ran'), 'utf8')
+    const places = ['chat claude', 'chat codex', 'new my-agent', 'terminal shell', 'new gemini']
+
+    t = await open('back')
+    await t.step('back', async () => {
+      await until(t, async () => (await shown(t)).length === 5)
+      t.check('all panes are in their old places', (await shown(t)).join() === places.join(), (await shown(t)).join())
+      t.check('and so is the layout', (await t.win.locator('[data-testid=pane-grid]').getAttribute('data-layout')) === 'nine')
+      t.check('each says its folder', (await returned(t, 1).locator('header').innerText()).includes('notes'))
+      t.check('the chat warns before the press', /^Last used today, .*\. A saved goal or timed task may start again and use your plan\.$/.test(await returned(t, 0).locator('[data-testid=returned-line]').innerText()))
+      t.check('they are listed in the Fleet, but not as agents', (await t.win.locator('[data-testid=fleet-returned-row]').count()) === 5 && /^0 agents/.test(await t.win.locator('[data-testid=fleet-sidebar] .truncate.border-b').innerText()))
+      t.check('no button has the focus', await t.win.evaluate(() => document.activeElement?.tagName !== 'BUTTON'))
+      await t.shot('back')
+
+      const focused = () => t.win.evaluate(() => [...document.querySelectorAll('[data-testid=returned-pane]')].findIndex((p) => p.dataset.focused === 'true'))
+      const from = await focused()
+      await t.win.keyboard.press('Meta+]')
+      t.check('Cmd+] goes on to the next one', from === 4 && (await focused()) === 0)
+      await t.win.keyboard.press('Enter')
+      await t.win.keyboard.type('x\n')
+      await t.win.keyboard.press('Meta+Enter')
+      t.check('one of them can fill the grid', (await shown(t)).join() === places[0] && (await t.win.locator('[data-testid=pane-grid]').getAttribute('data-maximized')) !== '')
+      await t.win.keyboard.press('Meta+Enter')
+      t.check('and goes back to its place', (await shown(t)).join() === places.join())
+      // The key goes down somewhere else and is still held when the button gets the focus.
+      await returned(t, 0).locator('[data-testid=returned-start]').focus()
+      await t.win.evaluate(() => {
+        const button = document.activeElement
+        for (let i = 0; i < 5; i++) if (button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }))) button.click()
+      })
+      await t.win.waitForTimeout(10000)
+      t.check('10 seconds later nothing runs', (await sessions(t)).length === 0)
+      t.check('no agent was started and none got a byte', starts().length === calls && lines('bytes').length === bytes && others().length === 0, JSON.stringify(starts().slice(calls)))
+      t.check('no setup command ran', readFileSync(join(worldEnv.HOME, 'setup-ran'), 'utf8') === setups)
+    })
+    await quit(t)
+    const same = () => JSON.stringify(saved()) === JSON.stringify(panes)
+    t.check('nothing pressed, quit: the file is the same', same())
+    t = await open('back-again')
+    await drawn(t)
+    t.check('opened again they are all back again', (await shown(t)).join() === places.join())
+    await t.step('a second start', async () => {
+      const before = stamp(file)
+      const second = spawn(createRequire(import.meta.url)('electron'), ['.'], { cwd: repo, env: await t.app.evaluate(() => ({ ...process.env })), stdio: 'ignore' })
+      await new Promise((resolve) => second.once('exit', resolve))
+      t.check('a second start changes no file and no pane', stamp(file) === before && (await shown(t)).join() === places.join())
+    })
+    await quit(t)
+    t.check('and after that quit too', same())
+
+    // What is not there any more.
+    renameSync(shop, at('shop-moved'))
+    rmSync(join(lane, '.git'))
+    writeFileSync(join(log, 'gone-codex'), '')
+    t = await open('press')
+    await t.step('press', async () => {
+      const kinds = ['no-folder claude', 'chat codex', 'no-folder my-agent', 'terminal shell', 'no-folder gemini']
+      t.check('a folder that is gone is said to be gone, and so is the rest of a worktree', await until(t, async () => (await shown(t)).join() === kinds.join()), (await shown(t)).join())
+      await returned(t, 0).locator('[data-testid=returned-start]').click()
+      await t.win.waitForTimeout(300)
+      t.check('looking again starts nothing', starts().length === calls && (await shown(t))[0] === kinds[0])
+      renameSync(at('shop-moved'), shop)
+      await returned(t, 0).locator('[data-testid=returned-start]').click()
+      t.check('once the folder is back, its panes can go on', await until(t, async () => (await shown(t)).join() === [...places.slice(0, 4), kinds[4]].join()), (await shown(t)).join())
+
+      await returned(t, 0).locator('[data-testid=returned-start]').dblclick()
+      await until(t, async () => (await shown(t))[0] === 'live claude')
+      await t.win.waitForTimeout(2000)
+      const [claude, ...more] = starts().slice(calls)
+      t.check('a double click starts one agent, with its chat', more.length === 0 && claude?.[1] === '--resume' && claude[2] === panes[0].chat, JSON.stringify([claude?.slice(0, 3), more.length]))
+      t.check('it stands in its old place', (await shown(t))[0] === 'live claude' && (await sessions(t)).length === 1)
+      t.check('nobody typed a word to it', lines('bytes').length === bytes, JSON.stringify(lines('bytes').slice(bytes)))
+
+      // A chat that is not there any more: the agent says so, and Restart opens a new one.
+      await returned(t, 0).locator('[data-testid=returned-start]').click()
+      await t.waitForState(1, 'failed')
+      t.check('Codex says that its chat is gone', (await t.textOf(1)).includes('No saved session found'))
+      await t.pane(1).locator('button', { hasText: 'Restart' }).click()
+      t.check('Restart opens a new chat', await until(t, () => starts().length === calls + 3) && !starts().at(-1).includes('resume'), JSON.stringify(starts().at(-1).slice(0, 2)))
+      rmSync(join(log, 'gone-codex'))
+
+      const agents = await t.win.evaluate(() => window.regatta.invoke('agents:list'))
+      await t.win.evaluate((id) => window.regatta.invoke('agents:removeCustom', id), agents.find((a) => a.kind.startsWith('custom:')).kind)
+      t.check('an agent that was removed says so and has no button', await until(t, async () => (await shown(t)).some((p) => p.startsWith('no-agent'))) && (await t.win.locator('[data-kind=no-agent] [data-testid=returned-start]').count()) === 0)
+      await t.win.locator('[data-kind=no-agent] [aria-label="Close pane"]').click()
+      t.check('it can be closed', await until(t, async () => !(await shown(t)).some((p) => p.startsWith('no-agent'))))
+      await t.win.waitForTimeout(700)
+    })
+    await quit(t)
+    t.check('a chat that went on is still known, though nothing was typed', saved()[0].chat === panes[0].chat)
+  } finally {
+    removeWorld(world)
+    rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  }
+  return results.flat()
+}

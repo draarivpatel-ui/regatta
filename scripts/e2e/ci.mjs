@@ -39,6 +39,8 @@ export const SECONDS = {
   night: 48,
   onboarding: 10,
   packaged: 1,
+  'panes-return': 40,
+  'panes-return-starts': 20,
   polish: 10,
   polish2: 10,
   preview: 5,

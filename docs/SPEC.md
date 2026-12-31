@@ -52,6 +52,15 @@ accounts and subscriptions.
   numbers; clicking opens the file at that line. A search still running stops when Regatta quits.
 - **Quick actions (Cmd+K):** one searchable list of every command: switch mode, start any agent,
   pick a layout, open Inbox, Broadcast, Settings, panels, change folder.
+- **Panes from before a restart:** off until "Bring my panes back when Regatta opens" is turned on in
+  Settings, General. Then the panes that were open come back with their folder, agent, order and
+  layout. They have the usual header, one line and one button: "Continue chat" for Claude Code and
+  Codex, "Start Gemini CLI" and the like for a new chat with any other agent, "Open a new terminal"
+  for a terminal. Nothing starts and nothing is sent before the press, and the press sends no
+  prompt. Continuing a chat warns that a saved goal or timed task may start again. When the folder,
+  the agent or the sign-in is gone, the line says so. The Fleet sidebar shows these panes in grey.
+  The saved file holds no text of a chat and no key. After two starts that did not finish, Regatta
+  opens empty, says why and offers "Try again".
 - **Settings:** sections General, Appearance, Agents, Skills, Services, MCP, Agent tools, Usage,
   Notifications, Dictation, Servers, Storage, Labs, About.
 - **Notifications:** when an agent starts needing you, or finishes, while Regatta is in the
