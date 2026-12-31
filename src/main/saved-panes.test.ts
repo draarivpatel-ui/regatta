@@ -34,7 +34,7 @@ vi.mock('@lydell/node-pty', () => ({
   }
 }))
 
-const { PaneList, PANES_FILE, isOwnCodexChat, opensOtherChat, readPanesFile, removePanesFiles, savedFolders } = await import('./saved-panes')
+const { PaneList, PANES_FILE, isOwnCodexChat, readPanesFile, removePanesFiles, savedFolders } = await import('./saved-panes')
 const { SessionManager } = await import('./sessions')
 
 const CHAT = '550e8400-e29b-41d4-a716-446655440000'
@@ -174,7 +174,7 @@ describe('the list of panes', () => {
     const text = readFileSync(file, 'utf8')
     expect(text).toContain(CHAT)
     expect(text).not.toMatch(/key-in|words of|title-of|transcript|sleep 5|\/bin\/|notify/)
-    expect(Object.keys(saved()[0]!).sort()).toEqual(['account', 'agent', 'begun', 'branch', 'chat', 'cwd', 'lastUsed', 'setupDone', 'worktree'])
+    expect(Object.keys(saved()[0]!).sort()).toEqual(['account', 'agent', 'begun', 'branch', 'chat', 'cwd', 'lastUsed', 'setupDone', 'unsure', 'worktree'])
   })
 
   it.each(['openSync', 'writeFileSync', 'fsyncSync', 'renameSync'])('keeps the file from before when a save stops at %s', async (step) => {
@@ -228,7 +228,7 @@ describe('the list of panes', () => {
 
 describe('panes that cannot be kept', () => {
   beforeEach(() => void vi.useFakeTimers())
-  const slot = (i: number, cwd = '/work/shop') => ({ id: `p${i}`, pane: { agent: 'shell' as const, cwd, worktree: null, branch: null, account: null, chat: null, begun: true, lastUsed: 1, setupDone: true } })
+  const slot = (i: number, cwd = '/work/shop') => ({ id: `p${i}`, pane: { agent: 'shell' as const, cwd, worktree: null, branch: null, account: null, chat: null, unsure: false, begun: true, lastUsed: 1, setupDone: true } })
 
   it('are none when there are 200 of them', () => {
     const { list, quit } = app()
@@ -247,45 +247,6 @@ describe('panes that cannot be kept', () => {
     const next = app()
     next.quit()
     expect(readPanesFile(file)!.lost).toBe(0)
-  })
-})
-
-describe('a line that can take a Codex pane to another chat', () => {
-  it.each([
-    ['/new', false],
-    ['/clear', false],
-    ['/resume', false],
-    ['/fork', false],
-    ['/new boat list', false],
-    ['/', false],
-    ['/re', false],
-    ['/ne', false],
-    ['', true],
-    ['/', true],
-    ['some words/new', true],
-    ['/new a/b', true]
-  ])('%j, with other keys: %s', (line, edited) => {
-    expect(opensOtherChat(line, edited, false)).toBe(true)
-  })
-
-  it.each([
-    ['', false],
-    ['/newfoo bar', false],
-    ['/newer', false],
-    ['/ne boats', false],
-    ['/resumes the work', false],
-    ['/status', false],
-    ['/compact', false],
-    ['make a /new page', false],
-    ['new', false],
-    ['fix the list', true]
-  ])('is not %j, with other keys: %s', (line, edited) => {
-    expect(opensOtherChat(line, edited, false)).toBe(false)
-  })
-
-  it('can be a wrong one from before that was put right with other keys', () => {
-    expect(opensOtherChat('ew', true, true)).toBe(true)
-    expect(opensOtherChat('fix the list', false, true)).toBe(false)
   })
 })
 
@@ -329,66 +290,12 @@ describe('the chat of a pane', () => {
     expect(chat()).toBe(OTHER)
   })
 
-  it('counts for Codex when its file says it is no helper', async () => {
-    const own = '019b7000-0000-7000-8000-000000000001'
-    const helper = '019b7000-0000-7000-8000-000000000002'
-    const lost = '019b7000-0000-7000-8000-000000000003'
-    const made = new Date(parseInt('019b70000000', 16))
-    const day = join(dir, 'codex', 'sessions', String(made.getFullYear()), String(made.getMonth() + 1).padStart(2, '0'), String(made.getDate()).padStart(2, '0'))
-    mkdirSync(day, { recursive: true })
-    const meta = (id: string, more: object): string => `${JSON.stringify({ type: 'session_meta', payload: { id, source: 'cli', ...more } })}\n{"text":"words"}\n`
-    writeFileSync(join(day, `rollout-2025-12-30T10-00-00-${own}.jsonl`), meta(own, {}))
-    writeFileSync(join(day, `rollout-2025-12-30T10-00-00-${helper}.jsonl`), meta(helper, { source: { subagent: { thread_spawn: { parent_thread_id: own } } } }))
-    expect(await isOwnCodexChat(join(dir, 'codex'), own)).toBe(true)
-    writeFileSync(join(day, `rollout-2025-12-30T10-00-00-${own}.jsonl`), meta(own, { parent_thread_id: helper }))
-    expect(await isOwnCodexChat(join(dir, 'codex'), own)).toBe(false)
-    writeFileSync(join(day, `rollout-2025-12-30T10-00-00-${own}.jsonl`), meta(own, {}))
+  it('goes on in the copy that /branch makes in Claude Code', async () => {
     const { start, manager, list } = app()
-    const id = await start('codex')
-    for (const chat of [own, helper, lost]) manager.onHook(id, 'notify', { type: 'agent-turn-complete', 'thread-id': chat })
-    await vi.waitFor(() => expect(list.list()[0]!.pane.chat).toBe(own))
-    await new Promise((r) => setTimeout(r, 50))
-    expect(list.list()[0]!.pane.chat).toBe(own)
-
-    // Another chat opens. What Codex said about the one before does not count, also when it is still being looked at.
-    const type = (text: string): void => [text, '\r'].forEach((data) => manager.write(id, data))
-    const chat = (): string | null => list.list()[0]!.pane.chat
-    type('fix the list')
-    expect(chat()).toBe(own)
-    type('/new')
-    expect(chat()).toBe(null)
-    manager.onHook(id, 'notify', { 'thread-id': own })
-    type('/clear')
-    await new Promise((r) => setTimeout(r, 50))
-    expect(chat()).toBe(null)
-    // It counts again after the next turn in it.
-    manager.onHook(id, 'notify', { 'thread-id': own })
-    await vi.waitFor(() => expect(chat()).toBe(own))
-    // Codex does not know /nwe and leaves it there. The person goes to its end and puts it right.
-    type('/nwe')
-    expect(chat()).toBe(own)
-    for (const key of ['\x1b[F', '\x7f', '\x7f', 'ew', '\r']) manager.write(id, key)
-    expect(chat()).toBe(null)
-    manager.onHook(id, 'notify', { 'thread-id': own })
-    await vi.waitFor(() => expect(chat()).toBe(own))
-    // Chosen with the arrow keys, from the menu or the list of agents.
-    for (const key of ['\x1b[D', '\x1b[B', '\r']) manager.write(id, key)
-    expect(chat()).toBe(null)
-  })
-
-  it('is forgotten at /new in Codex also while the setting is off', async () => {
-    const own = '019b7000-0000-7000-8000-000000000001'
-    const { start, manager, list } = app(false)
-    const id = await start('codex')
-    manager.onHook(id, 'notify', { 'thread-id': own })
-    for (const data of ['/new', '\r']) manager.write(id, data)
-    const made = new Date(parseInt('019b70000000', 16))
-    const day = join(dir, 'codex', 'sessions', String(made.getFullYear()), String(made.getMonth() + 1).padStart(2, '0'), String(made.getDate()).padStart(2, '0'))
-    mkdirSync(day, { recursive: true })
-    writeFileSync(join(day, `rollout-x-${own}.jsonl`), JSON.stringify({ type: 'session_meta', payload: { id: own, source: 'cli' } }))
-    list.setSaving(true)
-    await new Promise((r) => setTimeout(r, 50))
-    expect(list.list()[0]!.pane.chat).toBe(null)
+    const id = await start('claude')
+    manager.onHook(id, 'UserPromptSubmit', { session_id: CHAT })
+    manager.onHook(id, 'SessionStart', { session_id: OTHER, source: 'fork' })
+    expect(list.list()[0]!.pane.chat).toBe(OTHER)
   })
 
   it('is one that never began until something is sent, and again after /clear', async () => {
@@ -405,8 +312,170 @@ describe('the chat of a pane', () => {
   })
 })
 
+describe('the chat of a Codex pane', () => {
+  const [own, helper, second, unfiled] = [1, 2, 3, 4].map((n) => `019b7000-0000-7000-8000-00000000000${n}`) as [string, string, string, string]
+  let day = ''
+  const chatFile = (id: string, more: object = {}): void => writeFileSync(join(day, `rollout-x-${id}.jsonl`), `${JSON.stringify({ type: 'session_meta', payload: { id, source: 'cli', ...more } })}\n{"text":"words"}\n`)
+  beforeEach(() => {
+    const made = new Date(parseInt('019b70000000', 16))
+    day = join(dir, 'codex', 'sessions', String(made.getFullYear()), String(made.getMonth() + 1).padStart(2, '0'), String(made.getDate()).padStart(2, '0'))
+    mkdirSync(day, { recursive: true })
+    chatFile(own)
+    chatFile(helper, { source: { subagent: { thread_spawn: { parent_thread_id: own } } } })
+    chatFile(second)
+  })
+  /** A pane, what is typed into it, a turn that ends, and what is known of its chat after a look at the files. */
+  const codex = async (saving = true, chat: string | null = null, choose = false) => {
+    const { manager, list, quit } = app(saving)
+    const { id } = await manager.create({ agent: 'codex', cols: 80, rows: 24, cwd: dir }, undefined, null, { id: 'pane', chat, choose })
+    const type = (...keys: string[]): void => keys.forEach((key) => manager.write(id, key))
+    const ends = (chat: string): void => void manager.onHook(id, 'notify', { type: 'agent-turn-complete', 'thread-id': chat })
+    const looked = async (): Promise<string | null> => {
+      await new Promise((r) => setTimeout(r, 40))
+      const { chat, unsure } = list.list()[0]!.pane
+      return unsure ? `unsure${chat ?? ''}` : chat
+    }
+    return { manager, list, quit, type, ends, looked, id }
+  }
+
+  it('is the one its first finished turn names, and not one of a helper', async () => {
+    expect(await isOwnCodexChat(join(dir, 'codex'), own)).toBe(true)
+    chatFile(second, { parent_thread_id: helper })
+    expect(await isOwnCodexChat(join(dir, 'codex'), second)).toBe(false)
+    const { type, ends, looked } = await codex()
+    expect(await looked()).toBe(null)
+    type('fix the list', '\r')
+    // Codex gives each chat its name in one of its own, of which it keeps no file.
+    for (const chat of [helper, unfiled, own, helper, unfiled, own]) ends(chat)
+    expect(await looked()).toBe(own)
+  })
+
+  it('is unsure for good from the first key that may leave it, whatever Codex names after that', async () => {
+    const { type, ends, looked, quit, manager, list, id } = await codex()
+    type('fix the list', '\r')
+    ends(own)
+    expect(await looked()).toBe(own)
+    // Seen while it is typed, not only at Enter.
+    type('/')
+    expect(await looked()).toBe('unsure')
+    type('new', '\r', 'hello', '\r')
+    ends(second)
+    expect(await looked()).toBe('unsure')
+    // The turn in the chat that was left ends late.
+    ends(own)
+    expect(await looked()).toBe('unsure')
+    list.saveNow()
+    expect(saved()[0]).toMatchObject({ chat: null, unsure: true, begun: true })
+    // Until its agent is started again.
+    await manager.restart(id)
+    expect(await looked()).toBe(null)
+    quit()
+  })
+
+  // Each of these went on with the older chat once.
+  it.each([
+    ['a turn of the chat that was left ends late', ['/new', '\r', 'hello', '\r'], [own]],
+    ['a refused command is put right with Backspace', [...'/nwe', '\r', '\x7f', '\x7f', 'e', 'w', '\r'], []],
+    ['"?" stands before the command', [...'?/new', '\r'], []],
+    ['Tab completes the command', [...'/ne', '\t', ...'boats', '\r'], []],
+    ['Tab queues the command during a turn, which ends after it', [...'/new', '\t', '\t'], [own]]
+  ])('is not the one from before when %s', async (_name, keys, late) => {
+    const { type, ends, looked, list } = await codex()
+    type('fix the list', '\r')
+    ends(own)
+    expect(await looked()).toBe(own)
+    type(...keys)
+    late.forEach(ends)
+    await looked()
+    expect(list.list()[0]!.pane.chat).toBe(null)
+  })
+
+  it('is unsure when a key came while the file was still looked at', async () => {
+    const { type, ends, looked } = await codex()
+    ends(own)
+    type('/')
+    expect(await looked()).toBe('unsure')
+  })
+
+  it('is unsure when another one of the person comes, though no key was seen', async () => {
+    const { ends, looked } = await codex()
+    ends(own)
+    ends(second)
+    expect(await looked()).toBe('unsure')
+  })
+
+  it('stays the one it goes on with after the start', async () => {
+    const { type, ends, looked } = await codex(true, own)
+    expect(spawned[0]!.args.slice(0, 2)).toEqual(['resume', own])
+    type('go on', '\r')
+    for (const chat of [helper, unfiled, own]) ends(chat)
+    expect(await looked()).toBe(own)
+  })
+
+  it('is unsure at a click, and while the setting is off too', async () => {
+    const { type, ends, looked, list } = await codex(false)
+    ends(own)
+    type('\x1b[<0;10;5M')
+    list.setSaving(true)
+    expect(await looked()).toBe('unsure')
+  })
+
+  it.each(['[tui]\nvim_mode_default = true\n', '[tui.keymap.composer]\nsubmit = "ctrl-s"\n'])('is unsure at any other key when keys are set up in Codex: %j', async (config) => {
+    for (const saving of [true, false]) {
+      writeFileSync(join(dir, 'codex', 'config.toml'), config)
+      const { type, ends, looked, list, quit } = await codex(saving)
+      type('fix the list', '\r')
+      ends(own)
+      type('\x1b', 'k', '\r')
+      if (!saving) list.setSaving(true)
+      expect(await looked()).toBe('unsure')
+      quit()
+      rmSync(file)
+      if (saving) writeFileSync(join(dir, 'codex', 'config.toml'), 'model = "gpt"\n')
+      else rmSync(join(dir, 'codex', 'config.toml'))
+      const usual = await codex(saving)
+      usual.type('\x1b', 'k', '\r')
+      usual.ends(own)
+      if (!saving) usual.list.setSaving(true)
+      expect(await usual.looked()).toBe(own)
+      usual.quit()
+      rmSync(file)
+    }
+  })
+
+  it('does not matter for another agent', async () => {
+    const { start, manager, list } = app()
+    const id = await start('claude')
+    manager.onHook(id, 'UserPromptSubmit', { session_id: CHAT })
+    for (const key of ['/', '\x1b[A', '\x1b[<0;10;5M']) manager.write(id, key)
+    expect(list.list()[0]!.pane).toMatchObject({ chat: CHAT, unsure: false })
+  })
+
+  it('can be chosen in the list of Codex, where no key makes it unsure', async () => {
+    const { type, ends, looked } = await codex(true, null, true)
+    expect(spawned[0]!.args).toEqual(['resume', '-c', 'notify=["x"]'])
+    type('b', '\x7f', '\t', '\x1b[B', '\x1b[A', '\x1b[<0;10;5M', '/', '\x1b[B', '\r')
+    expect(await looked()).toBe(null)
+    type('go on', '\r')
+    ends(second)
+    expect(await looked()).toBe(second)
+    type('\x1b[A')
+    expect(await looked()).toBe('unsure')
+  })
+
+  it.each([
+    ['Enter sent a prompt instead', ['\x1b', 'hello', '\r', '/']],
+    ['Tab sent one', ['\x1b', 'hello', '\t', '/']],
+    ['a command came in one piece with it', ['hello\r/new\r']]
+  ])('is unsure at a command after the list when %s', async (_name, keys) => {
+    const { type, looked } = await codex(true, null, true)
+    type(...keys)
+    expect(await looked()).toBe('unsure')
+  })
+})
+
 describe('a file of panes', () => {
-  const good = { agent: 'claude', cwd: '/work/shop', worktree: null, branch: null, account: 'claude:system', chat: CHAT, begun: true, lastUsed: 5, setupDone: true }
+  const good = { agent: 'claude', cwd: '/work/shop', worktree: null, branch: null, account: 'claude:system', chat: CHAT, unsure: false, begun: true, lastUsed: 5, setupDone: true }
   const write = (panes: unknown, rest: object = {}): void => writeFileSync(file, JSON.stringify({ version: 1, layout: { id: 'four', pinned: true }, panes, ...rest }), { mode: 0o600 })
   const readOne = (patch: object): object | undefined => {
     write([{ ...good, ...patch }, good])
@@ -441,6 +510,9 @@ describe('a file of panes', () => {
     ['a chat that is an option', { chat: '--dangerously-skip-permissions' }, { chat: null }],
     ['a chat with more behind it', { chat: `${CHAT} --flag` }, { chat: null }],
     ['a chat of an agent that cannot continue one', { agent: 'gemini' }, { agent: 'gemini', chat: null }],
+    ['a chat of a pane that is unsure', { agent: 'codex', unsure: true }, { agent: 'codex', chat: null, unsure: true }],
+    ['an agent other than Codex that is unsure', { chat: null, unsure: true }, { chat: null }],
+    ['a word for unsure', { agent: 'codex', unsure: 'yes' }, { agent: 'codex' }],
     ['a branch with a line break', { branch: 'a\nb' }, { branch: null }],
     ['a sign-in that is a path', { account: 'claude:../../x' }, { account: null }],
     ['a time that has not come', { lastUsed: 11 }, { lastUsed: null }],

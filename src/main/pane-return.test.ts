@@ -84,7 +84,7 @@ afterEach(() => {
 const wait = async (ms: number): Promise<void> => void (await vi.advanceTimersByTimeAsync(ms))
 const until = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: 5000 })
 const agent = (kind: 'claude' | 'codex' | 'gemini' | 'shell', installed = true): DetectedAgent => ({ ...AGENTS[kind], installed, path: installed ? `/bin/${kind}` : null, version: null })
-const pane = (patch: object = {}): object => ({ agent: 'claude', cwd: work, worktree: null, branch: null, account: 'claude:system', chat: CHAT, begun: true, lastUsed: 5, setupDone: true, ...patch })
+const pane = (patch: object = {}): object => ({ agent: 'claude', cwd: work, worktree: null, branch: null, account: 'claude:system', chat: CHAT, unsure: false, begun: true, lastUsed: 5, setupDone: true, ...patch })
 const plant = (...panes: object[]): void => writeFileSync(join(dir, PANES_FILE), JSON.stringify({ version: 1, layout: { id: 'six', pinned: true }, panes }), { mode: 0o600 })
 const files = (): string[] => readdirSync(dir).filter((name) => name.startsWith('regatta-panes')).sort()
 const saved = (name = PANES_FILE): Record<string, unknown>[] => JSON.parse(readFileSync(join(dir, name), 'utf8')).panes
@@ -289,6 +289,21 @@ describe('panes that came back', () => {
     expect(saved()).toEqual([])
   })
 
+  it('open the list of Codex when nobody knows which chat was last, and say nothing to it', async () => {
+    const codex = { agent: 'codex', account: 'codex:system', chat: null }
+    plant(pane({ ...codex, unsure: true }), pane(codex), pane({ ...codex, begun: false }), pane({ chat: null }))
+    const { kinds, press, list, quit } = app()
+    expect(kinds()).toEqual(['unsure', 'unnamed', 'unused', 'new'])
+    await press(1)
+    await press(0)
+    expect(spawned.map(({ args }) => args)).toEqual([['resume'], ['resume']])
+    expect(written).toEqual([])
+    // Nothing was picked yet, so the next start asks again.
+    expect(list.list()[0]!.pane).toMatchObject({ chat: null, unsure: false, begun: true })
+    quit()
+    expect(app().kinds()).toEqual(['unnamed', 'unnamed', 'unused', 'new'])
+  })
+
   it('do not wait for a disk that does not answer', async () => {
     disk.hang = join(dir, 'net')
     plant(...['a', 'b', 'c', 'd', 'e'].map((name) => pane({ cwd: join(dir, 'net', name), chat: null })), pane({ cwd: join(dir, 'gone') }), pane())
@@ -324,7 +339,7 @@ describe('panes that came back', () => {
   it('say how many could not be kept, once', async () => {
     plant(pane(), pane({ cwd: 'nowhere' }), pane({ cwd: '/a/../b' }))
     const first = app()
-    expect(first.back.state().notice).toEqual({ text: '2 panes from last time could not be kept.', again: false })
+    expect(first.back.state().notice).toEqual({ text: '2 panes from last time could not be kept.', again: false, older: false })
     first.back.dismiss()
     expect(first.back.state().notice).toBe(null)
     first.back.drawn()
@@ -451,7 +466,7 @@ describe('starts that go wrong', () => {
     app().kill()
     app().quit()
     const fourth = app()
-    expect(fourth.back.state().notice).toEqual({ text: TWICE, again: true })
+    expect(fourth.back.state().notice).toEqual({ text: TWICE, again: true, older: false })
     // Its folders count as in use as long as the window says why.
     expect(savedFolders(dir)).toContain(work)
     fourth.back.dismiss()
@@ -485,7 +500,10 @@ describe('starts that go wrong', () => {
     app().back.dismiss()
     expect(files()).toEqual([ASIDE, PANES_FILE])
     leaveOut(other)
-    app().back.dismiss()
+    const last = app()
+    // The older list is not offered any more, but it is there until now.
+    expect(last.back.state().notice).toMatchObject({ again: true, older: true })
+    last.back.dismiss()
     expect(files()).toEqual([SECOND, PANES_FILE])
     expect(saved(SECOND)[0]).toMatchObject({ cwd: other })
   })
@@ -494,7 +512,8 @@ describe('starts that go wrong', () => {
     writeFileSync(join(dir, ASIDE), 'from before')
     writeFileSync(join(dir, PANES_FILE), '{"version":2,"panes":[]}', { mode: 0o600 })
     const { back, quit } = app()
-    const unread = { text: 'Your panes from last time could not be read.', again: true }
+    // The one from before goes with the note, so its button says so.
+    const unread = { text: 'Your panes from last time could not be read.', again: true, older: true }
     expect(back.state().notice).toEqual(unread)
     expect(readFileSync(join(dir, ASIDE), 'utf8')).toBe('from before')
     expect(readFileSync(join(dir, SECOND), 'utf8')).toContain('"version":2')
@@ -508,6 +527,42 @@ describe('starts that go wrong', () => {
     back.close(back.state().panes[0]!.id)
     quit()
     expect(saved()).toEqual([])
+  })
+
+  it('go on as they were when Try again brings nothing back', async () => {
+    writeFileSync(join(dir, PANES_FILE), '{"version":2,"panes":[]}', { mode: 0o600 })
+    app().quit()
+    plant(pane())
+    const { back, quit } = app()
+    back.drawn()
+    back.tryAgain()
+    // Nothing new is shown, so the window has nothing to say. The start is still a good one.
+    quit()
+    expect(JSON.parse(readFileSync(join(dir, COUNT), 'utf8'))).toMatchObject({ starts: 0, aside: [ASIDE] })
+    const next = app()
+    next.back.drawn()
+    next.back.tryAgain()
+    await wait(20_000)
+    next.kill()
+    expect(JSON.parse(readFileSync(join(dir, COUNT), 'utf8'))).toMatchObject({ starts: 0, aside: [ASIDE] })
+  })
+
+  it('stay in their file when a full disk keeps their new name from being written down', () => {
+    plant(pane())
+    app().kill()
+    app().kill()
+    disk.full = true
+    const third = app()
+    expect(third.back.state()).toMatchObject({ panes: [], notice: { again: false } })
+    third.back.dismiss()
+    expect(third.back.state().notice).toBe(null)
+    third.quit()
+    expect(files()).toEqual([COUNT, PANES_FILE])
+    disk.full = false
+    const fourth = app()
+    expect(fourth.back.state().notice).toEqual({ text: TWICE, again: true, older: false })
+    fourth.back.tryAgain()
+    expect(fourth.kinds()).toEqual(['chat'])
   })
 
   it('do not come from a counter somebody else put there', () => {

@@ -3,13 +3,14 @@
 //
 // The file names folders, agents and chats by their ids. No arguments, commands, prompts or screen text ever go in.
 
-import { closeSync, constants, existsSync, fstatSync, openSync, readSync, readdirSync, rmSync } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, rmSync } from 'node:fs'
 import { open, readdir } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
 import { isBuiltInAgentKind, isCustomAgentKind } from '../shared/agents'
 import { LAYOUTS, type LayoutId } from '../shared/layouts'
 import type { AgentKind, SessionInfo } from '../shared/types'
 import { writePrivateFile } from './atomic'
+import { CodexKeys } from './codex-keys'
 
 export const PANES_FILE = 'regatta-panes.json'
 /** Every file of this feature: the panes, those that were set aside, the counter of starts, and what a crash left half written. */
@@ -31,6 +32,8 @@ export interface SavedPane {
   account: string | null
   /** The id the agent itself gave the chat. Only Claude Code and Codex tell us. */
   chat: string | null
+  /** The person may have left the chat of this Codex pane, so nobody knows which one was last. Then `chat` is null. */
+  unsure: boolean
   /** Whether anything was sent to the agent, so that there is a chat it could have gone on with. */
   begun: boolean
   lastUsed: number | null
@@ -43,6 +46,13 @@ export interface SavedLayout {
   pinned: boolean
 }
 
+export interface PanesFile {
+  panes: SavedPane[]
+  layout: SavedLayout | null
+  /** How many are not here, also those that could not be saved. */
+  lost: number
+}
+
 /** An id of a chat, and never something an agent would read as an option. */
 export function isChatId(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
@@ -53,22 +63,8 @@ export function resumeArgs(agent: AgentKind, chat: string): string[] {
   return agent === 'claude' ? ['--resume', chat] : agent === 'codex' ? ['resume', chat] : []
 }
 
-/** What opens another chat in Codex 0.180.0, or a copy of this one with an id of its own. */
-const CODEX_OPENS = ['new', 'clear', 'resume', 'fork', 'side', 'agents', 'worktree', 'cd', 'archive', 'delete']
-
-/**
- * Can Enter on this line take a Codex pane to another chat? Codex runs the first command that begins like the line. `edited`:
- * other keys were pressed too, so the line can be another one, chosen in a menu or, once there was a command (`before`), made
- * from that. When it is not sure the answer is yes: Codex names the chat again after its next turn.
- */
-export function opensOtherChat(line: string, edited: boolean, before: boolean): boolean {
-  if (edited && (line === '' || before)) return true
-  return [...line.matchAll(/\/([^\s/]*)(\s?)/g)].some(
-    ({ index, 1: name = '', 2: more }) =>
-      // Keys such as Ctrl-U can have removed what stands before the command.
-      (index === 0 || edited) && CODEX_OPENS.some((command) => (more ? command === name : command.startsWith(name)))
-  )
-}
+/** Opens Codex's own list of the chats of this folder. The person picks one there, and Escape opens a new chat. */
+export const CHOOSE_ARGS = ['resume']
 
 /** Text that is safe to show: no control characters and none that turn the direction of the text. */
 function plainText(value: unknown, maxBytes: number): value is string {
@@ -86,7 +82,7 @@ function canSave({ cwd, worktree }: SavedPane): boolean {
 
 function readPane(raw: unknown, now: number): SavedPane | null {
   if (typeof raw !== 'object' || raw === null) return null
-  const { agent, cwd, worktree, branch, account, chat, begun, lastUsed, setupDone } = raw as Record<string, unknown>
+  const { agent, cwd, worktree, branch, account, chat, unsure, begun, lastUsed, setupDone } = raw as Record<string, unknown>
   if (typeof agent !== 'string' || !(isBuiltInAgentKind(agent) || isCustomAgentKind(agent)) || !isFolder(cwd)) return null
   if (worktree !== null && !(isFolder(worktree) && (cwd === worktree || cwd.startsWith(`${worktree}/`)))) return null
   return {
@@ -95,7 +91,8 @@ function readPane(raw: unknown, now: number): SavedPane | null {
     worktree,
     branch: plainText(branch, 255) ? branch : null,
     account: typeof account === 'string' && /^(claude|codex):[\w-]{1,80}$/.test(account) ? account : null,
-    chat: isChatId(chat) && resumeArgs(agent, chat).length > 0 ? chat : null,
+    chat: unsure !== true && isChatId(chat) && resumeArgs(agent, chat).length > 0 ? chat : null,
+    unsure: agent === 'codex' && unsure === true,
     begun: begun === true,
     lastUsed: typeof lastUsed === 'number' && lastUsed > 0 && lastUsed <= now ? lastUsed : null,
     setupDone: setupDone === true
@@ -121,9 +118,9 @@ export function readOwnFile(file: string): string {
 
 /**
  * Reads a file of panes. Null when there is none; throws when it cannot be used. A pane with something wrong in it is left out
- * and the others stay. `lost` says how many are not here, also those that could not be saved.
+ * and the others stay.
  */
-export function readPanesFile(file: string, now = Date.now()): { panes: SavedPane[]; layout: SavedLayout | null; lost: number } | null {
+export function readPanesFile(file: string, now = Date.now()): PanesFile | null {
   let text: string
   try {
     text = readOwnFile(file)
@@ -219,10 +216,11 @@ interface Slot {
   info: SessionInfo | null
   unchecked: string[]
   checking?: boolean
-  /** Goes up when the pane may be in another chat, so that nothing from before counts any more. */
-  moves: number
-  /** A line that began with a slash was sent. */
-  commands?: boolean
+  keys: CodexKeys
+  /** Codex shows its list of chats. */
+  choosing?: boolean
+  /** The person set up keys of their own in Codex. */
+  ownKeys?: boolean
 }
 
 export interface PaneListDeps {
@@ -244,10 +242,11 @@ export class PaneList {
 
   constructor(private readonly deps: PaneListDeps) {}
 
-  /** A pane was opened, or one from before the restart was started and keeps its place and its chat. */
-  opened(info: SessionInfo, setupDone: boolean, chat: string | null): void {
+  /** A pane was opened, or one from before the restart was started and keeps its place and its chat. `choosing`: it is picked in Codex. */
+  opened(info: SessionInfo, setupDone: boolean, chat: string | null, choosing = false): void {
     const { agent, worktree, branch, account } = info
-    const slot: Slot = { id: info.id, info, unchecked: [], moves: 0, pane: { agent, cwd: resolve(info.cwd), worktree, branch, account, chat, begun: chat !== null, lastUsed: Date.now(), setupDone } }
+    const pane = { agent, cwd: resolve(info.cwd), worktree, branch, account, chat, unsure: false, begun: chat !== null || choosing, lastUsed: Date.now(), setupDone }
+    const slot: Slot = { id: info.id, info, unchecked: [], keys: new CodexKeys(), choosing, pane }
     const at = this.slots.findIndex((s) => s.id === info.id)
     if (at === -1) this.slots.push(slot)
     else this.slots[at] = slot
@@ -258,18 +257,27 @@ export class PaneList {
     this.patch(id, { setupDone: true })
   }
 
-  /** Enter was pressed. `edited`: the agent may have got another line than this one. */
-  submitted(id: string, line: string, edited: boolean): void {
+  /** Enter was pressed. */
+  submitted(id: string): void {
     this.patch(id, { begun: true, lastUsed: Date.now() })
+  }
+
+  /** Keys, a paste or a click on their way to the pane. The first that may leave the chat makes a Codex pane unsure for good. */
+  typed(id: string, data: string): void {
     const slot = this.find(id)
-    if (slot?.pane.agent !== 'codex') return
-    const other = opensOtherChat(line, edited, slot.commands === true)
-    slot.commands ||= line.startsWith('/')
-    if (!other) return
-    // It is not known which chat it is now.
-    slot.unchecked = []
-    slot.moves++
-    if (slot.pane.chat !== null) this.patch(id, { chat: null }, true)
+    if (slot?.pane.agent !== 'codex' || slot.pane.unsure) return
+    if (slot.choosing) {
+      // Until something is sent no chat is known, so no key can leave one. The first Enter picks a chat, or sends a prompt.
+      const enter = data.indexOf('\r')
+      if (enter === -1) slot.keys.leaves(data)
+      // Tab can send as well.
+      if (enter === -1 && !(data === '\t' && slot.keys.typed)) return
+      slot.choosing = false
+      slot.keys = new CodexKeys()
+      if (enter !== -1 && enter < data.length - 1) this.typed(id, data.slice(enter + 1))
+      return
+    }
+    if (slot.keys.leaves(data) || (this.saving && this.hasOwnKeys(slot))) this.leave(slot)
   }
 
   /** Claude Code names its chat. `empty`: this one has just begun, so it only says that the one before is over. */
@@ -295,7 +303,7 @@ export class PaneList {
 
   /** Puts panes from before a restart in the list, behind those that are there. Nothing is started. */
   bringBack(panes: { id: string; pane: SavedPane }[]): void {
-    this.slots.push(...panes.map(({ id, pane }) => ({ id, pane, info: null, unchecked: [], moves: 0 })))
+    this.slots.push(...panes.map(({ id, pane }) => ({ id, pane, info: null, unchecked: [], keys: new CodexKeys() })))
     this.touch(true)
   }
 
@@ -317,7 +325,11 @@ export class PaneList {
     this.saving = on
     this.written = null
     if (!on) this.stopTimer()
-    else for (const slot of this.slots) void this.check(slot)
+    else
+      for (const slot of this.slots) {
+        if (this.hasOwnKeys(slot)) this.leave(slot)
+        void this.check(slot)
+      }
     this.touch(false)
   }
 
@@ -346,18 +358,36 @@ export class PaneList {
     this.touch(tell)
   }
 
-  /** The newest chat of the person counts. What Codex names meanwhile is newer still and has its turn after that. */
+  /** From now on, until its agent is started again, nobody knows which chat the pane is in. */
+  private leave(slot: Slot): void {
+    slot.unchecked = []
+    this.patch(slot.id, { chat: null, unsure: true }, true)
+  }
+
+  /** A key was pressed that means something else with keys of one's own, or in the mode with the keys of vim. */
+  private hasOwnKeys(slot: Slot): boolean {
+    if (slot.pane.agent !== 'codex' || slot.pane.unsure || slot.choosing || !slot.keys.special) return false
+    if (slot.ownKeys === undefined) {
+      try {
+        slot.ownKeys = /keymap|vim_mode_default\s*=\s*true/.test(readFileSync(join(this.deps.codexHome(slot.pane.account), 'config.toml'), 'utf8'))
+      } catch {
+        slot.ownKeys = false
+      }
+    }
+    return slot.ownKeys
+  }
+
+  /** The first chat of the person that Codex names is the one of the pane. Another one after it means that they left it. */
   private async check(slot: Slot): Promise<void> {
     if (slot.checking) return
     slot.checking = true
     while (slot.unchecked.length > 0) {
-      for (const chat of slot.unchecked.splice(0).reverse()) {
-        const { moves } = slot
+      for (const chat of slot.unchecked.splice(0)) {
         const own = await isOwnCodexChat(this.deps.codexHome(slot.pane.account), chat)
-        if (slot.moves !== moves) break
-        if (!own) continue
-        this.learned(slot.id, chat)
-        break
+        if (slot.pane.unsure) break
+        if (!own || slot.pane.chat === chat) continue
+        if (slot.pane.chat === null) this.learned(slot.id, chat)
+        else this.leave(slot)
       }
     }
     slot.checking = false

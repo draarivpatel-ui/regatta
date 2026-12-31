@@ -324,6 +324,8 @@ export type ReturnedKind =
   | 'chat'
   | 'new' // the agent did not tell us which chat it was
   | 'unused' // nothing was ever sent to the agent
+  | 'unsure' // the person may have left the chat, so they pick it in Codex
+  | 'unnamed' // Codex had not said yet which chat it was, so they pick it too
   | 'open' // another pane has this chat open
   | 'terminal'
   | 'sign-in' // the sign-in of the chat was removed
@@ -350,8 +352,8 @@ export interface ReturnedPanes {
   /** The ids of all panes in the order of the grid, those that run too. */
   order: string[]
   layout: { id: LayoutId; pinned: boolean } | null
-  /** Why panes did not come back. `again`: the person can ask for them once more. */
-  notice: { text: string; again: boolean } | null
+  /** Why panes did not come back. `again`: the person can ask for them once more. `older`: closing the note removes older lists. */
+  notice: { text: string; again: boolean; older: boolean } | null
   /** Goes up each time panes are brought back, and the window answers once it has shown them. */
   attempt: number
 }

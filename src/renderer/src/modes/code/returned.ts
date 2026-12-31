@@ -1,7 +1,7 @@
 // What a pane from before a restart says, and what its button does.
 
 import { agentDefinition } from '@shared/agents'
-import type { ReturnedPane } from '@shared/types'
+import type { ReturnedPane, SessionInfo } from '@shared/types'
 import { stepTime } from '../../overlays/checkpoints/state'
 
 export interface ReturnedText {
@@ -10,6 +10,12 @@ export interface ReturnedText {
   button: string | null
   /** The button only looks again. It starts nothing. */
   looks: boolean
+}
+
+/** What the Fleet says above panes from last time. An agent that has ended, for example because its chat is gone, does not run any more. */
+export function runningText(sessions: SessionInfo[]): string {
+  const count = sessions.filter((s) => s.status.state !== 'done' && s.status.state !== 'failed').length
+  return count === 1 ? '1 agent running' : `${count || 'No'} agents running`
 }
 
 function lastUsed(ms: number | null, now: number): string {
@@ -22,9 +28,14 @@ export function returnedText(pane: ReturnedPane, now: number): ReturnedText {
   const { name } = agentDefinition(pane.agent)
   const start = pane.agent === 'shell' ? 'Open a new terminal' : `Start ${name}`
   const say = (line: string, button: string | null, looks = false): ReturnedText => ({ line: pane.error ?? line, button, looks })
+  const warning = 'A saved goal or timed task may start again and count toward your usage limit.'
   switch (pane.kind) {
     case 'chat':
-      return say(`${lastUsed(pane.lastUsed, now)} A saved goal or timed task may start again and use your plan.`.trim(), 'Continue chat')
+      return say(`${lastUsed(pane.lastUsed, now)} ${warning}`.trim(), 'Continue chat')
+    case 'unsure':
+      return say(`You may have opened another chat in this pane, so Regatta cannot tell which one was last. ${warning}`, `Choose the chat in ${name}`)
+    case 'unnamed':
+      return say(`Regatta does not know which chat was last in this pane. ${warning}`, `Choose the chat in ${name}`)
     case 'new':
       return say('Regatta cannot reopen this chat. This starts a new one.', start)
     case 'unused':

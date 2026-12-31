@@ -10,16 +10,13 @@ import { lstat, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AgentKind, DetectedAgent, ReturnedKind, ReturnedPane, ReturnedPanes } from '../shared/types'
 import { writePrivateFile } from './atomic'
-import { ASIDE_FILE, PANES_FILE, START_FILE, readPanesFile, readStarts, removePanesFiles, type Starts, type PaneList, type SavedLayout, type SavedPane } from './saved-panes'
+import { diskLooks } from './disk-looks'
+import { ASIDE_FILE, PANES_FILE, START_FILE, readPanesFile, readStarts, removePanesFiles, type PanesFile, type Starts, type PaneList, type SavedLayout, type SavedPane } from './saved-panes'
 import type { SessionManager } from './sessions'
 
 const BAD_STARTS = 2
 /** How long the window must live on after it showed the panes. */
 const GOOD_AFTER_MS = 20_000
-/** How long one look at a folder may take. A disk that does not answer must not hold up anything else. */
-const LOOK_MS = 2000
-/** Each look that never ends keeps one of the few threads all file work shares, so not more than this many at a time. */
-const MAX_HANGING = 2
 
 /** Why panes were left out. */
 const WHY = {
@@ -64,8 +61,6 @@ export class PaneReturn {
   private readonly missing = new Map<string, 'no-folder' | 'unlooked'>()
   private readonly errors = new Map<string, string>()
   private readonly starting = new Set<string>()
-  /** The disk of each look that did not end. Null for the one of the system. */
-  private readonly hanging: (string | null)[] = []
 
   constructor(private readonly deps: PaneReturnDeps) {}
 
@@ -79,12 +74,12 @@ export class PaneReturn {
     try {
       if (starts >= BAD_STARTS) {
         this.setAside(windows === 0 ? 'closed' : windows >= starts ? 'window' : 'both')
-        this.writeStarts(0)
       } else {
         this.windows = windows
         this.writeStarts(starts + 1)
-        this.trying = true
-        if (!this.bringBack(PANES_FILE, true)) this.setAside('unread')
+        const read = this.read(PANES_FILE)
+        if (read) this.bringBack(read)
+        else this.setAside('unread')
         if (!this.trying) this.writeStarts(0)
       }
     } catch (err) {
@@ -124,7 +119,7 @@ export class PaneReturn {
       panes: slots.filter((slot) => !slot.live).map(({ id, pane }) => this.describe(id, pane)),
       order: slots.map(({ id }) => id),
       layout: this.deps.list.layout(),
-      notice: text ? { text, again } : null,
+      notice: text ? { text, again, older: again && this.asideFiles().length > 1 } : null,
       attempt: this.attempt
     }
   }
@@ -175,7 +170,7 @@ export class PaneReturn {
       if (this.kindOf(id, pane) !== kind || !this.find(id)) return
       const account = kind === 'sign-in' ? null : pane.account
       const folder = pane.worktree ? { root: pane.cwd, worktree: pane.worktree, branch: pane.branch, done: true, held: [] } : null
-      await this.deps.create({ agent: pane.agent, cwd: pane.cwd, cols, rows, account }, undefined, folder, { id, chat: kind === 'chat' ? pane.chat : null })
+      await this.deps.create({ agent: pane.agent, cwd: pane.cwd, cols, rows, account }, undefined, folder, { id, chat: kind === 'chat' ? pane.chat : null, choose: kind === 'unsure' || kind === 'unnamed' })
     } catch (err) {
       this.errors.set(id, err instanceof Error ? err.message : String(err))
     } finally {
@@ -203,15 +198,21 @@ export class PaneReturn {
   /** Brings back the panes that were left out. That counts as a new attempt. */
   tryAgain(): void {
     if (this.aside.length === 0 || this.asked) return
+    const read = this.aside.flatMap((name) => {
+      const file = this.read(name)
+      return file ? [{ name, file }] : []
+    })
+    // Nothing comes back, so this start goes on as it was.
+    if (read.length === 0) return
     this.stopTimer()
     this.shown = this.failed = false
     this.windows = this.lost = 0
     this.writeStarts(1)
-    this.trying = true
-    const back = this.aside.filter((name) => this.bringBack(name, false))
+    for (const { file } of read) this.bringBack({ ...file, layout: null })
     this.trying = this.deps.list.list().some((slot) => !slot.live)
+    const back = read.map(({ name }) => name)
     // They are in the file of the open panes from now on.
-    if (back.length === 0 || this.deps.list.saveNow()) {
+    if (this.deps.list.saveNow()) {
       this.aside = this.aside.filter((name) => !back.includes(name))
       this.why = 'unread'
       this.writeStarts(this.trying ? 1 : 0)
@@ -229,7 +230,7 @@ export class PaneReturn {
       const newest = this.aside.at(-1)
       this.aside = []
       this.writeStarts(this.starts)
-      for (const name of readdirSync(this.deps.dir)) if (ASIDE_FILE.test(name) && name !== newest) rmSync(join(this.deps.dir, name), { force: true })
+      for (const name of this.asideFiles()) if (name !== newest) rmSync(join(this.deps.dir, name), { force: true })
     }
     this.changed()
   }
@@ -242,24 +243,28 @@ export class PaneReturn {
     this.out = text
   }
 
-  /** Reads a file of panes into the list, if there are any. False when it cannot be used. */
-  private bringBack(name: string, withLayout: boolean): boolean {
-    let read: ReturnType<typeof readPanesFile>
+  /** Every file with panes that were left out, also one whose note was closed. */
+  private asideFiles(): string[] {
+    return readdirSync(this.deps.dir).filter((name) => ASIDE_FILE.test(name))
+  }
+
+  /** The panes in a file, none when there is no such file, or null when it cannot be used. */
+  private read(name: string): PanesFile | null {
     try {
-      read = readPanesFile(join(this.deps.dir, name))
+      return readPanesFile(join(this.deps.dir, name)) ?? { panes: [], layout: null, lost: 0 }
     } catch (err) {
       console.error('[panes] the saved panes could not be read:', err)
-      if (name === PANES_FILE) this.trying = false
-      return false
+      return null
     }
-    this.lost += read?.lost ?? 0
-    const panes = (read?.panes ?? []).map((pane) => ({ id: randomUUID().slice(0, 8), pane }))
-    if (panes.length === 0) {
-      if (name === PANES_FILE) this.trying = false
-      return true
-    }
+  }
+
+  private bringBack(read: PanesFile): void {
+    this.lost += read.lost
+    if (read.panes.length === 0) return
+    const panes = read.panes.map((pane) => ({ id: randomUUID().slice(0, 8), pane }))
+    this.trying = true
     this.attempt++
-    if (withLayout && read?.layout) this.deps.list.setLayout(read.layout)
+    if (read.layout) this.deps.list.setLayout(read.layout)
     this.deps.list.bringBack(panes)
     void (async () => {
       for (const { id, pane } of panes) {
@@ -267,24 +272,27 @@ export class PaneReturn {
         if (this.missing.has(id)) this.changed()
       }
     })()
-    return true
   }
 
-  /** Moves the file of panes out of the way, if there is one, under a name that is not in use. The note offers it from now on. */
+  /**
+   * Moves the file of panes out of the way, if there is one, under a name that is not in use. The note offers it from now on.
+   * The name is written down first: if that fails, the file stays where the next start looks for it.
+   */
   private setAside(why: keyof typeof WHY): void {
-    for (let n = 1; ; n++) {
-      const name = `regatta-panes.aside${n === 1 ? '' : `-${n}`}.json`
-      if (existsSync(join(this.deps.dir, name))) continue
+    const file = join(this.deps.dir, PANES_FILE)
+    if (existsSync(file)) {
+      let name = 'regatta-panes.aside.json'
+      for (let n = 2; existsSync(join(this.deps.dir, name)); n++) name = `regatta-panes.aside-${n}.json`
+      this.aside.push(name)
+      this.why = why
       try {
-        renameSync(join(this.deps.dir, PANES_FILE), join(this.deps.dir, name))
-        this.aside.push(name)
-        this.why = why
-        return
+        this.writeStarts(0)
+        renameSync(file, join(this.deps.dir, name))
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'ENOENT') return
+        this.aside.pop()
         throw err
       }
-    }
+    } else this.writeStarts(0)
   }
 
   private writeStarts(starts: number): void {
@@ -336,7 +344,8 @@ export class PaneReturn {
     if (!pane.setupDone) return 'setup'
     if (pane.agent === 'shell') return 'terminal'
     if ((pane.agent === 'claude' || pane.agent === 'codex') && !this.deps.hasAccount(pane.agent, pane.account)) return 'sign-in'
-    if (!pane.chat) return pane.begun ? 'new' : 'unused'
+    if (!pane.chat && !pane.begun) return 'unused'
+    if (!pane.chat) return pane.agent !== 'codex' ? 'new' : pane.unsure ? 'unsure' : 'unnamed'
     // Two panes in one chat would write over each other.
     const slots = this.deps.list.list()
     const at = slots.findIndex((slot) => slot.id === id)
@@ -352,24 +361,7 @@ export class PaneReturn {
   }
 
   /** The answer, or null when there is none: it takes too long, or the disk does not let us look. */
-  private async ask(path: string, question: (path: string) => Promise<boolean>): Promise<boolean | null> {
-    // Not again on a disk that hangs already, so that it does not use up the looks at the others.
-    const disk = /^\/Volumes\/[^/]+/.exec(path)?.[0] ?? null
-    if (this.hanging.length >= MAX_HANGING || (disk && this.hanging.includes(disk))) return null
-    let late: NodeJS.Timeout | undefined
-    let over = false
-    const answer = question(path)
-      .catch((err: NodeJS.ErrnoException) => (err.code === 'ENOENT' || err.code === 'ENOTDIR' ? false : null))
-      .finally(() => {
-        if (over) this.hanging.splice(this.hanging.indexOf(disk), 1)
-      })
-    const limit = new Promise<null>((resolve) => {
-      late = setTimeout(() => {
-        over = true
-        this.hanging.push(disk)
-        resolve(null)
-      }, LOOK_MS)
-    })
-    return Promise.race([answer, limit]).finally(() => clearTimeout(late))
+  private ask(path: string, question: (path: string) => Promise<boolean>): Promise<boolean | null> {
+    return diskLooks.ask(path, () => question(path).catch((err: NodeJS.ErrnoException) => (err.code === 'ENOENT' || err.code === 'ENOTDIR' ? false : null)))
   }
 }

@@ -10,6 +10,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type { EmptyTrashResult, LeftoverWorktree, LeftoverWorktreeState, LicenseNotice, StorageItem, StorageMeasurement, StorageReport } from '../shared/types'
 import { COULD_NOT_CHECK, TRASH_DIR_NAME, TRASH_LOCK_REASON, countCommitsOnlyOnBranch, emptyTrash, inUseInside, listTrash, mapLimit, operationInProgress, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity } from './heats/git-ops'
 import { withRepoLock } from './heats/repo-lock'
+import { diskLooks } from './disk-looks'
 import { withoutRepoRouting } from './env'
 
 export interface StorageDeps {
@@ -249,7 +250,7 @@ async function measureItems(deps: StorageDeps, deferred: boolean): Promise<Stora
 
 async function safeRealpath(path: string): Promise<string | null> {
   try {
-    return await realpath(path)
+    return await diskLooks.ask(path, () => realpath(path))
   } catch {
     return null
   }
@@ -773,8 +774,8 @@ async function realPathsInUse(deps: StorageDeps): Promise<Set<string> | null> {
   }
   const out = new Set<string>()
   for (const path of paths) {
-    const real = await safeRealpath(path)
-    if (real) out.add(real)
+    // A disk that gives no answer hides where it leads, but the folder is in use all the same.
+    out.add((await safeRealpath(path)) ?? path)
   }
   return out
 }

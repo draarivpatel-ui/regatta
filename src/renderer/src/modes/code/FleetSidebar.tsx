@@ -8,6 +8,7 @@ import { AgentBadge, StatusDot } from '../../components/marks'
 import { IconButton, cx } from '../../components/ui'
 import { agentDefinition } from '@shared/agents'
 import { PreviewPanel } from '../../panels/PreviewPanel'
+import { runningText } from './returned'
 
 const GROUPS: { title: string; states: SessionState[]; empty?: string }[] = [
   { title: 'Waiting on you', states: ['waiting'] },
@@ -78,9 +79,9 @@ export function FleetSidebar(): React.JSX.Element {
   const workspace = useSessions((s) => s.workspace)
   const { sidebarTab, setSidebarTab, setSidebarOpen, sidebarOpen } = useUi()
   const projects = new Set(sessions.map((s) => s.cwd)).size
-  const count = sessions.length === 1 ? '1 agent' : `${sessions.length || (returned.length > 0 ? 'No' : 0)} agents`
+  const count = sessions.length === 1 ? '1 agent' : `${sessions.length} agents`
   // Panes from last time stand below it too, and they can be in other folders.
-  const agentsIn = returned.length > 0 ? `${count} running` : `${count} in ${projects <= 1 ? (workspace?.name ?? '1 folder') : `${projects} folders`}`
+  const agentsIn = returned.length > 0 ? runningText(sessions) : `${count} in ${projects <= 1 ? (workspace?.name ?? '1 folder') : `${projects} folders`}`
 
   return (
     <aside className={cx('flex w-[300px] min-w-0 shrink flex-col overflow-hidden border-l border-line bg-chrome', !sidebarOpen && 'hidden')} data-testid="fleet-sidebar">

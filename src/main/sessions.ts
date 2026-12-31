@@ -11,7 +11,7 @@ import { isCustomAgentKind } from '../shared/agents'
 import type { EventChannels } from '../shared/ipc'
 import type { AgentKind, CreateSessionOptions, DetectedAgent, ForegroundProgram, LaunchSetOptions, LimitInfo, PaneNotice, SessionInfo, SessionState, SessionStatus, WorktreeInfo } from '../shared/types'
 import type { HookServer } from './hooks'
-import { isChatId, resumeArgs, type PaneList } from './saved-panes'
+import { CHOOSE_ARGS, isChatId, resumeArgs, type PaneList } from './saved-panes'
 import { runShell, tail } from './heats/checks'
 import { ModulesSupply } from './heats/modules-supply'
 import { detectLimit, formatResetTime } from './relay'
@@ -227,7 +227,7 @@ export interface SessionDeps {
     envFor: (agent: AgentKind, account: string | null) => Record<string, string>
   }
   /** The list of panes that can come back after a restart. */
-  panes?: Pick<PaneList, 'opened' | 'prepared' | 'submitted' | 'learned' | 'notified' | 'closed'>
+  panes?: Pick<PaneList, 'opened' | 'prepared' | 'submitted' | 'typed' | 'learned' | 'notified' | 'closed'>
   /**
    * Told when an agent starts and stops a step, for checkpoints. `start` resolves once the opening
    * snapshot exists; submitted input is held back until then.
@@ -290,8 +290,11 @@ export class SessionManager {
     return this.sessions.get(id)?.info
   }
 
-  /** `returned` starts a pane from before a restart in its old place: under its id, and with its chat if it has one. */
-  async create(opts: CreateSessionOptions, project?: string, restartPreparation: PanePreparation | null = null, returned?: { id: string; chat: string | null }): Promise<SessionInfo> {
+  /**
+   * `returned` starts a pane from before a restart in its old place: under its id, and with its chat if it has one.
+   * `choose`: the person picks the chat in the list of the agent.
+   */
+  async create(opts: CreateSessionOptions, project?: string, restartPreparation: PanePreparation | null = null, returned?: { id: string; chat: string | null; choose?: boolean }): Promise<SessionInfo> {
     if (this.disposed) throw new Error('Regatta is quitting, so no new pane was started.')
     const agent = this.deps.agents().find((a) => a.kind === opts.agent)
     if (!agent) throw new Error(`Unknown agent: ${opts.agent}`)
@@ -375,14 +378,14 @@ export class SessionManager {
     }
     try {
       // Not in the options of the pane: a restart or another sign-in opens a new chat.
-      this.launch(session, agent, chat ? resumeArgs(agent.kind, chat) : [])
+      this.launch(session, agent, returned?.choose ? CHOOSE_ARGS : chat ? resumeArgs(agent.kind, chat) : [])
     } catch (err) {
       session.pty?.kill()
       session.screen.dispose()
       throw err
     }
     this.sessions.set(id, session)
-    this.deps.panes?.opened(info, true, chat)
+    this.deps.panes?.opened(info, true, chat, returned?.choose)
     this.deps.emit('session:created', info)
     if (info.agent !== 'shell') this.deps.steps?.prepare?.(info.id, info.cwd)
     return info
@@ -844,7 +847,7 @@ export class SessionManager {
     s.pty.write(job.data)
     if (s.asked && job.answers) s.asked.sent = true
     if (job.submit && isNotSent(s.info.notice?.text)) this.notify(s.info.id, null)
-    if (job.submit) this.deps.panes?.submitted(s.info.id, job.submitted, job.edited)
+    if (job.submit) this.deps.panes?.submitted(s.info.id)
     if (job.fromUser && job.submit) this.onUserSubmit?.(s.info.id, job.submitted, job.edited)
     this.applyStatus(s, s.tracker.onInput(job.data, job.submit))
     job.control?.delivered?.()
@@ -908,6 +911,7 @@ export class SessionManager {
       parts.forEach((part, i) => this.write(id, part, fromUser, i === parts.length - 1 ? control : undefined))
       return
     }
+    this.deps.panes?.typed(id, data)
     // Once accepted this is the person's input, whether it can be delivered now or has to wait. A click into
     // the pane or a change of window is not: the terminal reports those by itself.
     if (fromUser && !isTerminalReport(data)) this.onUserInput?.(id)
@@ -1119,7 +1123,7 @@ export class SessionManager {
     if (agent !== 'claude' || !isChatId(chat)) return
     // An empty chat cannot be opened again, so a new one counts from its first prompt.
     if (event === 'UserPromptSubmit') panes.learned(id, chat)
-    else if (event === 'SessionStart') panes.learned(id, chat, fields['source'] !== 'resume' && fields['source'] !== 'compact')
+    else if (event === 'SessionStart') panes.learned(id, chat, !['resume', 'compact', 'fork'].includes(String(fields['source'])))
   }
 
   onHook(id: string, event: string, payload: unknown): Promise<void> | void {

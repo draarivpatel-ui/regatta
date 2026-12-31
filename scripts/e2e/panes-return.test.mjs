@@ -15,7 +15,8 @@ const [log, name, ...args] = process.argv.slice(2)
 appendFileSync(log + '/calls', JSON.stringify([name, ...args]) + '\\n')
 if (args[0] === '--version') { console.log('0.0.0'); process.exit(0) }
 const resumed = args[args.findIndex((a) => a === '--resume' || a === 'resume') + 1]
-let chat = args.some((a) => a === '--resume' || a === 'resume') ? resumed : null
+let choosing = args[0] === 'resume' && resumed.startsWith('-')
+let chat = !choosing && args.some((a) => a === '--resume' || a === 'resume') ? resumed : null
 if (chat && require('node:fs').existsSync(log + '/gone-' + name)) { console.log('No saved session found with ID ' + chat); process.exit(1) }
 const send = (command, payload) => spawnSync('/bin/sh', ['-c', command], { input: JSON.stringify(payload) })
 const settings = args.includes('--settings') ? JSON.parse(args[args.indexOf('--settings') + 1]) : null
@@ -30,15 +31,17 @@ if (name === 'codex' && !chat) {
 }
 process.stdin.setRawMode?.(true)
 let line = ''
-process.stdout.write(name + (resumed && chat === resumed ? ' continues ' + chat : ' is new') + '\\r\\n> ')
+process.stdout.write(choosing ? 'Resume a previous session\\r\\n' : name + (resumed && chat === resumed ? ' continues ' + chat : ' is new') + '\\r\\n> ')
 process.stdin.on('data', (data) => {
   appendFileSync(log + '/bytes', JSON.stringify([name, String(data)]) + '\\n')
   process.stdout.write(String(data).replace(/\\r/g, '\\r\\n'))
   line += data
   if (!line.includes('\\r')) return
-  const fresh = line.startsWith('/new')
+  const quiet = line.startsWith('/new') || choosing
+  if (choosing) process.stdout.write('the chat that was picked\\r\\n> ')
+  choosing = false
   line = ''
-  if (fresh) return
+  if (quiet) return
   hook('UserPromptSubmit', { prompt: 'words' })
   hook('Stop')
   const notify = args.find((a) => a.startsWith('notify='))
@@ -130,10 +133,6 @@ export default async function panesReturn() {
       await until(t, () => starts().length === 4)
       for (const i of [0, 1, 2]) await t.typeInto(i, 'words of a prompt')
       t.check('the chats of Claude Code and Codex are saved after a prompt', await until(t, () => existsSync(file) && saved().filter((p) => p.chat).length === 2))
-      await t.typeInto(1, '/new')
-      t.check('after /new in Codex its chat is not known until a turn has finished', await until(t, () => saved()[1].chat === null))
-      await t.typeInto(1, 'words of a prompt')
-      t.check('and then it is', await until(t, () => saved()[1].chat !== null))
       await t.win.click('[data-testid=layout-button]')
       await t.win.click('[data-testid=layout-nine]')
       await t.win.waitForTimeout(700)
@@ -155,14 +154,14 @@ export default async function panesReturn() {
       t.check('all panes are in their old places', (await shown(t)).join() === places.join(), (await shown(t)).join())
       t.check('and so is the layout', (await t.win.locator('[data-testid=pane-grid]').getAttribute('data-layout')) === 'nine')
       t.check('each says its folder', (await returned(t, 1).locator('header').innerText()).includes('notes'))
-      t.check('the chat warns before the press', /^Last used today, .*\. A saved goal or timed task may start again and use your plan\.$/.test(await returned(t, 0).locator('[data-testid=returned-line]').innerText()))
+      t.check('the chat warns before the press', /^Last used today, .*\. A saved goal or timed task may start again and count toward your usage limit\.$/.test(await returned(t, 0).locator('[data-testid=returned-line]').innerText()))
       t.check('they are listed in the Fleet, but not as agents that run', (await t.win.locator('[data-testid=fleet-returned-row]').count()) === 5 && /^No agents running$/.test(await t.win.locator('[data-testid=fleet-sidebar] .truncate.border-b').innerText()))
       const read = await returned(t, 0).evaluate((pane) => {
         const button = pane.querySelector('[data-testid=returned-start]')
         const line = document.getElementById(button.getAttribute('aria-describedby'))
         return [pane.getAttribute('aria-label'), button.getAttribute('aria-label'), line?.textContent, line?.getAttribute('aria-live')]
       })
-      t.check('a screen reader says the pane, and the warning with the button', read[0] === 'Claude Code, shop, from last time' && read[1] === 'Continue chat, Claude Code, shop' && /use your plan\.$/.test(read[2] ?? '') && read[3] === 'polite', JSON.stringify(read))
+      t.check('a screen reader says the pane, and the warning with the button', read[0] === 'Claude Code, shop, from last time' && read[1] === 'Continue chat, Claude Code, shop' && /usage limit\.$/.test(read[2] ?? '') && read[3] === 'polite', JSON.stringify(read))
       t.check('no button has the focus', await t.win.evaluate(() => document.activeElement?.tagName !== 'BUTTON'))
       await t.shot('back')
 
@@ -243,6 +242,38 @@ export default async function panesReturn() {
     })
     await quit(t)
     t.check('a chat that went on is still known, though nothing was typed', saved()[0].chat === panes[0].chat)
+
+    // After a command in Codex nobody knows its chat, so the person picks it in Codex's own list.
+    const last = saved().findIndex((p) => p.agent === 'codex')
+    t = await open('command')
+    await t.step('a command in Codex', async () => {
+      await returned(t, last).locator('[data-testid=returned-start]').click()
+      await until(t, async () => (await shown(t))[last] === 'live codex' && (await t.textOf(0)).includes('codex is new'))
+      await t.typeInto(0, 'words of a prompt')
+      t.check('the chat of Codex is known after a turn', await until(t, () => saved()[last].chat !== null))
+      await t.typeInto(0, '/new')
+      await t.typeInto(0, 'words of a prompt')
+      t.check('and not any more after a command, also when a turn ends', await until(t, () => saved()[last].unsure === true) && (await t.win.waitForTimeout(900), saved()[last].chat === null))
+    })
+    await quit(t)
+    t = await open('choose')
+    await t.step('choosing the chat', async () => {
+      const button = returned(t, last).locator('[data-testid=returned-start]')
+      t.check('the pane says why it does not know the chat', (await returned(t, last).locator('[data-testid=returned-line]').innerText()) === 'You may have opened another chat in this pane, so Regatta cannot tell which one was last. A saved goal or timed task may start again and count toward your usage limit.')
+      t.check('and offers the list of Codex', (await button.innerText()) === 'Choose the chat in Codex')
+      await t.shot('choose')
+      const [calls, bytes] = [starts().length, lines('bytes').length]
+      await button.click()
+      t.check('the press opens the list, with no chat named', await until(t, async () => (await t.textOf(0)).includes('Resume a previous session')) && starts().length === calls + 1 && starts().at(-1)[1] === 'resume' && starts().at(-1)[2] === '-c', JSON.stringify(starts().at(-1).slice(0, 3)))
+      await t.win.waitForTimeout(500)
+      t.check('and nobody types a word to it', lines('bytes').length === bytes)
+      await t.pane(0).locator('.xterm').click()
+      for (const key of ['ArrowDown', 'ArrowUp', 'Enter']) await t.win.keyboard.press(key)
+      await until(t, async () => (await t.textOf(0)).includes('the chat that was picked'))
+      await t.typeInto(0, 'words of a prompt')
+      t.check('the chat that was picked is known after its next turn', await until(t, () => saved()[last].chat !== null) && saved()[last].unsure === false)
+    })
+    await quit(t)
   } finally {
     removeWorld(world)
     rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
