@@ -240,6 +240,19 @@ describe('preparing an isolated pane', () => {
     expect(manager.get(info.id)!.notice).toBeUndefined()
   })
 
+  it.each([
+    ['an arrow after text', ['abc', '\x1b[D', '\r']],
+    ['typing again after Ctrl-U', ['abc', '\x15', 'def', '\r']]
+  ])('keeps the unsent-text note while text may still be there: %s', async (_name, keys) => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const { manager } = setupManager(repo, 'sleep 1')
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    for (const data of keys) manager.write(info.id, data)
+
+    await waitFor(() => manager.get(info.id)?.notice !== undefined)
+  })
+
   it('clears the unsent-text note when the agent ends', async () => {
     const repo = makeRepo()
     vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
