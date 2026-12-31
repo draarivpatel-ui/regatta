@@ -271,7 +271,7 @@ export interface SessionDeps {
 
 /** The visible rows of a session's hidden screen, joined into one string, and the row the cursor is on. */
 function readScreen(session: Session): { screen: string; cursorRow: number } {
-  const { rows, cursorRow } = readRows(session.screen.buffer.active, session.screen.rows, session.info.agent === 'aider')
+  const { rows, cursorRow } = readRows(session.screen.buffer.active, session.screen.rows, session.info.agent === 'aider', session.screen.cols)
   return { screen: rows.join('\n'), cursorRow }
 }
 

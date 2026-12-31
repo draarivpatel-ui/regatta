@@ -2,7 +2,7 @@
 
 Regatta is a free, open-source desktop app (macOS first, then Windows and Linux) for people who run
 several AI coding agents at once. It runs the agent CLIs the user already has (Claude Code, Codex,
-Gemini CLI, Grok, Cursor Agent, OpenCode, Copilot CLI, Kimi CLI, Qwen Code, Amp, Aider, or a plain
+Gemini CLI, Grok, Cursor Agent, OpenCode, Qwen Code, Amp, Aider, or a plain
 shell) in real terminals, side by side, and makes three things easy: seeing which agent needs you,
 sending work to many agents, and keeping only the work that passes your checks.
 
@@ -69,11 +69,12 @@ accounts and subscriptions.
   lane that deletes or weakens tests is disqualified). Ties go to the faster lane. One click merges
   the winner and moves the worktrees to Regatta's trash. One that a program still uses stays, and so does a branch that
   alone holds its last commit.
-- **Checkpoints:** before every agent step Regatta records the files the step will touch. Rolling
-  back a step restores exactly those files, keeps anything the user edited since, and never moves
-  HEAD, the index or branches. Redo is available right after. A project is recorded when its first
-  agent pane opens, so the first Enter waits only when it comes before that is done, and 30 seconds at most. After a second the
-  pane says so.
+- **Checkpoints:** when an agent step is recognized Regatta records the project before it. Work
+  written after the step has already closed can fall outside every step. Rolling back a step
+  restores exactly the files that step was recorded changing, keeps anything the user edited since,
+  and never moves HEAD, the index or branches. Redo is available right after. A project is recorded
+  when its first agent pane opens, so the first Enter waits only when it comes before that is done,
+  and 30 seconds at most. After a second the pane says so.
   What a step changed but could not be recorded (a file over 50 MB, one that cannot be read) is named.
   The last 200 steps of a project stay, also of closed panes and after a restart. Before a roll back Regatta shows which
   files will change, which will be deleted and which stay, with the reason. Steps come off in order: a file that a later step changed stays until that step is rolled back.

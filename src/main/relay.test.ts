@@ -76,6 +76,18 @@ describe('detectLimit: lines that are not a limit', () => {
     expect(detectLimit('raise the limit to 100 requests per minute', NOW)).toBeNull()
   })
 
+  it('ignores an answer that says the limit was not reached', () => {
+    expect(detectLimit('⏺ Do you want to proceed? That is what the program would ask. Your rate limit was not reached. Press', NOW)).toBeNull()
+    expect(detectLimit('The rate limit was not reached.', NOW)).toBeNull()
+    expect(detectLimit("The rate limit hasn't been reached.", NOW)).toBeNull()
+    expect(detectLimit('5-hour limit not reached, resets 3pm', NOW)).toBeNull()
+  })
+
+  it('still sees a limit that was reached beside one that was not', () => {
+    expect(detectLimit('5-hour limit not reached, weekly limit reached, resets 3pm', NOW)?.resetsAt).toBeGreaterThan(NOW)
+    expect(detectLimit('Weekly limit reached. The 5-hour limit was not reached.', NOW)).not.toBeNull()
+  })
+
   it('ignores a plain screen with no limit at all', () => {
     expect(detectLimit('Test Agent 1.0\n> fix the tests\nDone.', NOW)).toBeNull()
   })

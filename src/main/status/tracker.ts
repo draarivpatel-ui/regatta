@@ -28,6 +28,7 @@ export interface TrackerOptions {
 }
 
 const FINAL: SessionState[] = ['done', 'failed']
+const ANSWER_MARKS: Partial<Record<AgentKind, RegExp>> = { claude: /^\s*⏺/u, qwen: /^\s*◆/u }
 /** What a program prints this soon after a key can be its echo, or it draws itself again. It can also be work. */
 const ECHO_MS = 1000
 /** Codex reports the end of a turn before it paints it. A sign of work on the screen this soon after is the old one. */
@@ -178,8 +179,10 @@ export class StatusTracker {
     // and the agent has not started working again below it.
     for (let k = dialog ? -1 : recent.length - 1; k >= 0; k--) {
       const line = recent[k]!
+      if (ANSWER_MARKS[this.agent]?.test(line.text)) continue
       const pattern = matchWaiting(line.text)
       if (!pattern) continue
+      if (inputBoxOpen(this.agent, recent.slice(k + 1).map((r) => r.text))) break
       const onCursor = line.row === cursorRow
       const resumed = matchWorking(recent.slice(k + 1).map((r) => r.text).join('\n')) !== null
       const answered = this.answeredQuestion !== null && line.text.trim().startsWith(this.answeredQuestion)

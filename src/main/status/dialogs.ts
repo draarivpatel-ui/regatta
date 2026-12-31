@@ -8,8 +8,8 @@
 // The rows are those of the released sources:
 //   Codex 0.180.0        codex-rs/tui/src/bottom_pane (approval_overlay.rs, request_user_input)
 //   Gemini CLI 0.74.1    packages/cli/src/ui/components/messages/ToolConfirmationMessage.tsx, AskUserDialog.tsx
-//   Qwen Code 0.32.0     the same file, and components/LoadingIndicator.tsx
-//   OpenCode 2.6.7       packages/tui/src/routes/session/permission.tsx and form.tsx
+//   Qwen Code 0.35.1     screens, ToolConfirmationMessage.tsx and LoadingIndicator.tsx
+//   OpenCode 2.7.0       packages/tui/src/routes/session/permission.tsx and form.tsx
 //   Aider 0.86.2         aider/io.py, confirm_ask
 // Those of Grok 2.0.31 are from its screen.
 
@@ -109,9 +109,33 @@ function codexForm(rows: string[]): boolean {
   return false
 }
 
+const CODEX_MODEL_MENU_KEYS = /^\s*enter\/esc confirm · (?:⌃|\^|ctrl\+)c quit\s*$/u
+const CODEX_TRY_NEW_MODEL = /^\s*(?:›\s*)?1\. Try new model\s*$/u
+const CODEX_USE_EXISTING_MODEL = /^\s*(?:›\s*)?2\. Use existing model\s*$/u
+
+/** The menu Codex shows before its first prompt when a newer model is out. */
+function codexModelMenu(rows: string[]): boolean {
+  if (!CODEX_MODEL_MENU_KEYS.test(rows[rows.length - 1] ?? '')) return false
+  const choices = rows.slice(0, -1)
+  return choices.some((row) => CODEX_TRY_NEW_MODEL.test(row)) && choices.some((row) => CODEX_USE_EXISTING_MODEL.test(row))
+}
+
 /** The choices of an OpenCode permission and its key hints, on one row or, in a narrow pane, on two. */
 const OPENCODE_PERMISSION =
   /^[\s\u2500-\u257f]*(?:(?:Allow once|Always allow|Reject|Confirm|Cancel)\s{2,})*(?:\S+ (?:fullscreen|minimize)\s+)?⇆ select\s+enter confirm\s*$/u
+const OPENCODE_BEFORE_ENTER =
+  /^[\s\u2500-\u257f]*(?:(?:Allow once|Always allow|Reject|Confirm|Cancel)\s{2,})*(?:\S+ (?:fullscreen|minimize)\s+)?⇆ select\s+/u
+const OPENCODE_ENTER_CONFIRM = 'enter confirm'
+
+/** Whether the right edge cut the enter key after the full shape of the permission keys. */
+function openCodeEnterConfirmCut(row: string): boolean {
+  const end = row.trimEnd()
+  const before = OPENCODE_BEFORE_ENTER.exec(end)
+  if (!before) return false
+  const tail = end.slice(before[0].length)
+  return tail.length >= 'enter'.length && tail.length < OPENCODE_ENTER_CONFIRM.length && OPENCODE_ENTER_CONFIRM.startsWith(tail)
+}
+
 /** OpenCode draws its questions beside a line and leaves one row below the key hints empty but for that line. */
 const OPENCODE_EDGE = /^\s*┃\s*$/u
 /**
@@ -129,7 +153,7 @@ const OPENCODE_FORM =
 function openCodeDialog(rows: string[]): { label: string; rows: string[] } | null {
   rows = OPENCODE_EDGE.test(rows[rows.length - 1] ?? '') ? rows.slice(0, -1) : rows.slice(-7)
   const hints = rows[rows.length - 1] ?? ''
-  if (OPENCODE_PERMISSION.test(hints) || OPENCODE_REASON.test(hints)) return { label: PERMISSION, rows }
+  if (OPENCODE_PERMISSION.test(hints) || openCodeEnterConfirmCut(hints) || OPENCODE_REASON.test(hints)) return { label: PERMISSION, rows }
   if (OPENCODE_FORM.test(hints)) return { label: QUESTION, rows }
   return null
 }
@@ -190,7 +214,7 @@ export function openDialog(agent: AgentKind, rows: string[]): Dialog | null {
   switch (agent) {
     case 'codex':
       if (CODEX_CONFIRM.test(last)) label = PERMISSION
-      else if (codexForm(rows)) label = QUESTION
+      else if (codexForm(rows) || codexModelMenu(rows)) label = QUESTION
       break
     case 'gemini':
       if (confirmation(rows)) label = PERMISSION
