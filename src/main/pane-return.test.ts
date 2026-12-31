@@ -730,29 +730,42 @@ describe('release return faults', () => {
     expect(a.back.state().layout).toEqual({ id: 'six', pinned: true })
   })
 
-  it('does not bind the old chat to a different saved sign-in with a recycled id', async () => {
+  it('does not bring back a recovery layout the person did not pin', () => {
+    writeFileSync(join(dir, ASIDE), JSON.stringify({ version: 1, layout: { id: 'six', pinned: false }, panes: [pane()] }), { mode: 0o600 })
+    writeFileSync(join(dir, COUNT), JSON.stringify({ starts: 0, windows: 0, aside: [ASIDE], why: 'closed' }), { mode: 0o600 })
+    const a = app()
+    a.back.tryAgain()
+    expect(a.back.state().layout).toBe(null)
+    expect(a.kinds()).toEqual(['chat'])
+  })
+
+  it('marks saved and waiting panes when a sign-in is removed, while its id can come back', async () => {
     const { AccountStore } = await import('./accounts')
-    const fresh = () => new AccountStore({ dataDir: dir, home: dir, emit: () => {} })
-    const accounts = fresh()
+    const accounts = new AccountStore({ dataDir: dir, home: dir, emit: () => {} })
     const old = await accounts.add('claude', 'Team A')
     plant(pane({ account: old.id }))
+    writeFileSync(join(dir, ASIDE), JSON.stringify({ version: 1, layout: null, panes: [pane({ account: old.id })] }), { mode: 0o600 })
+    const a = app()
     await accounts.remove(old.id)
-    expect(accounts.has('claude', old.id)).toBe(false)
+    a.back.accountRemoved(old.id)
+    expect(saved()[0]?.account).toBe('claude:removed_1')
+    expect(saved(ASIDE)[0]?.account).toBe('claude:removed_1')
+    expect(a.back.state().panes[0]?.kind).toBe('sign-in')
     const replacement = await accounts.add('claude', 'Team-A')
-    expect(replacement.name).not.toBe(old.name)
-    const store = fresh()
-    const list = new PaneList({ dir, codexHome: () => dir })
-    const requests: unknown[] = []
-    const back = new PaneReturn({ dir, list, locked: () => true, agents: () => [agent('claude')],
-      hasAccount: (kind, account) => store.has(kind, account),
-      create: async (opts, _project, _folder, returned) => {
-        requests.push([store.resolve(opts.agent, opts.account ?? null), returned?.chat])
-        throw new Error('record only')
-      }, emit: () => {} })
-    back.open()
-    const p = back.state().panes[0]!
-    await back.start(p.id, p.kind, 80, 24)
-    expect([p.kind, requests]).toEqual(['sign-in', [['claude:system', null]]])
+    expect(replacement.id).toBe(old.id)
+    expect(accounts.has('claude', old.id)).toBe(true)
+    await a.press()
+    expect(spawned[0]?.args).not.toContain(CHAT)
+  })
+
+  it('sets a pane file aside when the removed sign-in cannot be written into it', async () => {
+    plant(pane({ account: 'claude:work' }))
+    const a = app()
+    disk.full = PANES_FILE
+    a.back.accountRemoved('claude:work')
+    expect(existsSync(join(dir, PANES_FILE))).toBe(false)
+    expect(files().some((name) => name.startsWith(`${PANES_FILE}.removed-account`))).toBe(true)
+    expect(a.back.state().panes[0]?.kind).toBe('sign-in')
   })
 
   it('does not continue a chat in the unrelated checkout now at the old worktree path', async () => {
@@ -769,10 +782,28 @@ describe('release return faults', () => {
     git(lane, 'branch', '-M', 'unrelated')
     const b = app()
     await wait(10)
-    expect(b.kinds()[0]).toBe('no-folder')
+    expect(b.kinds()[0]).toBe('no-project')
     if (b.kinds()[0] === 'chat') await b.press()
     expect(git(lane, 'branch', '--show-current')).toBe('unrelated')
     expect(spawned).toHaveLength(0)
+  })
+
+  it('says when a worktree is disconnected from its project, and finds it after repair in the moved project', async () => {
+    initGit(work)
+    const lane = join(dir, 'lane')
+    addWorktree(work, lane, 'saved-branch')
+    plant(pane({ cwd: lane, worktree: lane, branch: 'saved-branch' }))
+    const first = app()
+    first.back.drawn()
+    first.quit()
+    const movedProject = join(dir, 'project-moved')
+    renameSync(work, movedProject)
+    const b = app()
+    await wait(10)
+    expect(b.kinds()).toEqual(['no-project'])
+    git(movedProject, 'worktree', 'repair', lane)
+    await b.back.lookAgain(b.back.state().panes[0]!.id)
+    expect(b.kinds()).toEqual(['chat'])
   })
 
   it('still knows a worktree whose project moved and was repaired, also after its branch changed', async () => {
@@ -784,6 +815,24 @@ describe('release return faults', () => {
     renameSync(work, movedProject)
     git(movedProject, 'worktree', 'repair', lane)
     plant(pane({ cwd: lane, worktree: lane, branch: 'saved-branch' }))
+    const a = app()
+    await wait(10)
+    expect(a.kinds()).toEqual(['chat'])
+  })
+
+  it('reads a relative worktree link from the real path of the worktree', async () => {
+    const real = join(dir, 'real')
+    const projectGit = join(real, 'project', '.git')
+    const admin = join(projectGit, 'worktrees', 'lane')
+    const lane = join(real, 'parent', 'lane')
+    mkdirSync(admin, { recursive: true })
+    mkdirSync(lane, { recursive: true })
+    writeFileSync(join(admin, 'commondir'), '../..\n')
+    writeFileSync(join(admin, 'gitdir'), `${join(lane, '.git')}\n`)
+    writeFileSync(join(lane, '.git'), 'gitdir: ../../project/.git/worktrees/lane\n')
+    symlinkSync(join(real, 'parent'), join(dir, 'alias'))
+    const linkedLane = join(dir, 'alias', 'lane')
+    plant(pane({ cwd: linkedLane, worktree: linkedLane }))
     const a = app()
     await wait(10)
     expect(a.kinds()).toEqual(['chat'])
@@ -851,5 +900,14 @@ describe('release return faults', () => {
     await wait(5)
     expect(a.manager.list()).toEqual([])
     expect(a.kinds()).toEqual(['no-folder', 'chat'])
+  })
+
+  it('lets the later copy of a chat continue after the start of the earlier one failed', async () => {
+    plant(pane(), pane())
+    const a = app()
+    expect(a.kinds()).toEqual(['chat', 'open'])
+    terminal.broken = true
+    await a.press(0)
+    expect(a.kinds()).toEqual(['chat', 'chat'])
   })
 })

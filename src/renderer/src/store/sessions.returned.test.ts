@@ -124,14 +124,34 @@ it('does not replace a sidebar tab the person already chose', async () => {
   expect(ui.getState().sidebarTab).toBe('fleet')
 })
 
-it('uses a layout that Try again brings back unless a pinned one is there', async () => {
+it('uses a layout only when Try again brings back a new attempt, never another panes event', async () => {
   state.layout = null
   const { ui } = await open()
   expect(ui.getState()).toMatchObject({ layoutId: 'four', layoutPinned: false })
-  emit('panes:changed', { ...state, layout: { id: 'six', pinned: true } })
+  emit('panes:changed', { ...state, layout: { id: 'six', pinned: true }, attempt: 1 })
+  expect(ui.getState()).toMatchObject({ layoutId: 'four', layoutPinned: false })
+  emit('panes:changed', { ...state, layout: { id: 'six', pinned: true }, attempt: 2 })
   expect(ui.getState()).toMatchObject({ layoutId: 'six', layoutPinned: true })
 
   ui.getState().setLayout('one')
-  emit('panes:changed', { ...state, layout: { id: 'nine', pinned: true } })
+  emit('panes:changed', { ...state, layout: { id: 'nine', pinned: true }, attempt: 3 })
   expect(ui.getState()).toMatchObject({ layoutId: 'one', layoutPinned: true })
+})
+
+it('keeps the grid of now when the setting goes off and on in one run', async () => {
+  state.layout = { id: 'one', pinned: false }
+  const { ui } = await open()
+  ui.getState().setLayout('four', false)
+  emit('prefs:changed', { confirmClosePane: false, returnPanes: false })
+  emit('prefs:changed', { confirmClosePane: false, returnPanes: true })
+  emit('panes:changed', { ...state, layout: { id: 'one', pinned: false }, attempt: 1 })
+  expect(ui.getState()).toMatchObject({ layoutId: 'four', layoutPinned: false })
+})
+
+it('does not open a sidebar again that the person closed without choosing a tab', async () => {
+  state.layout = null
+  const { ui } = await open()
+  ui.getState().setSidebarOpen(false)
+  emit('panes:changed', { ...state, layout: { id: 'pair-preview', pinned: true }, attempt: 2 })
+  expect(ui.getState()).toMatchObject({ sidebarOpen: false, sidebarTab: 'preview' })
 })

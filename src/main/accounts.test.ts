@@ -282,13 +282,13 @@ describe('AccountStore', () => {
     expect([store.has('codex', work.id), store.has('codex', null)]).toEqual([false, false])
   })
 
-  it('never gives a new sign-in the id of a removed one', async () => {
+  it('uses the id of a removed sign-in again when its name is added again', async () => {
     const { store } = createStore()
     const old = await store.add('claude', 'Team A')
     await store.remove(old.id)
     const replacement = await store.add('claude', 'Team-A')
-    expect(replacement.id).not.toBe(old.id)
-    expect(store.has('claude', old.id)).toBe(false)
+    expect(replacement.id).toBe(old.id)
+    expect(store.has('claude', old.id)).toBe(true)
     expect(createStore().store.has('claude', replacement.id)).toBe(true)
   })
 
