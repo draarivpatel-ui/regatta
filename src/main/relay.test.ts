@@ -76,6 +76,11 @@ describe('detectLimit: lines that are not a limit', () => {
     expect(detectLimit('raise the limit to 100 requests per minute', NOW)).toBeNull()
   })
 
+  it('ignores an answer that says the limit was not reached', () => {
+    expect(detectLimit('⏺ Do you want to proceed? That is what the program would ask. Your rate limit was not reached. Press', NOW)).toBeNull()
+    expect(detectLimit('The rate limit was not reached.', NOW)).toBeNull()
+  })
+
   it('ignores a plain screen with no limit at all', () => {
     expect(detectLimit('Test Agent 1.0\n> fix the tests\nDone.', NOW)).toBeNull()
   })

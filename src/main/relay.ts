@@ -18,6 +18,8 @@ const BRIEF_SCREEN_LINES = 40
  */
 const LIMIT_EVENT = /reached|exceeded|exhausted|\bhit\b|\bresets?\b|will\s+reset|try\s+again|come\s+back/i
 
+const NEGATED_LIMIT_EVENT = /\blimit\s+(?:was\s+)?not\s+(?:been\s+)?(?:reached|exceeded|exhausted|hit)\b/i
+
 /** Ways an agent names the limit it ran into. */
 const NAMED_LIMIT = /(?:usage|session|daily|weekly|monthly|hourly|rate)\s+limit|\d+\s*[- ]?\s*hour\s+limit/i
 
@@ -32,7 +34,7 @@ const PLAIN_LIMIT = [
 
 /** True when a single screen line reports a usage limit, not code or prose about limits. */
 export function isLimitLine(line: string): boolean {
-  if (!/\blimit\b/i.test(line)) return false
+  if (!/\blimit\b/i.test(line) || NEGATED_LIMIT_EVENT.test(line)) return false
   if (NAMED_LIMIT.test(line)) return LIMIT_EVENT.test(line)
   return PLAIN_LIMIT.some((re) => re.test(line))
 }
