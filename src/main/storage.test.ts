@@ -1413,11 +1413,18 @@ describe('removeWorktrees', () => {
     }
   }, 60000)
 
-  it('preserves a file that appeared between the scan and the removal inside the trashed worktree', async () => {
+  it('keeps a lane listed as merged when new work appeared after the scan, and moves it whole once the list says so', async () => {
     const { deps: d, clean } = setup()
-    expect(rowOf(await scanStorage(d), 'clean').removable).toBe(true)
+    expect(rowOf(await scanStorage(d), 'clean')).toMatchObject({ state: 'merged', removable: true })
     writeFileSync(join(clean, 'late.txt'), 'made after the scan\n')
 
+    const first = await removeWorktrees(d, [clean])
+    expect(readFileSync(join(clean, 'late.txt'), 'utf8')).toBe('made after the scan\n')
+    expect(first.moved).toEqual([])
+    expect(first.trash).toHaveLength(0)
+    expect(rowOf(first, 'clean')).toMatchObject({ state: 'unsaved', removable: false, reason: 'New work appeared in it after the list was made, so it was kept.' })
+
+    expect(rowOf(await scanStorage(d), 'clean')).toMatchObject({ state: 'unsaved', removable: true })
     const report = await removeWorktrees(d, [clean])
     expect(existsSync(clean)).toBe(false)
     expect(report.trash).toHaveLength(1)

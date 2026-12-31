@@ -93,7 +93,8 @@ what the user chose after being shown it; that is the user's own action, like em
      cannot answer, the state is unknown, the row counts as in use and says that Refresh can try again. A lane
      with unsaved or unpublished work or ignored files is never chosen by the age control. That control only
      selects removable merged rows untouched for the number of days the person chose, and the move still waits
-     for the same confirmation as any other selection. Moving to trash frees no space; the confirmations say
+     for the same confirmation as any other selection. A lane the list called merged is looked at once more
+     directly before its move, and new work keeps it in place. Moving to trash frees no space; the confirmations say
      that only Empty trash can free the measured upper bound.
    - **No lane moves while a program is using it.** Before anything is kept or moved, and once more directly
      before the move, `trashOwnedWorktree` asks `processesInside` (as in Empty trash) about the lane folder,

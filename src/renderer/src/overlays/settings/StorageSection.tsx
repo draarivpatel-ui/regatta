@@ -41,10 +41,14 @@ export function StorageSection(): React.JSX.Element {
   const [olderDays, setOlderDays] = useState('30')
   const earlyMeasurements = useRef(new Map<number, StorageMeasurement[]>())
 
-  // Keep only selections that are still listed and still safe to move to trash.
+  const listedStates = useRef(new Map<string, string>())
+
+  // Keep only selections that are still listed, still safe to move to trash and in the state they were chosen in.
   const pruneSelection = useCallback((next: StorageReport) => {
+    const before = listedStates.current
+    listedStates.current = new Map(next.leftovers.map((l) => [l.path, l.state]))
+    const keep = new Set(next.leftovers.filter((l) => l.removable && before.get(l.path) === l.state).map((l) => l.path))
     setSelected((prev) => {
-      const keep = new Set(next.leftovers.filter((l) => l.removable).map((l) => l.path))
       const filtered = new Set<string>()
       for (const path of prev) if (keep.has(path)) filtered.add(path)
       return filtered

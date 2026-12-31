@@ -887,6 +887,9 @@ async function findLeftovers(deps: StorageDeps, kept: Map<string, string>, defer
   })
 }
 
+/** Paths the newest list called merged. Only these can be picked without a word about work in them. */
+let listedAsMerged = new Set<string>()
+
 async function report(deps: StorageDeps, kept: Map<string, string>, emptyErrors?: ReadonlyMap<string, string>, options: StorageScanOptions = {}): Promise<StorageReport> {
   const deferred = options.background === true
   const [items, leftovers, trash] = await Promise.all([
@@ -896,6 +899,7 @@ async function report(deps: StorageDeps, kept: Map<string, string>, emptyErrors?
   ])
   const scanId = ++scanSequence
   const next = { scanId, items, leftovers, trash, scannedAt: Date.now() }
+  listedAsMerged = new Set(leftovers.filter((leftover) => leftover.state === 'merged').map((leftover) => leftover.path))
   if (deferred) startMeasurements(scanId, [...items.map((item) => item.path), ...leftovers.map((leftover) => leftover.path)], options.onMeasured)
   return next
 }
@@ -962,6 +966,10 @@ async function removeOne(deps: StorageDeps, requested: string, base: string | nu
       }
       const usedNow = await realPathsInUse(deps)
       if (usedNow === null || usedBy(usedNow, real)) return skipped(requested, 'still in use')
+      if (listedAsMerged.has(requested) && (await leftoverState(real, repo, branch)).state !== 'merged') {
+        kept.set(real, 'New work appeared in it after the list was made, so it was kept.')
+        return
+      }
       const result = await trashOwnedWorktree({
         root: repo,
         path: real,
