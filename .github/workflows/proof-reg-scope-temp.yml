@@ -1,92 +1,23 @@
-name: CI proof reg scope
+name: CI proof reg scope visual
 
 on:
   push:
     branches: ['proof/reg-scope-1']
-  pull_request:
-    branches: [main]
 
 permissions: {}
 
-concurrency:
-  # A new push to a pull request stops the run of the push before it. Runs on main are never stopped.
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
-
 jobs:
-  # Nothing here depends on macOS, so it runs on Linux, which starts sooner.
-  build:
-    name: typecheck and build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Build app
-        run: npm run build
-
-  # Most of the time goes to tests that start real git processes, one after the other. test/shards.mts deals the
-  # files out so that the machines finish at about the same time.
-  unit:
-    name: unit tests ${{ matrix.part }}/3
-    runs-on: macos-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3]
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: Unit tests, part ${{ matrix.part }}
-        run: npm test -- --shard=${{ matrix.part }}/3
-
-  # The end-to-end files drive the real window. Two weighted parts fit beside the three unit-test parts in the
-  # five macOS machines a pull request can use at once.
-  e2e:
-    name: app tests ${{ matrix.part }}
+  visual:
+    name: checkpoint mixed picture
     runs-on: macos-latest
     timeout-minutes: 15
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1/2, 2/2]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The first question to the simulator service can take minutes on a fresh machine. Asked now, it is ready
-      # when the test of the Device panel needs it.
-      - name: Wake the simulator service
-        if: matrix.part == '2/2'
-        run: (xcrun simctl list devices available > /dev/null 2>&1 &)
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -96,74 +27,17 @@ jobs:
         run: npm ci
       - name: Build app
         run: npm run build
-      - name: End-to-end tests, part ${{ matrix.part }}
-        run: |
-          tests=$(node scripts/e2e/ci.mjs "${{ matrix.part }}")
-          echo "Running:$tests"
-          env -u ELECTRON_RUN_AS_NODE node scripts/e2e/run.mjs $tests
-      - name: Collect end-to-end pictures
+      - name: Checkpoint mixed rollback picture test
+        run: env -u ELECTRON_RUN_AS_NODE node scripts/e2e/run.mjs checkpoint-mixed-shot
+      - name: Collect pictures
         if: always()
         run: |
-          mkdir -p "$RUNNER_TEMP/e2e-shots"
-          if [ -d "${TMPDIR:-/tmp}/regatta-e2e" ]; then cp -R "${TMPDIR:-/tmp}/regatta-e2e/." "$RUNNER_TEMP/e2e-shots/"; fi
-      - name: Upload end-to-end pictures
+          mkdir -p "$RUNNER_TEMP/mixed-shots"
+          if [ -d "${TMPDIR:-/tmp}/regatta-e2e/checkpoint-mixed-shot" ]; then cp -R "${TMPDIR:-/tmp}/regatta-e2e/checkpoint-mixed-shot/." "$RUNNER_TEMP/mixed-shots/"; fi
+      - name: Upload pictures
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: e2e-pictures-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/e2e-shots
+          name: checkpoint-mixed-pictures
+          path: ${{ runner.temp }}/mixed-shots
           if-no-files-found: ignore
-
-  # The packaged smoke test builds a real Regatta.app. It stays off pull requests so they need no sixth macOS
-  # machine; main and release branches still check the bundle.
-  packaged:
-    name: app tests packaged
-    runs-on: macos-latest
-    timeout-minutes: 15
-    if: github.event_name == 'push'
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: Build app
-        run: npm run build
-      - name: Build packaged app
-        run: env -u ELECTRON_RUN_AS_NODE npx electron-builder --mac --arm64 --publish never
-      - name: Packaged app test
-        env:
-          REGATTA_PACKAGED_APP: dist/mac-arm64/Regatta.app
-        run: env -u ELECTRON_RUN_AS_NODE node scripts/e2e/run.mjs packaged
-
-  # One name to look at, and to require, however many jobs there are.
-  test:
-    name: test
-    needs: [build, unit, e2e, packaged]
-    if: always()
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - name: All jobs passed
-        env:
-          BUILD: ${{ needs.build.result }}
-          UNIT: ${{ needs.unit.result }}
-          E2E: ${{ needs.e2e.result }}
-          PACKAGED: ${{ needs.packaged.result }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          test "$BUILD $UNIT $E2E" = "success success success"
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            test "$PACKAGED" = "skipped" || test "$PACKAGED" = "success"
-          else
-            test "$PACKAGED" = "success"
-          fi
