@@ -115,3 +115,11 @@ it('restores Pair with preview with its preview tab visible', async () => {
   const { ui } = await open()
   expect(ui.getState()).toMatchObject({ layoutId: 'pair-preview', layoutPinned: true, sidebarOpen: true, sidebarTab: 'preview' })
 })
+
+it('does not replace a sidebar tab the person already chose', async () => {
+  state = { ...state, panes: [pane('a'), pane('b')], order: ['a', 'b'], layout: { id: 'pair-preview', pinned: true } }
+  const { useUi } = await import('./ui')
+  useUi.getState().setSidebarTab('fleet')
+  const { ui } = await open()
+  expect(ui.getState().sidebarTab).toBe('fleet')
+})

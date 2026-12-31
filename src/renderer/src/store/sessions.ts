@@ -1,6 +1,7 @@
 import type { EventChannels } from '@shared/ipc'
 import { create } from 'zustand'
 import { registerAgentDefinitions } from '@shared/agents'
+import { getLayout } from '@shared/layouts'
 import type { AgentKind, DetectedAgent, ReturnedPane, ReturnedPanes, SessionInfo, WorkspaceInfo } from '@shared/types'
 import { bridge } from '../lib/bridge'
 import { useAccounts } from './accounts'
@@ -209,7 +210,10 @@ export const useSessions = create<SessionsState>((set, get) => ({
           })
           .catch(() => null)
       ])
-      if (back?.layout) useUi.getState().setLayout(back.layout.id, back.layout.pinned)
+      if (back?.layout) {
+        useUi.getState().setLayout(back.layout.id, back.layout.pinned)
+        if (getLayout(back.layout.id).sidebarPreview) useUi.getState().restoreSidebarTab('preview')
+      }
       registerAgentDefinitions(agents)
       // Panes can come and go while the list is on its way, and what the events say is newer.
       set((s) => {
