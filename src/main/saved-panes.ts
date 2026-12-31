@@ -15,11 +15,11 @@ import { CodexKeys } from './codex-keys'
 export const PANES_FILE = 'regatta-panes.json'
 export const START_FILE = 'regatta-panes-start.json'
 /** Panes that were left out of a start. */
-export const ASIDE_FILE = /^regatta-panes\.aside(-\d+)?\.json$/
+export const ASIDE_FILE = /^regatta-panes\.aside(?:\.json|-(?:[2-9]|[1-9]\d+)\.json)$/
 /** The two files this feature writes under exactly these names. */
 const EXACT_FILES = new Set([PANES_FILE, START_FILE])
 /** What a crash can leave half written: writePrivateFile names it after the file it was meant to become. */
-const HALF_WRITTEN = /^(regatta-panes\.json|regatta-panes-start\.json)\.tmp-\d+$/
+const HALF_WRITTEN = /^(regatta-panes\.json|regatta-panes-start\.json)\.tmp-[1-9]\d*$/
 const MAX_PANES = 256
 const MAX_BYTES = 1024 * 1024
 const SAVE_MS = 500
