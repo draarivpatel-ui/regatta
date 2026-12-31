@@ -31,6 +31,15 @@ const FINAL: SessionState[] = ['done', 'failed']
 /** What a program prints this soon after a key can be its echo, or it draws itself again. It can also be work. */
 const ECHO_MS = 1000
 
+/**
+ * Claude Code runs its helper agents in the background: it ends the turn, they go on, and it starts again by itself when one
+ * is done. A command in the background does not count, because it may be a server that never ends.
+ */
+export function helpersGoOn(event: string, payload: unknown): boolean {
+  const tasks = event === 'Stop' && typeof payload === 'object' ? (payload as Record<string, unknown> | null)?.['background_tasks'] : null
+  return Array.isArray(tasks) && tasks.some((task) => task?.type === 'subagent' && task.status === 'running')
+}
+
 export class StatusTracker {
   private status: SessionStatus
   private lastOutputAt = 0
@@ -265,6 +274,7 @@ export class StatusTracker {
         }
       }
       case 'Stop':
+        if (helpersGoOn(event, payload)) return this.set('working', 'answered, its helpers go on', 'hook')
         return this.set('idle', 'turn finished', 'hook')
       case 'Interrupt':
         return this.set('idle', 'interrupted', 'hook')

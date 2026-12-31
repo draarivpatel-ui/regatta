@@ -808,6 +808,52 @@ describe('finding 16: Claude Code steps follow hooks, not status changes', () =>
     expect(steps.start).toHaveBeenCalledTimes(2)
   })
 
+  describe('helpers that go on after the answer (the payloads of Claude Code 2.1.358)', () => {
+    const helper = (id: string) => ({ id, type: 'subagent', status: 'running', description: 'Helper task', agent_type: 'general-purpose' })
+    const note = (id: string) => `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>\n</task-notification>`
+    async function answered(...helpers: string[]) {
+      const made = setup(agent('claude', 'hooks'), () => {})
+      const { id } = await made.manager.create({ agent: 'claude', cols: 80, rows: 24 })
+      await made.manager.onHook(id, 'UserPromptSubmit', { prompt: 'write it with helpers', prompt_id: 'one' })
+      await made.manager.onHook(id, 'Stop', { prompt_id: 'one', background_tasks: helpers.map(helper) })
+      return { ...made, id, state: () => made.manager.get(id)?.status.state }
+    }
+
+    it('keeps the pane working and their files in the step of the prompt, until the last one is done', async () => {
+      const { manager, steps, calls, id, state } = await answered('a', 'b')
+      expect([state(), calls]).toEqual(['working', ['start']])
+      await manager.onHook(id, 'SubagentStop', { prompt_id: 'one', agent_id: 'a', background_tasks: [helper('a'), helper('b')] })
+      await manager.onHook(id, 'UserPromptSubmit', { prompt: note('a'), prompt_id: 'two' })
+      await manager.onHook(id, 'Stop', { prompt_id: 'two', background_tasks: [helper('b')] })
+      expect([state(), calls]).toEqual(['working', ['start']])
+      await manager.onHook(id, 'UserPromptSubmit', { prompt: note('b'), prompt_id: 'three' })
+      await manager.onHook(id, 'Stop', { prompt_id: 'three', background_tasks: [] })
+      expect([state(), calls]).toEqual(['idle', ['start', 'end']])
+      // What Claude Code tells itself is not what the person asked for.
+      expect(manager.lastPrompt(id)).toBe('write it with helpers')
+      for (const call of steps.relabel.mock.calls) expect(call[1]).toBe('write it with helpers')
+    })
+
+    it('gives the next prompt of the person a step of its own', async () => {
+      const { manager, steps, calls, id, state } = await answered('a')
+      await manager.onHook(id, 'UserPromptSubmit', { prompt: 'something else', prompt_id: 'two' })
+      expect(calls).toEqual(['start', 'end', 'start'])
+      expect(steps.start.mock.calls[1]?.[3]).toBe('something else')
+      // One more that is sent while Claude Code is at work stays in the same step, as before.
+      await manager.onHook(id, 'UserPromptSubmit', { prompt: 'and this', prompt_id: 'three' })
+      expect(calls).toEqual(['start', 'end', 'start'])
+      await manager.onHook(id, 'Stop', { prompt_id: 'three', background_tasks: [] })
+      expect([state(), calls]).toEqual(['idle', ['start', 'end', 'start', 'end']])
+    })
+
+    it('does not wait for a command in the background, which may be a server that never ends', async () => {
+      const { manager, calls, id, state } = await answered()
+      await manager.onHook(id, 'UserPromptSubmit', { prompt: 'start the server', prompt_id: 'two' })
+      await manager.onHook(id, 'Stop', { prompt_id: 'two', background_tasks: [{ id: 'c', type: 'shell', status: 'running', command: 'npm run dev' }] })
+      expect([state(), calls]).toEqual(['idle', ['start', 'end', 'start', 'end']])
+    })
+  })
+
   it.each([
     ['Interrupt', { source: 'user', reason: 'stop' }, 'idle', 'interrupted'],
     ['StopFailure', { error: 'server_error', last_assistant_message: 'API Error: Overloaded' }, 'waiting', 'API Error: Overloaded'],

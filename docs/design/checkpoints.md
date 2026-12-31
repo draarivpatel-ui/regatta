@@ -230,6 +230,9 @@ in one step, including edits made between them.
   still be rolled back with an edit made between its prompts.
   Before hooks start, answering the folder trust question can open a step. When `SessionStart`
   is the first hook it closes that step so edits before the first prompt stay out of it.
+- Claude Code can end its turn while helper agents go on in the background, and it lists them in
+  `Stop`. The step then stays open and the pane stays at work until a `Stop` without them, or until
+  the next prompt of the person. A command in the background keeps no step open: it may never end.
 - Other agents: start when the user presses Enter in the pane or answers a question, end when the status leaves `working`.
 - A key without Enter can be the whole answer to a question of the agent ("1", "y", Escape, Shift+Tab, a click in OpenCode). While
   the pane is waiting it starts a step like Enter and waits for the snapshot in the same way: Regatta passes it on once, also when the

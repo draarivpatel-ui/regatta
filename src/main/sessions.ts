@@ -15,7 +15,7 @@ import { runShell, tail } from './heats/checks'
 import { ModulesSupply } from './heats/modules-supply'
 import { detectLimit, formatResetTime } from './relay'
 import { readRows } from './status/rows'
-import { StatusTracker } from './status/tracker'
+import { helpersGoOn, StatusTracker } from './status/tracker'
 import { canAnswer, editsLine, enterDelay, heldGap, isTerminalReport, typedText, type HeldKey } from './typed-text'
 
 const execFile = promisify(execFileCb)
@@ -53,6 +53,9 @@ const TURN_ENDS = ['Stop', 'StopFailure', 'Interrupt', 'SessionEnd']
  * agent, while the turn goes on.
  */
 const LATE_ENDS = ['StopFailure', 'Interrupt']
+
+/** Claude Code tells itself in a prompt like this that a helper or a command in the background is done. Nobody typed it. */
+const isOwnNote = (prompt: unknown) => typeof prompt === 'string' && prompt.startsWith('<task-notification>')
 
 /** Whether this end is known to be about another turn or a helper. */
 function isOfAnotherTurn(event: string, payload: Record<string, unknown>, promptId: unknown): boolean {
@@ -159,6 +162,8 @@ interface Session {
   missedEnd?: boolean
   /** Prompts that hooks reported in the open step. */
   promptsInStep?: number
+  /** The last prompt has its answer, and the open step only goes on for the helpers of Claude Code. */
+  onlyHelpers?: boolean
   /** Input held back until the opening checkpoint exists, in order. */
   inputQueue: QueuedInput[]
   draining: boolean
@@ -1119,7 +1124,7 @@ export class SessionManager {
     if (event === 'UserPromptSubmit' && typeof payload === 'object' && payload !== null) {
       s.promptId = fields['prompt_id']
       const prompt = (payload as Record<string, unknown>)['prompt']
-      if (typeof prompt === 'string' && prompt.trim()) s.lastPrompt = prompt.trim().slice(0, MAX_PROMPT)
+      if (typeof prompt === 'string' && prompt.trim() && !isOwnNote(prompt)) s.lastPrompt = prompt.trim().slice(0, MAX_PROMPT)
     }
     // The first hook proves the hooks work; from then on they, not status changes, mark the steps.
     const firstHook = s.hookCapable && !s.hookSeen
@@ -1130,6 +1135,9 @@ export class SessionManager {
     this.applyStatus(s, s.tracker.onHook(event, payload))
     if (!this.usesHooks(s) || !this.deps.steps || s.info.agent === 'shell') return
     if (event === 'UserPromptSubmit') {
+      // The prompt before has its answer and only its helpers go on, so this one gets a step of its own.
+      if (s.onlyHelpers && !isOwnNote(fields['prompt'])) void this.endStep(s)
+      s.onlyHelpers = false
       // Answer only once the baseline exists, whether this hook opened the step or an Enter already did.
       const wasOpen = s.stepOpen
       s.stepUnnamed = false
@@ -1138,7 +1146,11 @@ export class SessionManager {
       s.promptsInStep = (s.promptsInStep ?? 0) + 1
       if (wasOpen && s.lastPrompt) this.deps.steps.relabel?.(s.info.id, s.lastPrompt.slice(0, STEP_LABEL))
       return ready
-    } else if (TURN_ENDS.includes(event)) return this.endStep(s)
+    } else if (TURN_ENDS.includes(event)) {
+      // What the helpers change belongs to the prompt they were started for.
+      s.onlyHelpers = helpersGoOn(event, payload)
+      return s.onlyHelpers ? undefined : this.endStep(s)
+    }
     // Claude Code is only ready now, so a step from before is of its question whether to trust the folder. Left open, it would
     // take in what the user changes until the first prompt. Later ones come in the middle of a turn too, after a compact.
     else if (event === 'SessionStart' && firstHook) void this.endStep(s)
