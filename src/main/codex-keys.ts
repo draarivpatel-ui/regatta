@@ -11,8 +11,11 @@ const TOKEN =
 const REPORT = /^\x1b(?:\[(?:[IO]|[\d;?>=]*[cnRty]|\??[\d;]*\$y)$|[\]P].)/
 /** Up, Down and Left open an older line or the list of agents when the input is empty. So do these with Ctrl. */
 const BRINGS = /^(?:\x1b(?:\[[\d;]*[ABD]|O[ABD]|\[\d+;\d+C|[bfBF])|[\x02\x0e\x10])$/
-/** An editor of its own, a search in older lines, a side chat, a slash with Alt, the mode that offers a fresh start, unknown ways to say a key. */
-const OPENS = /^(?:[\x07\x12\x1f]|\x1b\/|\x1b\[(?:[\d;]*Z|[\d;:]*u))$/
+/**
+ * An editor of its own, a search in older lines, the leader key, which can run a saved command, a side chat, a slash with Alt,
+ * the mode that offers a fresh start, unknown ways to say a key.
+ */
+const OPENS = /^(?:[\x07\x12\x18\x1f]|\x1b\/|\x1b\[(?:[\d;]*Z|[\d;:]*u))$/
 /** These only move the cursor. */
 const MOVES = /^(?:\x1b(?:\[[\d;]*[CFH]|O[CFH]|\[[1-8](?<!3)(?:;\d+)?~)|[\x01\x05\x06])$/
 

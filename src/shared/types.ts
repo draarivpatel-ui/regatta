@@ -352,7 +352,7 @@ export interface ReturnedPanes {
   /** The ids of all panes in the order of the grid, those that run too. */
   order: string[]
   layout: { id: LayoutId; pinned: boolean } | null
-  /** Why panes did not come back. `again`: the person can ask for them once more. `older`: closing the note removes older lists. */
+  /** Why panes did not come back. `again`: the person can ask for them once more. `older`: closing the note removes older saves. */
   notice: { text: string; again: boolean; older: boolean } | null
   /** Goes up each time panes are brought back, and the window answers once it has shown them. */
   attempt: number

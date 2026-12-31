@@ -386,8 +386,12 @@ export class PaneList {
         const own = await isOwnCodexChat(this.deps.codexHome(slot.pane.account), chat)
         if (slot.pane.unsure) break
         if (!own || slot.pane.chat === chat) continue
-        if (slot.pane.chat === null) this.learned(slot.id, chat)
-        else this.leave(slot)
+        if (slot.pane.chat === null) {
+          // A turn ended, so the list is closed, also when no Enter was seen.
+          if (slot.choosing) slot.keys = new CodexKeys()
+          slot.choosing = false
+          this.learned(slot.id, chat)
+        } else this.leave(slot)
       }
     }
     slot.checking = false

@@ -102,7 +102,7 @@ export default async function panesReturnStarts() {
     writeFileSync(file, '{"version":1,"pan')
     t = await open('broken')
     t.check('a file that cannot be read is said to be so, and kept', (await t.win.locator('[data-testid=return-notice]').innerText()).includes('Your panes from last time could not be read.') && readFileSync(join(profile, 'regatta-panes.aside-2.json'), 'utf8') === '{"version":1,"pan')
-    t.check('the button of the note says that older lists go with it', (await t.win.locator('[data-testid=return-notice-close]').innerText()) === 'Close and remove older lists')
+    t.check('the button of the note says that older saves go with it', (await t.win.locator('[data-testid=return-notice-close]').innerText()) === 'Close and remove older saves')
     await t.win.evaluate(() => window.regatta.invoke('prefs:set', { returnPanes: false }))
     t.check('turned off, every file of it is gone', files() === '', files())
     await quit(t)

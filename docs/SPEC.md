@@ -65,7 +65,9 @@ accounts and subscriptions.
   Codex's own list of the chats of that folder. While the setting is on, a plain left click that
   only gives a Codex pane the keys is not sent to Codex, so it leaves the chat known. A pane that
   was just opened or continued has the keys already, so a click there does go to Codex. When a held
-  press becomes a drag, Codex gets all of it and selects text as before. When the folder, the agent
+  press becomes a drag, Codex gets all of it and selects text as before. Known limit: `f` in Codex's
+  read only view of a chat and `n` after a provider error open another chat, which Regatta notices
+  only when a turn there ends. When the folder, the agent
   or the sign-in is gone, or the disk gives no answer, the line says so. The Fleet sidebar shows
   these panes in grey. The saved file holds no text of a chat and no key. After two starts in a row
   where Regatta closed before the panes were in the window, or the window stopped working, it opens

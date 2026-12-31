@@ -250,10 +250,18 @@ async function measureItems(deps: StorageDeps, deferred: boolean): Promise<Stora
 
 async function safeRealpath(path: string): Promise<string | null> {
   try {
-    return await diskLooks.ask(path, () => realpath(path))
+    // Only a disk that can be gone gets a time limit. The one of the Mac may be slow, but it answers.
+    return await (path.startsWith('/Volumes/') ? diskLooks.ask(path, () => realpath(path)) : realpath(path))
   } catch {
     return null
   }
+}
+
+/** Where a path in use leads. One that is gone or gives no answer is still in use, so its nearest folder that is there says where. */
+async function realOrNearest(path: string): Promise<string> {
+  const real = await safeRealpath(path)
+  if (real !== null || dirname(path) === path) return real ?? path
+  return join(await realOrNearest(dirname(path)), basename(path))
 }
 
 /** True when `child` sits strictly inside `parent` (both already resolved with realpath). */
@@ -774,8 +782,7 @@ async function realPathsInUse(deps: StorageDeps): Promise<Set<string> | null> {
   }
   const out = new Set<string>()
   for (const path of paths) {
-    // A disk that gives no answer hides where it leads, but the folder is in use all the same.
-    out.add((await safeRealpath(path)) ?? path)
+    out.add(await realOrNearest(path))
   }
   return out
 }

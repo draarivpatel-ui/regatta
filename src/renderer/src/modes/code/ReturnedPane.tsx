@@ -119,7 +119,7 @@ export function ReturnNotice(): React.JSX.Element | null {
         </Button>
       )}
       <button type="button" data-testid="return-notice-close" className="shrink-0 text-muted hover:text-fg" onClick={() => void bridge.invoke('panes:dismiss')}>
-        {notice.older ? 'Close and remove older lists' : 'Close'}
+        {notice.older ? 'Close and remove older saves' : 'Close'}
       </button>
     </div>
   )

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AGENTS } from '../shared/agents'
 import type { DetectedAgent, ReturnedPanes } from '../shared/types'
 
-const disk = vi.hoisted(() => ({ calls: [] as string[], full: false, hang: '', refuse: '', ends: [] as (() => void)[] }))
+const disk = vi.hoisted(() => ({ calls: [] as string[], full: false as boolean | string, hang: '', refuse: '', ends: [] as (() => void)[] }))
 vi.mock('node:fs', async (original) => {
   const real = await original<typeof import('node:fs')>()
   const watched = Object.fromEntries(
@@ -17,7 +17,7 @@ vi.mock('node:fs', async (original) => {
       name,
       (...args: unknown[]) => {
         disk.calls.push(`${name} ${String(args[0]).split('/').pop()!.replace(/\.tmp-\d+$/, '.tmp')}`)
-        if (disk.full && name === 'openSync' && args[1] === 'wx') throw new Error('ENOSPC')
+        if (disk.full && name === 'openSync' && args[1] === 'wx' && (disk.full === true || String(args[0]).includes(disk.full))) throw new Error('ENOSPC')
         return (real[name] as (...a: unknown[]) => unknown)(...args)
       }
     ])
@@ -563,6 +563,35 @@ describe('starts that go wrong', () => {
     expect(fourth.back.state().notice).toEqual({ text: TWICE, again: true, older: false })
     fourth.back.tryAgain()
     expect(fourth.kinds()).toEqual(['chat'])
+  })
+
+  it.each(['a good start', 'a quit long after it', 'a quit before the panes were shown'])('do not come twice when Try again could not save them at once, but a save worked by %s', async (when) => {
+    plant(pane({ agent: 'gemini', chat: null }), pane({ agent: 'shell', chat: null }))
+    app().kill()
+    app().kill()
+    const third = app()
+    disk.full = PANES_FILE
+    third.back.tryAgain()
+    expect(third.kinds()).toEqual(['new', 'terminal'])
+    // Nothing holds them but the older file.
+    await wait(600)
+    expect(files()).toEqual([COUNT, ASIDE])
+    if (when === 'a quit long after it') {
+      third.back.drawn()
+      await wait(20_000)
+      expect(files()).toEqual([COUNT, ASIDE])
+    }
+    third.back.close(third.back.state().panes[0]!.id)
+    disk.full = false
+    if (when === 'a good start') {
+      third.back.drawn()
+      await wait(20_000)
+      third.kill()
+    } else third.quit()
+    expect(savedFolders(dir)).toEqual([work])
+    const fourth = app()
+    expect(fourth.back.state()).toMatchObject({ notice: null, panes: [{ kind: 'terminal' }] })
+    expect(JSON.parse(readFileSync(join(dir, COUNT), 'utf8'))).toMatchObject({ starts: when === 'a quit before the panes were shown' ? 2 : 1, aside: [] })
   })
 
   it('do not come from a counter somebody else put there', () => {

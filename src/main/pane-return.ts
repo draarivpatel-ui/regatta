@@ -45,8 +45,8 @@ export class PaneReturn {
   /** Files with panes that were left out and can be asked for, the oldest first. */
   private aside: string[] = []
   private why: keyof typeof WHY = 'closed'
-  /** Saving failed after they were brought back, so they are in the window and in their file. The next start asks again. */
-  private asked = false
+  /** Those whose panes are in the window again but not yet in the file of the open panes. The next start asks again. */
+  private unsaved: string[] = []
   /** Panes that could not be kept. */
   private lost = 0
   private starts = 0
@@ -98,7 +98,7 @@ export class PaneReturn {
     if (!on) {
       this.deps.list.setSaving(false)
       this.trying = false
-      this.aside = []
+      this.aside = this.unsaved = []
       this.stopTimer()
       try {
         if (this.deps.locked()) removePanesFiles(this.deps.dir)
@@ -112,7 +112,7 @@ export class PaneReturn {
 
   state(): ReturnedPanes {
     const slots = this.deps.list.list()
-    const again = !this.out && !this.asked && this.aside.length > 0
+    const again = !this.out && this.unsaved.length === 0 && this.aside.length > 0
     const lost = this.lost === 1 ? '1 pane from last time could not be kept.' : `${this.lost} panes from last time could not be kept.`
     const text = this.out ?? [this.lost > 0 && lost, again && WHY[this.why]].filter(Boolean).join(' ')
     return {
@@ -155,6 +155,7 @@ export class PaneReturn {
   /** The app quits: the last save, before the panes are closed. A quit counts as a good start only if the window had shown the panes. */
   finish(): void {
     this.deps.list.finish()
+    this.dropSaved()
     if (this.drawnTimer) this.wentWell()
   }
 
@@ -197,7 +198,7 @@ export class PaneReturn {
 
   /** Brings back the panes that were left out. That counts as a new attempt. */
   tryAgain(): void {
-    if (this.aside.length === 0 || this.asked) return
+    if (this.aside.length === 0 || this.unsaved.length > 0) return
     const read = this.aside.flatMap((name) => {
       const file = this.read(name)
       return file ? [{ name, file }] : []
@@ -210,14 +211,9 @@ export class PaneReturn {
     this.writeStarts(1)
     for (const { file } of read) this.bringBack({ ...file, layout: null })
     this.trying = this.deps.list.list().some((slot) => !slot.live)
-    const back = read.map(({ name }) => name)
-    // They are in the file of the open panes from now on.
-    if (this.deps.list.saveNow()) {
-      this.aside = this.aside.filter((name) => !back.includes(name))
-      this.why = 'unread'
-      this.writeStarts(this.trying ? 1 : 0)
-      for (const name of back) rmSync(join(this.deps.dir, name), { force: true })
-    } else this.asked = true
+    this.unsaved = read.map(({ name }) => name)
+    this.dropSaved()
+    if (this.unsaved.length === 0) this.writeStarts(this.trying ? 1 : 0)
     this.changed()
   }
 
@@ -315,9 +311,23 @@ export class PaneReturn {
     }
   }
 
+  /** Once the panes of a file are in the one of the open panes, nothing offers them a second time. */
+  private dropSaved(): void {
+    if (this.unsaved.length === 0 || !this.deps.list.saveNow()) return
+    try {
+      for (const name of this.unsaved) rmSync(join(this.deps.dir, name), { force: true })
+    } catch (err) {
+      return console.error('[panes] an older file of panes could not be removed:', err)
+    }
+    this.aside = this.aside.filter((name) => !this.unsaved.includes(name))
+    this.unsaved = []
+    this.why = 'unread'
+  }
+
   private wentWell(): void {
     this.stopTimer()
     this.trying = this.failed = false
+    this.dropSaved()
     try {
       this.writeStarts(0)
     } catch (err) {

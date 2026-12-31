@@ -47,6 +47,7 @@ describe('a key that may leave the chat', () => {
     ['Alt and Right', ['\x1b[1;3C']],
     ['Alt-B, which is the same', ['\x1bb']],
     ['Ctrl-P', ['\x10']],
+    ['Ctrl-X, the leader key', ['\x18']],
     ['Ctrl-N', ['\x0e']],
     ['Ctrl-B', ['\x02']],
     ['Ctrl-R', ['\x12']],
