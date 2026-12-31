@@ -27,7 +27,11 @@ function lastUsed(ms: number | null, now: number): string {
 export function returnedText(pane: ReturnedPane, now: number): ReturnedText {
   const { name } = agentDefinition(pane.agent)
   const start = pane.agent === 'shell' ? 'Open a new terminal' : `Start ${name}`
-  const say = (line: string, button: string | null, looks = false): ReturnedText => ({ line: pane.error ?? line, button, looks })
+  const say = (line: string, button: string | null, looks = false): ReturnedText => ({
+    line: [line, pane.error ? `The last try failed. ${pane.error}` : ''].filter(Boolean).join(' '),
+    button,
+    looks
+  })
   const warning = 'A saved goal or timed task may start again and count toward your usage limit.'
   switch (pane.kind) {
     case 'chat':
