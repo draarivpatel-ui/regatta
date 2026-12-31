@@ -643,6 +643,46 @@ describe('deleteOwnedBranch keeps everything, unconditionally', () => {
     expect(result.reason).toContain('copy of its commits could not be made')
     expect(sh(['rev-parse', 'regatta/heat-x-claude'], repo).trim()).toBe(tip)
   }, 30000)
+
+  it('says when the copy was made but the history could not be checked again', async () => {
+    const repo = makeRepo()
+    const tip = lane(repo, { 'a.txt': 'a\n' }, 'regatta/heat-x-claude')
+    const bin = temp('regatta-safety-copy-check-')
+    const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+    const q = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`
+    const log = join(repo, '.git', 'logs', 'refs', 'heads', 'regatta', 'heat-x-claude')
+    const savedLog = join(bin, 'reflog')
+    writeFileSync(
+      join(bin, 'git'),
+      [
+        '#!/bin/sh',
+        'case " $* " in',
+        '  *" update-ref refs/regatta/discarded/heat-x-claude "*)',
+        `    ${q(real)} "$@"`,
+        '    status=$?',
+        `    if [ "$status" -eq 0 ] && [ -f ${q(log)} ]; then mv ${q(log)} ${q(savedLog)}; mkdir ${q(log)}; fi`,
+        '    exit "$status"',
+        '    ;;',
+        'esac',
+        `exec ${q(real)} "$@"`,
+        ''
+      ].join('\n'),
+      { mode: 0o755 }
+    )
+    const saved = process.env['PATH']
+    process.env['PATH'] = `${bin}:${saved}`
+    let result
+    try {
+      result = await deleteOwnedBranch(repo, 'regatta/heat-x-claude', tip)
+    } finally {
+      process.env['PATH'] = saved
+    }
+    expect(result.deleted).toBe(false)
+    expect(result.parked).toBe(keepRef)
+    expect(result.reason).toContain(`a copy of its commits is at ${keepRef}`)
+    expect(result.reason).toContain('could not be checked again')
+    expect(result.reason).not.toContain('could not be made')
+  }, 30000)
 })
 
 describe('commits that leave the node_modules link out', () => {

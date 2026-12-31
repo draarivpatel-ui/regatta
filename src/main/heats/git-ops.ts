@@ -1002,7 +1002,7 @@ export async function deleteOwnedBranch(
     }
   }
 
-  let parked: string
+  let parked = ''
   let common = ''
   let logPath = ''
   let snapshot = ''
@@ -1023,7 +1023,16 @@ export async function deleteOwnedBranch(
       return { deleted: false, reason: `Branch ${name} was kept: its history changed while its commits were being kept, so it will be looked at again.`, parked, uniqueCommits }
     }
   } catch (err) {
-    return keep(`Branch ${name} was kept: a copy of its commits could not be made (${err instanceof Error ? err.message : String(err)}).`)
+    const why = err instanceof Error ? err.message : String(err)
+    if (parked) {
+      return {
+        deleted: false,
+        reason: `Branch ${name} was kept: a copy of its commits is at ${parked}, but its history could not be checked again (${why}).`,
+        parked,
+        uniqueCommits
+      }
+    }
+    return keep(`Branch ${name} was kept: a copy of its commits could not be made (${why}).`)
   }
   // The last looks before the delete: someone may have checked it out or added reflog entries while we were looking.
   try {
