@@ -1303,6 +1303,8 @@ interface Registration extends OpenStep {
   met: Set<Registration>
   /** Repositories inside its folder in which another session had a step at the same time. */
   apart?: Set<string>
+  /** Steps on the other side of such a border that began when this turn was over, while its last snapshot was still to come. */
+  followed?: Set<Registration>
 }
 
 /** A line in op.applied: a rollback is about to write this path or, with `refused`, did not write it after all. */
@@ -2527,9 +2529,11 @@ export class Checkpoints {
     label: string,
     ref: string,
     opening?: Registration,
-    noticeIgnored = false
+    noticeIgnored = false,
+    filesRead?: () => void
   ): Promise<{ sha: string; files: number; skipped: LeftOut[]; ignoredComplete?: boolean }> {
     return this.writeFolder(ctx, undefined, async (locked, { tree, files, skipped }) => {
+      filesRead?.()
       const sha = (await this.gitText(locked, ['commit-tree', tree, '-m', label])).trim()
       if (!HEX.test(sha)) throw new Error('git did not return a commit id')
       await this.git(locked, ['update-ref', ref, sha])
@@ -2958,7 +2962,10 @@ export class Checkpoints {
     const track = (reg: Registration): Registration => {
       if (!reg.root) return reg
       for (const other of this.regs) {
-        if (other.sessionId !== sessionId && related(other.root, reg.root)) this.overlap(other, reg)
+        if (other.sessionId === sessionId || !related(other.root, reg.root)) continue
+        // Its agent is done, and only its last snapshot is still to come.
+        if (other.over && !other.maybe && separateRepositories(other.root, reg.root)) (other.followed ??= new Set()).add(reg)
+        else this.overlap(other, reg)
       }
       this.regs.add(reg)
       return reg
@@ -3493,10 +3500,13 @@ export class Checkpoints {
       let after: LeftOut[]
       let endIgnoredComplete = false
       let replaced = 0
+      let begun: Registration[] = []
+      // An agent waits for its first snapshot, so before that it wrote nothing this one can hold.
+      const filesRead = (): void => void (begun = [...(open.followed ?? [])].filter((next) => next.start !== null || next.unprotected))
       try {
         const done = await this.withRetries(
           async () => {
-            const snap = await this.snapshot(ctx, 'step end', refOf(open.id, 'end'), undefined, true)
+            const snap = await this.snapshot(ctx, 'step end', refOf(open.id, 'end'), undefined, true, filesRead)
             const diff = await this.gitText(ctx, ['diff', '--numstat', '--no-renames', '-z', open.start!, snap.sha])
             return { snap, files: mergeFiles(parseNumstat(diff)) }
           },
@@ -3514,6 +3524,10 @@ export class Checkpoints {
         this.recordBroken(open, 'failed', errText(err))
         await this.addGarbage(ctx, replaced)
         throw err
+      }
+      for (const next of open.followed ?? []) {
+        if (repositoryBetween(open.root, next.root)) (open.apart ??= new Set()).add(next.root)
+        else if (begun.includes(next)) open.shared = true
       }
       close()
       await this.addGarbage(ctx, replaced)

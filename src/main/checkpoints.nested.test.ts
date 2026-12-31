@@ -253,6 +253,40 @@ describe('a git repository in the folder', () => {
     expect(readFileSync(join(inner, 'draft.txt'), 'utf8')).toBe('inner agent\n')
   })
 
+  it('does not count an agent that was done, or had not begun, while a last snapshot is taken', async () => {
+    const { cwd, inner } = project()
+    const c = make()
+    await c.stepStart('outer', 'fake', cwd, 'outer work')
+    writeFileSync(join(cwd, 'page.txt'), 'outer agent\n')
+    const outerEnds = c.stepEnd('outer')
+    await c.stepStart('inner', 'fake', inner, 'inner work')
+    writeFileSync(join(inner, 'draft.txt'), 'inner agent\n')
+    await outerEnds
+    const innerEnds = c.stepEnd('inner')
+    const outerStarts = c.stepStart('outer', 'fake', cwd, 'outer again')
+    await innerEnds
+    await outerStarts
+    expect((await c.rollback(c.list('inner')[0]!.id)).verified).toBe(true)
+    await c.stepEnd('outer')
+    expect((await c.rollback(c.list('outer').find((s) => s.label === 'outer work')!.id)).verified).toBe(true)
+  })
+
+  it('counts an agent that was let run before a last snapshot was taken', async () => {
+    const { cwd, inner } = project()
+    const c = make()
+    await c.stepStart('inner', 'fake', inner, 'inner work')
+    writeFileSync(join(inner, 'draft.txt'), 'inner agent\n')
+    const ends = c.stepEnd('inner')
+    const starts = c.stepStart('outer', 'fake', cwd, 'outer work')
+    c.markUnprotected('outer', 'let run')
+    writeFileSync(join(inner, 'draft.txt'), 'outer agent\n')
+    await ends
+    await starts
+    expect((await c.rollback(c.list('inner')[0]!.id)).refused).toContain('cannot tell whose changes are whose')
+    await c.stepEnd('outer')
+    expect(readFileSync(join(inner, 'draft.txt'), 'utf8')).toBe('outer agent\n')
+  })
+
   it('settles a key that may have been an answer the same way', async () => {
     const { cwd, inner } = project()
     const base = temp()
