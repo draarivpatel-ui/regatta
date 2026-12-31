@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { clock } from '../../../lib/format'
-import { bytesLabel, changedLabel, movedLabel, removalResult, removeCommand, storageBytesLabel, upToBytesLabel } from './labels'
+import type { LeftoverWorktree } from '@shared/types'
+import { bytesLabel, changedLabel, mergedOlderPaths, movedLabel, removalResult, removeCommand, storageBytesLabel, upToBytesLabel, upToTotalLabel, worktreeStateLabel } from './labels'
 
 describe('removeCommand', () => {
   it('builds the plain command', () => {
@@ -35,6 +36,7 @@ describe('removeCommand', () => {
 describe('bytesLabel', () => {
   it('says "not measured" for null', () => {
     expect(bytesLabel(null)).toBe('not measured')
+    expect(bytesLabel(null, 'measuring')).toBe('measuring')
   })
 
   it('formats a measured size', () => {
@@ -130,5 +132,55 @@ describe('removalResult', () => {
   it('says nothing was moved to trash when everything was kept', () => {
     expect(removalResult(0, 1)).toBe('Nothing was moved to trash. 1 was kept, its reason is shown above.')
     expect(removalResult(0, 2)).toBe('Nothing was moved to trash. 2 were kept, their reasons are shown above.')
+  })
+})
+
+
+describe('worktreeStateLabel', () => {
+  it('uses plain words for every lane state', () => {
+    expect(worktreeStateLabel('merged')).toBe('Merged or nothing new')
+    expect(worktreeStateLabel('unsaved')).toBe('Has unsaved changes, so age selection skips it')
+    expect(worktreeStateLabel('unpublished')).toBe('Has commits nobody else has, so age selection skips it')
+    expect(worktreeStateLabel('unsaved-unpublished')).toBe('Has unsaved changes and commits nobody else has, so age selection skips it')
+    expect(worktreeStateLabel('unknown')).toBe('State unknown, so it is kept')
+  })
+})
+
+describe('mergedOlderPaths', () => {
+  const now = 1_700_000_000_000
+  const day = 24 * 60 * 60 * 1000
+  const row = (path: string, patch: Partial<LeftoverWorktree>): LeftoverWorktree => ({
+    path,
+    repo: '/repo',
+    branch: `regatta/${path}`,
+    bytes: 1,
+    changedAt: now - 40 * day,
+    sizeState: 'measured',
+    state: 'merged',
+    removable: true,
+    reason: null,
+    ...patch
+  })
+
+  it('picks only removable merged rows whose measured age is older than the chosen days', () => {
+    const rows = [
+      row('/lanes/old'),
+      row('/lanes/new', { changedAt: now - 2 * day }),
+      row('/lanes/unsaved', { state: 'unsaved' }),
+      row('/lanes/unpublished', { state: 'unpublished' }),
+      row('/lanes/both', { state: 'unsaved-unpublished' }),
+      row('/lanes/unknown', { state: 'unknown', removable: false }),
+      row('/lanes/locked', { removable: false }),
+      row('/lanes/unmeasured', { changedAt: null, sizeState: 'measuring' })
+    ]
+    expect(mergedOlderPaths(rows, now, 30)).toEqual(['/lanes/old'])
+  })
+})
+
+describe('upToTotalLabel', () => {
+  it('adds measured sizes as an upper bound and is honest about what is not measured', () => {
+    expect(upToTotalLabel([{ bytes: 1024 }, { bytes: 2048 }])).toBe('up to 3 KB')
+    expect(upToTotalLabel([{ bytes: 1024 }, { bytes: null }])).toBe('up to 1 KB, plus what is not measured')
+    expect(upToTotalLabel([{ bytes: null }])).toBe('not measured')
   })
 })

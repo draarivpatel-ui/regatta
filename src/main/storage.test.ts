@@ -4,13 +4,13 @@
 import { removalSummary } from '../renderer/src/overlays/settings/storage/labels'
 import { execFileSync, spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import type { LeftoverWorktree, StorageReport } from '../shared/types'
 import { provideModules, setGitOpsHooksSandbox } from './heats/git-ops'
-import { emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, type StorageDeps } from './storage'
+import { cancelStorageMeasurements, emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, waitForStorageMeasurements, type StorageDeps } from './storage'
 
 const IDENTITY = ['-c', 'user.name=Regatta Test', '-c', 'user.email=test@regatta.local', '-c', 'commit.gpgsign=false']
 const REPOSITORY_GONE = 'Its repository is gone, so git cannot check it. Delete it in Finder if you are sure.'
@@ -348,6 +348,107 @@ describe('scanStorage leftovers', () => {
     const report = await scanStorage(deps({ worktreesDir }))
     // The two committed files only; the 50 KB behind the symlink is not counted.
     expect(rowOf(report, 'linky').bytes).toBeLessThan(10_000)
+  }, 30000)
+})
+
+
+describe('scanStorage worktree state', () => {
+  it('says when a lane is merged or has nothing new', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-state-merged-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'merged')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'lane work'], lane)
+    sh(['merge', '--ff-only', 'regatta/merged'], repo)
+
+    const row = rowOf(await scanStorage(deps({ worktreesDir })), 'merged')
+    expect(row.state).toBe('merged')
+    expect(row.removable).toBe(true)
+  }, 30000)
+
+  it('says when a lane has unsaved changes, commits nobody else has, or both', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-state-kinds-')
+    const unsaved = addWorktree(repo, worktreesDir, 'proj', 'unsaved')
+    writeFileSync(join(unsaved, 'notes.txt'), 'not committed\n')
+    const unpublished = addWorktree(repo, worktreesDir, 'proj', 'unpublished')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], unpublished)
+    const both = addWorktree(repo, worktreesDir, 'proj', 'both')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here too'], both)
+    writeFileSync(join(both, 'notes.txt'), 'not committed either\n')
+
+    const report = await scanStorage(deps({ worktreesDir }))
+    expect(rowOf(report, 'unsaved').state).toBe('unsaved')
+    expect(rowOf(report, 'unpublished').state).toBe('unpublished')
+    expect(rowOf(report, 'both').state).toBe('unsaved-unpublished')
+    // Moving to trash preserves those files and commits, so the rows may still be chosen by hand.
+    expect(rowOf(report, 'unsaved').removable).toBe(true)
+    expect(rowOf(report, 'unpublished').removable).toBe(true)
+    expect(rowOf(report, 'both').removable).toBe(true)
+  }, 30000)
+
+  it.each(['status', 'rev-list'])('counts an unknown state as in use when git cannot answer %s', async (breaking) => {
+    const repo = makeRepo()
+    const worktreesDir = temp(`regatta-storage-state-unknown-${breaking}-`)
+    addWorktree(repo, worktreesDir, 'proj', 'unknown')
+    const shim = wrapGit(`if [ "$sub" = '${breaking}' ]; then exit 1; fi\n`)
+    try {
+      const row = rowOf(await scanStorage(deps({ worktreesDir })), 'unknown')
+      expect(row.state).toBe('unknown')
+      expect(row.removable).toBe(false)
+      expect(row.reason).toContain('kept')
+    } finally {
+      shim.stop()
+    }
+  }, 30000)
+})
+
+describe('background size measurement', () => {
+  it('measures a 200,000 file tree without making the scan wait, one folder at a time, and a new scan cancels the old one', async () => {
+    const dataDir = temp('regatta-storage-huge-data-')
+    const chats = join(dataDir, 'chats')
+    mkdirSync(chats, { recursive: true })
+    const firstFile = join(chats, 'f000000')
+    writeFileSync(firstFile, 'x')
+    for (let index = 1; index < 200_000; index++) linkSync(firstFile, join(chats, `f${String(index).padStart(6, '0')}`))
+    const worktreesDir = temp('regatta-storage-huge-wt-')
+    const checkpointsDir = temp('regatta-storage-huge-cp-')
+    const d = deps({ dataDir, worktreesDir, checkpointsDir })
+
+    const firstEvents: { path: string; bytes: number | null }[] = []
+    const first = await scanStorage(d, { background: true, onMeasured: (event) => firstEvents.push(event) })
+    expect(first.items.find((item) => item.id === 'conversations')).toMatchObject({ bytes: null, changedAt: null, sizeState: 'measuring' })
+    expect(first.leftovers).toEqual([])
+
+    // Let the first scan start, then replace it before the huge folder can possibly finish.
+    await vi.waitUntil(() => firstEvents.length > 0, { timeout: 10_000 })
+    const secondEvents: { path: string; bytes: number | null; sizeState: string }[] = []
+    const second = await scanStorage(d, { background: true, onMeasured: (event) => secondEvents.push(event) })
+    expect(second.items.find((item) => item.id === 'conversations')?.sizeState).toBe('measuring')
+
+    await vi.waitUntil(() => secondEvents.some((event) => event.path === chats), { timeout: 120_000, interval: 100 })
+    await waitForStorageMeasurements()
+    const huge = secondEvents.find((event) => event.path === chats)
+    expect(huge).toMatchObject({ bytes: 200_000, sizeState: 'measured' })
+    expect(firstEvents.some((event) => event.path === chats)).toBe(false)
+
+    const order = secondEvents.map((event) => event.path)
+    expect(order.indexOf(worktreesDir)).toBeLessThan(order.indexOf(checkpointsDir))
+    expect(order.indexOf(checkpointsDir)).toBeLessThan(order.indexOf(chats))
+  }, 180_000)
+
+  it('stops measuring when asked', async () => {
+    const dataDir = temp('regatta-storage-cancel-data-')
+    const chats = join(dataDir, 'chats')
+    mkdirSync(chats, { recursive: true })
+    for (let index = 0; index < 2_000; index++) writeFileSync(join(chats, `f${index}`), 'x')
+    const events: string[] = []
+    await scanStorage(deps({ dataDir }), { background: true, onMeasured: (event) => events.push(event.path) })
+    cancelStorageMeasurements()
+    await waitForStorageMeasurements()
+    const seen = events.length
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(events).toHaveLength(seen)
+    expect(events).not.toContain(chats)
   }, 30000)
 })
 
