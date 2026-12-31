@@ -77,6 +77,7 @@ it('keeps per-project setup commands when other preferences change', () => {
   settings.setPrefs({ quietAfterSec: 9 })
   expect(new SettingsStore(dir).prefs().projectSetupCommands?.[project]).toBe('npm install')
 })
+
 it('finds a setup command for the same project through a link or other capitals, never for another project', () => {
   const real = join(dir, 'RealProject')
   const link = join(dir, 'linked-project')
@@ -94,4 +95,22 @@ it('finds a setup command for the same project through a link or other capitals,
   if (existsSync(capitals)) expect(probe.projectSetup?.(capitals) ?? '').toBe('npm install')
   expect(probe.projectSetup?.(other) ?? '').toBe('')
   expect(probe.projectSetup?.(join(other, 'inside')) ?? '').toBe('')
+})
+
+it('remembers a chosen folder with the recent projects without changing the open one', () => {
+  const chosen = join(dir, 'chosen')
+  const later = join(dir, 'later')
+  mkdirSync(chosen)
+  mkdirSync(later)
+  const settings = new SettingsStore(dir)
+  settings.setWorkspace(project)
+
+  const memory = settings as SettingsStore & { rememberFolder?: (root: string) => void }
+  memory.rememberFolder?.(chosen)
+  expect(settings.workspace(home)).toMatchObject({ root: project, recent: [chosen] })
+  memory.rememberFolder?.(later)
+  expect(settings.workspace(home).recent.slice(0, 2)).toEqual([later, chosen])
+  memory.rememberFolder?.(chosen)
+  expect(settings.workspace(home).recent.slice(0, 2)).toEqual([chosen, later])
+  expect(settings.root(home)).toBe(project)
 })

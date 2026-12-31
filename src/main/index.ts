@@ -524,7 +524,12 @@ else if (!isFirst) {
     const result = win
       ? await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Choose a folder for this pane' })
       : await dialog.showOpenDialog({ properties: ['openDirectory'] })
-    return result.canceled ? null : (result.filePaths[0] ?? null)
+    const picked = result.canceled ? null : (result.filePaths[0] ?? null)
+    if (picked) {
+      settings.rememberFolder(picked)
+      send('workspace:changed', settings.workspace(defaultRoot))
+    }
+    return picked
   })
   handle('files:list', (dir) => listDir(root(), dir))
   handle('files:read', (path) => readFile(root(), path))

@@ -123,6 +123,12 @@ export class SettingsStore {
     return ''
   }
 
+  /** Remembers a folder chosen for a pane with the recent projects, without making it the open project. */
+  rememberFolder(root: string): void {
+    const recent = [root, ...this.data.recent.filter((r) => r !== root)].slice(0, 8)
+    this.save({ ...this.data, recent })
+  }
+
   customAgents(): CustomAgentConfig[] {
     return this.data.customAgents.map((agent) => ({ ...agent, args: [...agent.args] }))
   }
