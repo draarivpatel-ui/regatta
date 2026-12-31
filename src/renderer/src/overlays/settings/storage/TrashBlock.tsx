@@ -71,7 +71,7 @@ export function TrashBlock({
     <div className="mt-5" data-testid="storage-trash">
       <h4 className="text-[13px] font-medium">Regatta&apos;s trash</h4>
       <p className="mt-0.5 text-[11.5px] leading-relaxed text-faint" data-testid="storage-trash-note">
-        Emptying the trash removes worktree folders and checks whether their branches can be deleted. Changed since moved (by modification time) skips the provided node_modules copy.
+        Emptying the trash removes worktree folders and checks whether their branches can be deleted. When Regatta checks whether a trashed folder changed, it does not count the dependency copy it provided.
       </p>
 
       {trash.length === 0 && !scanning && (

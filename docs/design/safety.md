@@ -74,14 +74,15 @@ what the user chose after being shown it; that is the user's own action, like em
    - **Ownership.** The folder must be strictly inside `worktreesDir` and still be the worktree Regatta made
      (`sameWorktree` with the identity recorded when git created it). Another folder there is left alone
      (`foreign`); an unknown identity keeps the folder where it is (`kept`).
-   - **Storage shows before anyone chooses.** Settings > Storage lists only worktrees under Regatta's
-     worktrees folder that no pane, heat, flow or night run claims. It reads their size and newest change with
+   - **Storage shows before anyone chooses.** Settings > Storage lists worktrees under Regatta's
+     worktrees folder that no pane, heat, flow or night run claims. When it cannot tell which worktrees are
+     claimed, it still lists them as kept instead of dropping them. It reads their size and newest change with
      `lstat` only, never follows a symlink, measures one folder at a time after the scan answers, and a newer
      scan cancels the older measurement. Git's work state is shown in plain words (merged or nothing new,
      unsaved changes, commits no other branch, remote-tracking branch or tag has, files git ignores, or a
      combination). A lane whose index holds a checked-out submodule is unknown: git does not look inside it, so Regatta never guesses that it is merged. An ignored real folder named node_modules at any depth counts as derived dependency content
      only when git tracks nothing in it and it is not a link; other ignored files keep their own state and up to
-     two names are shown. If git cannot answer, the state is unknown and the row counts as in use. A lane with
+     two names are shown. The ignored scan stops as soon as two such names are known; if it cannot finish inside the scan's two-second budget, the state is unknown, never merged. If git cannot answer, the state is unknown and the row counts as in use. A lane with
      unsaved or unpublished work or ignored files is never chosen by the age control. That control only selects
      removable merged rows untouched for the number of
      days the person chose, and the move still waits for the same confirmation as any other selection. Moving

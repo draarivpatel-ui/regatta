@@ -31,6 +31,12 @@ const GIT_TIMEOUT_MS = 15_000
 const MEASURE_YIELD_ENTRIES = 128
 /** At most this many leftovers are inspected with git at once. */
 const CHECKS_AT_ONCE = 2
+/** The ignored-file answer gets the same short budget Storage uses for expensive scan work. */
+const IGNORED_SCAN_BUDGET_MS = 2_000
+/** The row needs at most two ignored names; knowing the second one ends this part of the scan. */
+const IGNORED_NAMES_AT_MOST = 2
+/** Ignore rules are asked about candidate folders in large batches, never one process per file. */
+const IGNORED_CHECK_BATCH = 1_000
 
 const REPOSITORY_GONE = 'Its repository is gone, so git cannot check it. Delete it in Finder if you are sure.'
 const NOT_LISTED = 'Its repository does not list it as a worktree any more, so git cannot check it. Delete it in Finder if you are sure.'
@@ -236,7 +242,7 @@ interface GitResult {
 }
 
 /** Runs git with an argument list (never a shell string) in `cwd`, with replace refs, hooks and filters switched off. */
-async function runGit(args: string[], cwd: string, input = ''): Promise<GitResult> {
+async function runGit(args: string[], cwd: string, input = '', timeout = GIT_TIMEOUT_MS): Promise<GitResult> {
   // No inherited GIT_WORK_TREE and friends: they would aim git at another folder than `cwd`.
   const env = {
     ...withoutRepoRouting({ ...process.env }),
@@ -251,7 +257,7 @@ async function runGit(args: string[], cwd: string, input = ''): Promise<GitResul
     return { stdout: '', stderr: err instanceof Error ? err.message : String(err), failed: true, exitCode: null }
   }
   return new Promise((done) => {
-    const child = execFile('git', [...settings, ...args], { cwd, env, timeout: GIT_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const child = execFile('git', [...settings, ...args], { cwd, env, timeout, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
       const code = (err as { code?: unknown } | null)?.code
       done({ stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), failed: Boolean(err), exitCode: err === null ? 0 : typeof code === 'number' ? code : null })
     })
@@ -403,21 +409,20 @@ function insideGitFolder(path: string, folder: string): boolean {
 }
 
 /**
- * Which of these relative paths git's ignore rules really name. ls-files --directory also prints
- * parent folders that are not ignored themselves, so this answer is what keeps `*.log` files inside
- * node_modules from making the whole folder look like an ignored dependency copy. Batches keep this
- * to few git processes; exit 1 only means none of the paths in that batch was ignored.
+ * Which of these candidate folders git's ignore rules really name. ls-files --directory can also print
+ * parent folders that are not ignored themselves, so this answer is only for the node_modules candidate
+ * folders. Ordinary entries from ls-files are already git's own ignored answer and are trusted as such.
  */
-async function reallyIgnoredSet(real: string, paths: string[]): Promise<Set<string>> {
+async function reallyIgnoredSet(real: string, paths: string[], deadline: number): Promise<Set<string>> {
   const out = new Set<string>()
-  for (let at = 0; at < paths.length; at += 100) {
-    const batch = paths.slice(at, at + 100)
+  for (let at = 0; at < paths.length; at += IGNORED_CHECK_BATCH) {
+    const batch = paths.slice(at, at + IGNORED_CHECK_BATCH)
     if (batch.length === 0) continue
     // Every character in the name is literal. `./` keeps a leading colon away from pathspec magic,
     // and backslashes quote the glob characters. Git answers with this same spelling, so it maps back
     // to the exact name here.
     const spelled = batch.map((path) => `./${path.replace(/[\\*?\[]/g, '\\$&')}`)
-    const check = await runGit(['check-ignore', '-z', '--no-index', '--stdin'], real, `${spelled.join('\0')}\0`)
+    const check = await runGit(['check-ignore', '-z', '--no-index', '--stdin'], real, `${spelled.join('\0')}\0`, ignoredBudgetLeft(deadline))
     if (check.failed) {
       if (check.exitCode === 1) continue
       throw new Error(`git could not check an ignore rule${firstLine(check.stderr) ? ` (${firstLine(check.stderr)})` : ''}`)
@@ -430,6 +435,12 @@ async function reallyIgnoredSet(real: string, paths: string[]): Promise<Set<stri
     }
   }
   return out
+}
+
+function ignoredBudgetLeft(deadline: number): number {
+  const left = deadline - Date.now()
+  if (left <= 0) throw new Error('git ignored-file scan went over its time budget')
+  return left
 }
 
 /**
@@ -475,39 +486,95 @@ async function hasCheckedOutSubmodule(real: string): Promise<boolean> {
   return false
 }
 
-/** True when the index holds a file in this folder, so it is not only a derived dependency copy. */
-async function hasTrackedFiles(real: string, path: string): Promise<boolean> {
-  const tracked = await runGit(['ls-files', '-z', '--cached', '--', `:(literal)${path}`], real)
-  if (tracked.failed) throw new Error(`git could not list tracked files${firstLine(tracked.stderr) ? ` (${firstLine(tracked.stderr)})` : ''}`)
-  return tracked.stdout.length > 0
+/** All folders that hold a tracked file, so a candidate can be checked without one git process per folder. */
+function trackedFolderSet(trackedOut: string): Set<string> {
+  const folders = new Set<string>()
+  for (const file of splitZ(trackedOut)) {
+    let at = file.indexOf('/')
+    while (at !== -1) {
+      folders.add(file.slice(0, at))
+      at = file.indexOf('/', at + 1)
+    }
+  }
+  return folders
 }
 
 /**
  * Ignored untracked files and folders that are someone's possible work, with up to two names kept for the row.
- * An ignored real folder named node_modules at any depth is derived dependency content instead, but only when
- * it is not a link and git tracks nothing in it. A node_modules folder git does not ignore is not in this list
- * at all: it stays ordinary unsaved work through git status.
+ * Entries are checked in large stdin batches, in git's order, and the scan ends as soon as two real ignored
+ * names are known. check-ignore also decides whether a folder named node_modules itself is ignored; only then
+ * can it be derived content, and only when it is a real folder, not a link, with nothing tracked in it. If the
+ * short scan budget runs out first, the caller keeps the lane as unknown rather than risking a false "merged".
  */
 async function ignoredWorkFiles(real: string): Promise<string[]> {
-  const ignored = await runGit(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], real)
+  const deadline = Date.now() + IGNORED_SCAN_BUDGET_MS
+  const ignored = await runGit(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], real, '', ignoredBudgetLeft(deadline))
   if (ignored.failed) throw new Error(`git could not list ignored files${firstLine(ignored.stderr) ? ` (${firstLine(ignored.stderr)})` : ''}`)
   const entries = splitZ(ignored.stdout).map(withoutDirectorySlash).filter((path) => path.length > 0)
-  const candidates = [...new Set(entries.map(nodeModulesCandidate).filter((path): path is string => path !== null))]
-  const ignoredPaths = await reallyIgnoredSet(real, [...new Set([...entries, ...candidates])])
-  const derived: string[] = []
-  for (const candidate of candidates) {
-    if (!ignoredPaths.has(candidate)) continue
-    if (!(await isRealFolder(join(real, candidate)))) continue
-    if (await hasTrackedFiles(real, candidate)) continue
-    derived.push(candidate)
+  if (entries.length === 0) return []
+
+  type CandidateInfo = { ignored: boolean | null; derived: boolean | null }
+  const candidates = new Map<string, CandidateInfo>()
+  const candidateFor = (path: string): string | null => {
+    const candidate = nodeModulesCandidate(path)
+    if (candidate !== null && !candidates.has(candidate)) candidates.set(candidate, { ignored: null, derived: null })
+    return candidate
   }
+
+  let tracked: Set<string> | null = null
+  const trackedFolders = async (): Promise<Set<string>> => {
+    if (tracked === null) {
+      const trackedOut = await runGit(['ls-files', '-z', '--cached'], real, '', ignoredBudgetLeft(deadline))
+      if (trackedOut.failed) throw new Error(`git could not list tracked files${firstLine(trackedOut.stderr) ? ` (${firstLine(trackedOut.stderr)})` : ''}`)
+      tracked = trackedFolderSet(trackedOut.stdout)
+    }
+    return tracked!
+  }
+
+  const isDerived = async (candidate: string, ignoredPaths: Set<string>): Promise<boolean> => {
+    const info = candidates.get(candidate)
+    if (!info) return false
+    if (info.derived !== null) return info.derived
+    if (info.ignored === null) info.ignored = ignoredPaths.has(candidate)
+    info.derived = false
+    if (!info.ignored) return false
+    if (!(await isRealFolder(join(real, candidate)))) return false
+    info.derived = !(await trackedFolders()).has(candidate)
+    return info.derived
+  }
+
   const names: string[] = []
-  for (const path of entries) {
-    if (derived.some((folder) => insideGitFolder(path, folder))) continue
-    if (!ignoredPaths.has(path)) continue
-    names.push(path)
+  for (let at = 0; at < entries.length && names.length < IGNORED_NAMES_AT_MOST; at += IGNORED_CHECK_BATCH) {
+    ignoredBudgetLeft(deadline)
+    const chunk = entries.slice(at, at + IGNORED_CHECK_BATCH)
+    const chunkCandidates = [...new Set(chunk.map(candidateFor).filter((path): path is string => path !== null))]
+    const toAsk = new Set<string>()
+    for (const path of chunk) {
+      const candidate = nodeModulesCandidate(path)
+      const info = candidate === null ? undefined : candidates.get(candidate)
+      if (info?.derived !== true) toAsk.add(path)
+    }
+    for (const candidate of chunkCandidates) {
+      if (candidates.get(candidate)?.ignored === null) toAsk.add(candidate)
+    }
+    const ignoredPaths = toAsk.size === 0 ? new Set<string>() : await reallyIgnoredSet(real, [...toAsk], deadline)
+    for (const candidate of chunkCandidates) {
+      const info = candidates.get(candidate)
+      if (info !== undefined && info.ignored === null) info.ignored = ignoredPaths.has(candidate)
+    }
+
+    for (let index = 0; index < chunk.length; index++) {
+      if ((index & 127) === 0) ignoredBudgetLeft(deadline)
+      const path = chunk[index]!
+      const candidate = nodeModulesCandidate(path)
+      if (candidate !== null && (await isDerived(candidate, ignoredPaths))) continue
+      if (!ignoredPaths.has(path)) continue
+      names.push(path)
+      if (names.length === IGNORED_NAMES_AT_MOST) break
+    }
   }
-  return names.slice(0, 2)
+  ignoredBudgetLeft(deadline)
+  return names
 }
 
 function combinedState(unsaved: boolean, unpublished: boolean, ignored: boolean): LeftoverWorktreeState {

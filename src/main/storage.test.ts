@@ -527,6 +527,42 @@ describe('scanStorage worktree state', () => {
     expect(row.ignoredFiles.every((name) => ['.env', 'dist', 'debug.log'].includes(name))).toBe(true)
   }, 30000)
 
+  it('stops checking ignored entries as soon as two names are known', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-state-ignored-stop-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'ignored-stop')
+    for (let index = 0; index < 1_100; index++) writeFileSync(join(lane, `z${String(index).padStart(4, '0')}.log`), 'ignored\n')
+    const shim = logGit()
+    let row: LeftoverWorktree
+    try {
+      row = rowOf(await scanStorage(deps({ worktreesDir })), 'ignored-stop')
+    } finally {
+      shim.stop()
+    }
+    expect(row.state).toBe('ignored')
+    expect(row.ignoredFiles).toHaveLength(2)
+    const checks = shim.calls().filter((call) => call[0] === 'check-ignore')
+    expect(checks.length).toBeLessThanOrEqual(1)
+  }, 30000)
+
+  it('keeps the state unknown when the ignored scan passes its time budget', async () => {
+    const repo = makeRepo('node_modules/\n*.log\n')
+    const worktreesDir = temp('regatta-storage-state-ignored-slow-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'ignored-slow')
+    mkdirSync(join(lane, 'node_modules', 'pkg'), { recursive: true })
+    writeFileSync(join(lane, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1\n')
+    writeFileSync(join(lane, 'slow.log'), 'ignored\n')
+    const shim = wrapGit(`if [ "$sub" = check-ignore ]; then sleep 4; fi
+`)
+    try {
+      const row = rowOf(await scanStorage(deps({ worktreesDir })), 'ignored-slow')
+      expect(row.state).toBe('unknown')
+      expect(row.removable).toBe(false)
+    } finally {
+      shim.stop()
+    }
+  }, 30000)
+
   it('keeps control characters exact in ignored names', async () => {
     const repo = makeRepo()
     const worktreesDir = temp('regatta-storage-state-control-name-')
