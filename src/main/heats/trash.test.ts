@@ -8,6 +8,7 @@ import {
   cpSync,
   existsSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -23,18 +24,20 @@ import {
   writeSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { performance } from 'node:perf_hooks'
 import { basename, dirname, join, resolve } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { supportsRelativeWorktrees } from '../../../test/git-features'
 
 // Hooks on rmSync and openSync, so a test can make something happen at the exact moment Empty trash deletes a
 // path or writes a file, and on renameSync and rmdirSync (`other`) so a crash sweep can stop at any step. They pass
-// every call through untouched unless a test sets `rmHook.fire`, `rmHook.open`, `rmHook.other` or `rmHook.readDir`.
+// every call through untouched unless a test sets `rmHook.fire`, `rmHook.open`, `rmHook.other`, `rmHook.readDir` or `rmHook.openDir`.
 const rmHook = vi.hoisted(() => ({
   fire: null as null | ((path: string) => void),
   open: null as null | ((path: string, flags: unknown) => void),
   other: null as null | ((op: 'rename' | 'rmdir', path: string) => void),
-  readDir: null as null | ((path: string) => void)
+  readDir: null as null | ((path: string) => void),
+  openDir: null as null | ((path: string) => void)
 }))
 vi.mock('node:fs', async (orig) => {
   const actual = await orig<typeof import('node:fs')>()
@@ -52,6 +55,11 @@ vi.mock('node:fs', async (orig) => {
       rmHook.readDir?.(String(args[0]))
       return Reflect.apply(actual.readdirSync, undefined, args)
     }) as typeof actual.readdirSync,
+    opendirSync: ((...args: unknown[]) => {
+      const handle = Reflect.apply(actual.opendirSync, undefined, args)
+      rmHook.openDir?.(String(args[0]))
+      return handle
+    }) as typeof actual.opendirSync,
     openSync: (path: Parameters<typeof actual.openSync>[0], flags?: Parameters<typeof actual.openSync>[1], mode?: Parameters<typeof actual.openSync>[2]) => {
       rmHook.open?.(String(path), flags)
       return actual.openSync(path, flags ?? 'r', mode)
@@ -136,7 +144,7 @@ afterAll(() => {
     }
     rmSync(dir, { recursive: true, force: true })
   }
-})
+}, 60000)
 
 function makeRepo(): string {
   const dir = temp('regatta-trash-repo-')
@@ -822,6 +830,94 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
     expect(sh(['rev-parse', 'refs/heads/' + branch], repo).trim()).toBe(laneCommit)
     expect(sh(['rev-list', 'refs/regatta/discarded/corrupt-meta-lane'], repo)).toContain(laneCommit)
   })
+
+  it('keeps the app responsive while listing a large trashed lane', async () => {
+    const { worktreesDir, path, record } = await makeLane('large-trash-lane')
+    const many = join(path, 'many')
+    mkdirSync(many)
+    writeFileSync(join(many, 'f000000'), 'x')
+    for (let index = 1; index < 100_000; index++) {
+      const target = join(many, `f${String(index).padStart(6, '0')}`)
+      if (index % 50_000 === 0) {
+        writeFileSync(target, 'x')
+      } else {
+        const source = join(many, `f${String(Math.floor(index / 50_000) * 50_000).padStart(6, '0')}`)
+        linkSync(source, target)
+      }
+    }
+    const moved = await trashOwnedWorktree(record)
+    expect(moved.status, moved.reason ?? undefined).toBe('trashed')
+
+    const started = performance.now()
+    let longestMs = 0
+    let lastProbe = started
+    let probing = true
+    const probe = (async () => {
+      while (probing) {
+        await new Promise((resolve) => setImmediate(resolve))
+        const now = performance.now()
+        longestMs = Math.max(longestMs, now - lastProbe)
+        lastProbe = now
+      }
+    })()
+    const listed = await listTrash(worktreesDir)
+    const ended = performance.now()
+    const elapsedMs = ended - started
+    longestMs = Math.max(longestMs, ended - lastProbe)
+    probing = false
+    await probe
+    console.log(`large trash list: longest pause ${longestMs.toFixed(1)} ms, list ${elapsedMs.toFixed(1)} ms`)
+
+    expect(listed).toHaveLength(1)
+    expect(listed[0]!.changedSinceMoved).toBe('unknown')
+    expect(longestMs).toBeLessThan(50)
+  }, 180000)
+
+  it('says unknown when a folder inside the trashed lane cannot be read', async () => {
+    const { worktreesDir, path, record } = await makeLane('unreadable-trash-lane')
+    const closed = join(path, 'closed')
+    mkdirSync(closed)
+    writeFileSync(join(closed, 'work.txt'), 'work\n')
+    const moved = await trashOwnedWorktree(record)
+    expect(moved.status, moved.reason ?? undefined).toBe('trashed')
+    const closedNow = join(moved.trashPath!, 'closed')
+    chmodSync(closedNow, 0)
+    try {
+      const listed = await listTrash(worktreesDir)
+      expect(listed).toHaveLength(1)
+      expect(listed[0]!.changedSinceMoved).toBe('unknown')
+    } finally {
+      chmodSync(closedNow, 0o700)
+    }
+  }, 30000)
+
+  it('does not call a trashed lane unchanged when it disappears during the check', async () => {
+    const { worktreesDir, path, record } = await makeLane('vanishing-trash-lane')
+    const many = join(path, 'many')
+    mkdirSync(many)
+    for (let index = 0; index < 200; index++) writeFileSync(join(many, `f${index}`), 'x')
+    const moved = await trashOwnedWorktree(record)
+    expect(moved.status, moved.reason ?? undefined).toBe('trashed')
+    const trashed = moved.trashPath!
+    const away = join(temp('regatta-trash-vanished-'), 'away')
+    let opens = 0
+    rmHook.openDir = (dir) => {
+      if (dir !== join(trashed, 'many')) return
+      opens++
+      if (opens === 2) {
+        rmHook.openDir = null
+        renameSync(trashed, away)
+      }
+    }
+    try {
+      const listed = await listTrash(worktreesDir)
+      expect(opens).toBe(2)
+      expect(listed).toHaveLength(1)
+      expect(listed[0]!.changedSinceMoved).toBe('unknown')
+    } finally {
+      rmHook.openDir = null
+    }
+  }, 30000)
 
   it.skipIf(process.platform !== 'darwin')('skips the provided node_modules copy when checking changedSinceMoved', async () => {
     const { repo, worktreesDir, path, record } = await makeLane('modules-skip-lane')
