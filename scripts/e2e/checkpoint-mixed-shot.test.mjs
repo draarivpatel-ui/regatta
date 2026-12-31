@@ -1,7 +1,7 @@
 // Temporary proof picture: a partial rollback names only the held files that must be put back.
 
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launch } from './lib.mjs'
@@ -62,19 +62,19 @@ export default async function checkpointMixedShot() {
       writeFileSync(join(repo, 'basket', 'inner'), 'made')
       await t.waitForState(0, 'idle', 12000)
 
-      // The pane can turn idle while the end of the step is still being stored. Wait until the panel shows the
-      // stored end before changing files as the user.
-      await win.locator('[data-testid=pane] button[aria-label="Pane actions"]').first().click()
-      await win.locator('[data-testid=pane] button', { hasText: 'Checkpoints' }).first().click()
-      const savedStep = win.locator('[data-testid=checkpoint-step]', { hasText: 'make mixed files' })
-      await savedStep.waitFor({ timeout: 8000 })
-      await win.waitForFunction(
-        () => document.querySelector('[data-testid=checkpoint-step]')?.textContent?.includes('basket/inner') === true,
-        undefined,
-        { timeout: 8000 }
-      )
-      await win.keyboard.press('Escape')
-      await win.waitForSelector('[data-testid=checkpoints-panel]', { state: 'detached', timeout: 5000 })
+      // The pane can turn idle while the end of the step is still being stored. Wait for the saved step before
+      // changing files as the user.
+      let stored = ''
+      for (let i = 0; i < 40 && !stored.includes('basket/inner'); i++) {
+        try {
+          const store = join(t.profile, 'checkpoints')
+          stored = readFileSync(join(store, readdirSync(store)[0], 'steps.json'), 'utf8')
+        } catch {
+          stored = ''
+        }
+        if (!stored.includes('basket/inner')) await win.waitForTimeout(250)
+      }
+      t.check('the step is stored before the user edits', stored.includes('make mixed files') && stored.includes('basket/inner'))
     })
 
     await t.step('the user puts folders in the way and writes inside the basket', async () => {
