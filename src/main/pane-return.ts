@@ -11,7 +11,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import type { AgentKind, DetectedAgent, ReturnedKind, ReturnedPane, ReturnedPanes } from '../shared/types'
 import { writePrivateFile } from './atomic'
 import { diskLooks } from './disk-looks'
-import { ASIDE_FILE, PANES_FILE, START_FILE, readPanesFile, readStarts, removePanesFiles, type PanesFile, type Starts, type PaneList, type SavedLayout, type SavedPane } from './saved-panes'
+import { ASIDE_FILE, PANES_FILE, START_FILE, markRemovedAccount, readPanesFile, readStarts, removePanesFiles, type PanesFile, type Starts, type PaneList, type SavedLayout, type SavedPane } from './saved-panes'
 import type { SessionManager } from './sessions'
 
 const BAD_STARTS = 2
@@ -83,6 +83,7 @@ export interface PaneReturnDeps {
 
 export class PaneReturn {
   private used = false
+  private on = false
   /** Why nothing is brought back or saved this time. */
   private out: string | null = null
   /** Files with panes that were left out and can be asked for, the oldest first. */
@@ -110,6 +111,7 @@ export class PaneReturn {
   /** The app starts with the setting on. */
   open(): void {
     this.used = true
+    this.on = true
     if (!this.deps.locked()) return this.sitOut('Regatta cannot tell whether another copy of it is open. Your panes stay closed this time and are not saved.')
     const { starts, windows, aside, why } = readStarts(this.deps.dir)
     this.aside = aside
@@ -136,6 +138,7 @@ export class PaneReturn {
   /** The person turned the setting on or off. */
   set(on: boolean): void {
     this.used = true
+    this.on = on
     this.out = null
     this.lost = 0
     if (!on) {
@@ -232,6 +235,18 @@ export class PaneReturn {
       await this.look(other, pane)
       this.changed()
     }
+  }
+
+  /** A sign-in was removed. Mark every pane that names it, so one added again under its old name never gets its chat. */
+  accountRemoved(account: string): void {
+    if (!this.on) return
+    const cli = account.startsWith('claude:') ? 'claude' : account.startsWith('codex:') ? 'codex' : null
+    if (!cli) return
+    const marker = `${cli}:removed_1`
+    this.deps.list.accountRemoved(account, marker)
+    const setAside = markRemovedAccount(this.deps.dir, account, marker)
+    if (setAside.length > 0) console.error(`[panes] a file of panes could not be marked for the removed sign-in and was set aside: ${setAside.join(', ')}`)
+    this.changed()
   }
 
   /** The person closed a pane that was not started. */

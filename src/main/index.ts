@@ -539,7 +539,11 @@ else if (!isFirst) {
   listen('panes:layout', (layout) => returned.setLayout(layout))
   handle('accounts:list', async () => accounts.list())
   handle('accounts:add', async (cli, name) => accounts.add(cli, name))
-  handle('accounts:remove', async (id) => accounts.remove(id))
+  handle('accounts:remove', async (id) => {
+    const list = await accounts.remove(id)
+    returned.accountRemoved(id)
+    return list
+  })
   handle('accounts:setDefault', async (cli, id) => accounts.setDefault(cli, id))
   handle('launchset:start', (opts) => s.launchSet(opts))
   handle('workspace:get', () => settings.workspace(defaultRoot))

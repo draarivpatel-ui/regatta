@@ -3,7 +3,7 @@
 //
 // The file names folders, agents and chats by their ids. No arguments, commands, prompts or screen text ever go in.
 
-import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, rmSync } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { open, readdir } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
 import { isBuiltInAgentKind, isCustomAgentKind } from '../shared/agents'
@@ -175,6 +175,55 @@ export function savedFolders(dir: string): string[] {
   })
 }
 
+/**
+ * Puts a marker in place of a removed sign-in in the file of open panes and every file set aside. A file that cannot be
+ * marked is renamed out of the names Regatta reads, so a sign-in added again under its old name never gets its chat.
+ */
+export function markRemovedAccount(dir: string, account: string, marker: string): string[] {
+  let names: string[] = []
+  try {
+    names = readdirSync(dir).filter((name) => name === PANES_FILE || ASIDE_FILE.test(name))
+  } catch {
+    return []
+  }
+  const setAside: string[] = []
+  for (const name of names) {
+    const file = join(dir, name)
+    try {
+      const stored = JSON.parse(readOwnFile(file)) as Record<string, unknown> | null
+      if (typeof stored !== 'object' || stored === null || !Array.isArray(stored['panes'])) throw new Error('The file is not one of panes.')
+      let changed = false
+      const panes = (stored['panes'] as unknown[]).map((raw) => {
+        if (typeof raw !== 'object' || raw === null || (raw as Record<string, unknown>)['account'] !== account) return raw
+        changed = true
+        return { ...(raw as Record<string, unknown>), account: marker }
+      })
+      if (changed) writePrivateFile(file, JSON.stringify({ ...stored, panes }))
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue
+      let out = false
+      for (let n = 1; !out && n < 100; n++) {
+        try {
+          renameSync(file, `${file}.removed-account${n === 1 ? '' : `-${n}`}`)
+          out = true
+        } catch (renameErr) {
+          if ((renameErr as NodeJS.ErrnoException).code !== 'EEXIST' && (renameErr as NodeJS.ErrnoException).code !== 'ENOTEMPTY') break
+        }
+      }
+      if (!out) {
+        try {
+          rmSync(file, { force: true })
+          out = true
+        } catch {
+          // Told below: there was no safe way to keep it out of use.
+        }
+      }
+      if (out) setAside.push(name)
+    }
+  }
+  return setAside
+}
+
 /** Removes every file of this feature, once the setting is turned off. */
 export function removePanesFiles(dir: string): void {
   for (const name of readdirSync(dir)) if (EXACT_FILES.has(name) || ASIDE_FILE.test(name) || HALF_WRITTEN.test(name)) rmSync(join(dir, name), { force: true })
@@ -307,6 +356,21 @@ export class PaneList {
   bringBack(panes: { id: string; pane: SavedPane }[]): void {
     this.slots.push(...panes.map(({ id, pane }) => ({ id, pane, info: null, unchecked: [], keys: new CodexKeys() })))
     this.touch(true)
+  }
+
+  /** A sign-in was removed: panes that remember it get an id no sign-in can ever have. */
+  accountRemoved(account: string, marker: string): void {
+    let changed = false
+    for (const slot of this.slots) {
+      if (slot.pane.account !== account) continue
+      slot.pane.account = marker
+      slot.ownKeys = undefined
+      changed = true
+    }
+    if (changed) {
+      this.touch(true)
+      this.saveNow()
+    }
   }
 
   setLayout(layout: SavedLayout): void {
