@@ -265,7 +265,7 @@ export default async function twoProjects() {
       await t.pane(shellIndex).locator('.xterm').click()
       await win.keyboard.type(serverCommand)
       await win.waitForFunction(([id, want]) => window.__regattaText(id).replace(/\n/g, '').includes(want), [shellPane.id, serverCommand], { timeout: 5000 })
-      await win.keyboard.press('Enter')
+      await win.evaluate((id) => window.regatta.send('session:write', id, '\r'), shellPane.id)
       const url = `http://127.0.0.1:${port}/`
       const serverUp = await waitForUrl(url)
       const shellText = await win.evaluate((id) => window.__regattaText(id), shellPane.id)
