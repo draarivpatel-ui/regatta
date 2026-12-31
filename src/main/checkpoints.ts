@@ -611,6 +611,30 @@ function related(a: string, b: string): boolean {
   return isInside(a, b) || isInside(b, a)
 }
 
+/** A repository between two related folders is a hard boundary: a snapshot above it never holds its files. */
+function repositoryBetween(outer: string, inner: string): boolean {
+  if (outer === inner || !isInside(outer, inner)) return false
+  for (let at = inner; at !== outer;) {
+    let marker: Stats | undefined
+    try {
+      marker = lstatSync(join(at, '.git'), { throwIfNoEntry: false })
+    } catch {
+      return false
+    }
+    if (marker) return true
+    const parent = dirname(at)
+    if (parent === at) return false
+    at = parent
+  }
+  return false
+}
+
+function separateRepositories(a: string, b: string): boolean {
+  if (isInside(a, b)) return repositoryBetween(a, b)
+  if (isInside(b, a)) return repositoryBetween(b, a)
+  return false
+}
+
 /** The name in folder `to` of the file `path` of folder `from`, or null when it is not in there. */
 function nameIn(to: string, from: string, path: string): string | null {
   if (to === from) return path
@@ -2929,7 +2953,7 @@ export class Checkpoints {
     const track = (reg: Registration): Registration => {
       if (!reg.root) return reg
       for (const other of this.regs) {
-        if (other.sessionId !== sessionId && related(other.root, reg.root)) this.overlap(other, reg)
+        if (other.sessionId !== sessionId && related(other.root, reg.root) && !separateRepositories(other.root, reg.root)) this.overlap(other, reg)
       }
       this.regs.add(reg)
       return reg
@@ -3704,7 +3728,7 @@ export class Checkpoints {
 
   /** Whether an agent works in `root`, or in a folder around or inside it. */
   private anyActive(root: string): boolean {
-    for (const reg of this.regs) if (related(reg.root, root)) return true
+    for (const reg of this.regs) if (related(reg.root, root) && !separateRepositories(reg.root, root)) return true
     return false
   }
 

@@ -178,6 +178,54 @@ describe('a git repository in the folder', () => {
     expect(contents(inner)).toEqual(before)
     expect(leftOutFiles(step!)).toEqual(INNER)
   })
+  it('keeps overlapping steps in the folder and in its repository separate', async () => {
+    const { cwd, inner } = project()
+    writeFileSync(join(cwd, 'same.txt'), 'outer before\n')
+    writeFileSync(join(inner, 'same.txt'), 'inner before\n')
+    const c = make()
+    await c.stepStart('outer-pane', 'fake', cwd, 'outer work')
+    writeFileSync(join(cwd, 'same.txt'), 'outer after\n')
+    await c.stepStart('inner-pane', 'fake', inner, 'inner work')
+    writeFileSync(join(inner, 'same.txt'), 'inner after\n')
+    await c.stepEnd('inner-pane')
+    await c.stepEnd('outer-pane')
+    const outerStep = c.list('outer-pane').find((step) => step.label === 'outer work')!
+    const innerStep = c.list('inner-pane').find((step) => step.label === 'inner work')!
+    expect(outerStep.shared).not.toBe(true)
+    expect(innerStep.shared).not.toBe(true)
+
+    await c.stepStart('outer-pane', 'fake', cwd, 'outer keeps working')
+    expect((await c.rollback(innerStep.id)).verified).toBe(true)
+    writeFileSync(join(cwd, 'outer-later.txt'), 'done\n')
+    await c.stepEnd('outer-pane')
+    expect(readFileSync(join(inner, 'same.txt'), 'utf8')).toBe('inner before\n')
+    expect(readFileSync(join(cwd, 'same.txt'), 'utf8')).toBe('outer after\n')
+    expect((await c.rollback(outerStep.id)).verified).toBe(true)
+    expect(readFileSync(join(cwd, 'same.txt'), 'utf8')).toBe('outer before\n')
+    expect(readFileSync(join(inner, 'same.txt'), 'utf8')).toBe('inner before\n')
+  })
+
+  it('still keeps overlapping steps shared in a plain folder inside it', async () => {
+    const { cwd } = project()
+    const plain = join(cwd, 'plain')
+    mkdirSync(plain)
+    writeFileSync(join(cwd, 'same.txt'), 'outer before\n')
+    writeFileSync(join(plain, 'same.txt'), 'plain before\n')
+    const c = make()
+    await c.stepStart('outer-pane', 'fake', cwd, 'outer work')
+    writeFileSync(join(cwd, 'same.txt'), 'outer after\n')
+    await c.stepStart('plain-pane', 'fake', plain, 'plain work')
+    writeFileSync(join(plain, 'same.txt'), 'plain after\n')
+    await c.stepEnd('plain-pane')
+    await c.stepEnd('outer-pane')
+    const outerStep = c.list('outer-pane').find((step) => step.label === 'outer work')!
+    const plainStep = c.list('plain-pane').find((step) => step.label === 'plain work')!
+    expect(outerStep.shared).toBe(true)
+    expect(plainStep.shared).toBe(true)
+    expect((await c.rollback(plainStep.id)).refused).toContain('cannot tell whose changes are whose')
+    expect(readFileSync(join(plain, 'same.txt'), 'utf8')).toBe('plain after\n')
+  })
+
 })
 
 describe('a repository in the folder that takes too long to look into', () => {

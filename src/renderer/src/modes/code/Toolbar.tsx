@@ -143,6 +143,7 @@ function NewPaneMenuItems({ close }: { close: () => void }): React.JSX.Element {
   const pickWorkspace = useSessions((s) => s.pickWorkspace)
   const pickFolder = useSessions((s) => s.pickFolder)
   const [folder, setFolder] = useState<string | null>(null)
+  const [isolate, setIsolate] = useState(false)
   const installed = agents.filter((a) => a.installed && a.kind !== 'shell')
   const missing = agents.filter((a) => !a.installed)
   const shell = agents.find((a) => a.kind === 'shell')
@@ -154,7 +155,7 @@ function NewPaneMenuItems({ close }: { close: () => void }): React.JSX.Element {
 
   const start = (kind: Parameters<typeof createSession>[0]): void => {
     close()
-    void createSession(kind, target && target !== projectRoot ? target : undefined)
+    void createSession(kind, target && target !== projectRoot ? target : undefined, isolate)
   }
 
   return (
@@ -180,8 +181,16 @@ function NewPaneMenuItems({ close }: { close: () => void }): React.JSX.Element {
           })
         }}
       />
+      <MenuItem
+        testId="pane-isolate-choice"
+        icon={<GitBranch size={14} />}
+        label="Run in its own worktree"
+        hint={isolate ? 'on' : 'off'}
+        pressed={isolate}
+        onClick={() => setIsolate((on) => !on)}
+      />
       <MenuDivider />
-      <MenuLabel>Start an agent in {targetName}</MenuLabel>
+      <MenuLabel>{isolate ? `Start an agent in a worktree of ${targetName}` : `Start an agent in ${targetName}`}</MenuLabel>
       {installed.map((a) => (
         <MenuItem
           key={a.kind}
