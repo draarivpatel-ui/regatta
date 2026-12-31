@@ -735,7 +735,7 @@ describe('scanStorage worktree state', () => {
       writeFileSync(join(lane, name), 'local work')
       expect(sh(['check-ignore', '-z', '--stdin'], lane, name + '\0')).toBe(name + '\0')
     }
-    const after = await removeWorktrees(d, lanes, {}, Object.fromEntries(before.leftovers.map((l) => [l.path, l.state])))
+    const after = await removeWorktrees(d, lanes, {}, Object.fromEntries(before.leftovers.map((l) => [l.path, l])))
     expect(after.moved).toEqual([])
     expect(after.leftovers.map((l) => l.ignoredFiles)).toEqual(names.map((name) => [name]))
   }, 60000)
@@ -1346,6 +1346,22 @@ describe('removeWorktrees', () => {
     expect(names(report)).not.toContain('used')
   }, 30000)
 
+  it('keeps a different repository at the selected path even with the same work state', async () => {
+    const worktreesDir = temp('regatta-reused-path-')
+    const repo = makeRepo()
+    const d = deps({ worktreesDir })
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'old')
+    writeFileSync(join(lane, 'scratch'), 'old')
+    const shown = rowOf(await scanStorage(d), 'old')
+    sh(['worktree', 'move', lane, join(worktreesDir, 'elsewhere')], repo)
+    addWorktree(makeRepo(), worktreesDir, 'proj', 'old')
+    writeFileSync(join(lane, 'draft'), 'new')
+    const result = await removeWorktrees(d, [lane], {}, { [lane]: shown })
+    expect(result.moved).toEqual([])
+    expect(rowOf(result, 'old').reason).toContain('different worktree')
+    expect(readFileSync(join(lane, 'draft'), 'utf8')).toBe('new')
+  }, 30000)
+
   it('keeps a lane that got work after it was shown as merged, also when another list came in between', async () => {
     const repo = makeRepo()
     const worktreesDir = temp('regatta-storage-rm-relisted-')
@@ -1356,7 +1372,7 @@ describe('removeWorktrees', () => {
     writeFileSync(join(path, 'mine.txt'), 'new work\n')
     await scanStorage(d)
 
-    const report = await removeWorktrees(d, [path], {}, { [path]: shown.state })
+    const report = await removeWorktrees(d, [path], {}, { [path]: shown })
     expect(report.moved).toEqual([])
     expect(rowOf(report, 'relisted').reason).toContain('It holds work the list did not show')
     // The list shows that work now, so choosing it again moves it.
@@ -1396,8 +1412,8 @@ describe('removeWorktrees', () => {
     writeFileSync(join(work, 'mine.txt'), 'work\n')
     await scanStorage(d)
     const report = await removeWorktrees(d, [clean, work], {}, {})
-    expect(report.moved).toEqual([clean])
-    expect(rowOf(report, 'work').reason).toContain('did not show')
+    expect(report.moved).toEqual([])
+    for (const name of ['clean', 'work']) expect(rowOf(report, name).reason).toContain('did not show')
   }, 30000)
 
   it('does not call the only branch of a lane merged when it is checked out in other capitals', async () => {

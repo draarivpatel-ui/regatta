@@ -41,13 +41,16 @@ export function StorageSection(): React.JSX.Element {
   const [olderDays, setOlderDays] = useState('30')
   const earlyMeasurements = useRef(new Map<number, StorageMeasurement[]>())
 
-  const listedStates = useRef(new Map<string, string>())
+  const listedStates = useRef(new Map<string, StorageReport['leftovers'][number]>())
 
   // Keep only selections that are still listed, still safe to move to trash and in the state they were chosen in.
   const pruneSelection = useCallback((next: StorageReport) => {
     const before = listedStates.current
-    listedStates.current = new Map(next.leftovers.map((l) => [l.path, l.state]))
-    const keep = new Set(next.leftovers.filter((l) => l.removable && before.get(l.path) === l.state).map((l) => l.path))
+    listedStates.current = new Map(next.leftovers.map((l) => [l.path, l]))
+    const keep = new Set(next.leftovers.filter((l) => {
+      const prior = before.get(l.path)
+      return l.removable && prior && prior.identity === l.identity && prior.repo === l.repo && prior.state === l.state
+    }).map((l) => l.path))
     setSelected((prev) => {
       const filtered = new Set<string>()
       for (const path of prev) if (keep.has(path)) filtered.add(path)
@@ -144,7 +147,7 @@ export function StorageSection(): React.JSX.Element {
     setRemoving(true)
     setRemoveError(null)
     void bridge
-      .invoke('storage:removeWorktrees', paths, Object.fromEntries(chosen.map((l) => [l.path, l.state])))
+      .invoke('storage:removeWorktrees', paths, Object.fromEntries(chosen.map(({ path, repo, identity, state }) => [path, { repo, identity, state }])))
       .then((next) => {
         acceptReport(next)
         setSelected(new Set())

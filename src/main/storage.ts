@@ -7,7 +7,7 @@ import { execFile, spawn } from 'node:child_process'
 import { lstat, opendir, type Dirent } from 'node:fs'
 import { lstat as lstatLater, readdir, readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
-import type { EmptyTrashResult, TrashSelection, LeftoverWorktree, LeftoverWorktreeState, LicenseNotice, StorageItem, StorageMeasurement, StorageReport } from '../shared/types'
+import type { EmptyTrashResult, TrashSelection, WorktreeSelection, LeftoverWorktree, LeftoverWorktreeState, LicenseNotice, StorageItem, StorageMeasurement, StorageReport } from '../shared/types'
 import { COULD_NOT_CHECK, TRASH_DIR_NAME, TRASH_LOCK_REASON, countCommitsOnlyOnBranch, emptyTrash, inUseInside, listTrash, mapLimit, operationInProgress, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity } from './heats/git-ops'
 import { withRepoLock } from './heats/repo-lock'
 import { withoutRepoRouting } from './env'
@@ -900,14 +900,15 @@ async function describeLeftover(candidate: Candidate, unknownUse: boolean, defer
     if (unknownUse) {
       return { ...shown, repo, branch, state, ignoredFiles, removable: false, reason: 'Regatta could not tell which worktrees are open, so it was kept.' }
     }
-    if (worktreeIdentity(real) === null) {
+    const identity = worktreeIdentity(real)
+    if (identity === null) {
       return { ...shown, repo, branch, state, ignoredFiles, removable: false, reason: 'Regatta cannot tell whether it is the worktree it made, so it was kept.' }
     }
     if (stateError !== null) throw stateError
     if (state === 'unknown') {
       return { ...shown, repo, branch, state, ignoredFiles, removable: false, reason: 'It holds a submodule, and git cannot see from here what is inside, so it was kept.' }
     }
-    return { ...shown, repo, branch, state, ignoredFiles, removable: true, reason: null }
+    return { ...shown, repo, branch, identity, state, ignoredFiles, removable: true, reason: null }
   } catch (err) {
     const said = err instanceof Error ? firstLine(err.message) : ''
     return { ...shown, repo, branch, state: 'unknown', ignoredFiles: [], removable: false, reason: `Regatta could not check it${said ? ` (${said})` : ''}, so it was kept. Scan again to try once more.` }
@@ -929,7 +930,7 @@ async function findLeftovers(deps: StorageDeps, kept: Map<string, string>, defer
 }
 
 /** What the newest list said about each lane. A window sends what it showed itself, since another list can come in between. */
-export type ShownStates = Record<string, LeftoverWorktreeState>
+export type ShownStates = Record<string, WorktreeSelection>
 let listedStates: ShownStates = {}
 
 /** True when a lane holds a kind of work now that the person was not shown when they chose it. */
@@ -948,7 +949,7 @@ async function report(deps: StorageDeps, kept: Map<string, string>, emptyErrors:
   ])
   const scanId = ++scanSequence
   const next = { scanId, items, leftovers, trash, scannedAt: Date.now() }
-  listedStates = Object.fromEntries(leftovers.map((leftover) => [leftover.path, leftover.state]))
+  listedStates = Object.fromEntries(leftovers.map(({ path, state, repo, identity }) => [path, { state, repo, identity }]))
   if (deferred && closedBefore === timesClosed) {
     const lanes = leftovers.map((leftover) => leftover.path)
     startMeasurements(scanId, [...lanes, ...items.map((item) => item.path)], new Set([...lanes, ...itemsThere]), options.onMeasured)
@@ -986,7 +987,7 @@ function keptReason(reason: string | null, real: string): string {
  * Moves one chosen leftover worktree to Regatta's trash through trashOwnedWorktree (removeOwnedWorktree),
  * or keeps it and notes why in `kept`.
  */
-async function removeOne(deps: StorageDeps, requested: string, base: string | null, kept: Map<string, string>, moved: string[], shown: LeftoverWorktreeState | undefined): Promise<void> {
+async function removeOne(deps: StorageDeps, requested: string, base: string | null, kept: Map<string, string>, moved: string[], shown: WorktreeSelection | null | undefined): Promise<void> {
   const real = await safeRealpath(requested)
   if (real === null) return skipped(requested, 'no such folder')
   // Strictly inside: worktreesDir itself is never a candidate.
@@ -1005,6 +1006,11 @@ async function removeOne(deps: StorageDeps, requested: string, base: string | nu
     return
   }
   const repo = lookup.repo
+  const identity = worktreeIdentity(real)
+  if (shown !== undefined && (!shown?.identity || shown.repo !== repo || shown.identity !== identity)) {
+    kept.set(real, shown?.identity ? 'A different worktree is here now. Check the list again.' : 'The list did not show this worktree. Check the list again.')
+    return
+  }
   const branch = await branchOf(real)
 
   try {
@@ -1018,9 +1024,9 @@ async function removeOne(deps: StorageDeps, requested: string, base: string | nu
       }
       const usedNow = await realPathsInUse(deps)
       if (usedNow === null || usedBy(usedNow, real)) return skipped(requested, 'still in use')
-      if (shown !== undefined) {
+      if (shown) {
         const { state } = await leftoverState(real, repo, branch)
-        if (state === 'unknown' || hasUnshownWork(shown, state)) {
+        if (state === 'unknown' || hasUnshownWork(shown.state, state)) {
           kept.set(real, state === 'unknown' ? 'Regatta can no longer tell whether it holds work, so it was kept.' : 'It holds work the list did not show when it was chosen, so it was kept.')
           return
         }
@@ -1029,7 +1035,7 @@ async function removeOne(deps: StorageDeps, requested: string, base: string | nu
         root: repo,
         path: real,
         branch: branch && branch.startsWith('regatta/') ? branch : null,
-        identity: worktreeIdentity(real),
+        identity,
         dir: base
       })
       if (result.status === 'trashed') moved.push(requested)
@@ -1052,8 +1058,8 @@ export async function removeWorktrees(deps: StorageDeps, paths: string[], option
     if (typeof requested !== 'string' || requested.length === 0 || asked.has(requested)) continue
     asked.add(requested)
     try {
-      // A path the window left out counts as shown without work.
-      await removeOne(deps, requested, base, kept, moved, shown ? (shown[requested] ?? 'merged') : listed[requested])
+      // Missing entries from a window, including one that predates identity checks, stay put.
+      await removeOne(deps, requested, base, kept, moved, shown ? (shown[requested] ?? null) : listed[requested])
     } catch (err) {
       skipped(requested, err instanceof Error ? firstLine(err.message) : String(err))
     }
