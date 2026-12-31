@@ -168,6 +168,7 @@ function NewPaneMenuItems({ close }: { close: () => void }): React.JSX.Element {
           icon={<FolderOpen size={14} />}
           label={<span className="block truncate" title={path}>{basename(path)}</span>}
           hint={target === path ? 'chosen' : undefined}
+          pressed={target === path}
           onClick={() => setFolder(path === projectRoot ? null : path)}
         />
       ))}
