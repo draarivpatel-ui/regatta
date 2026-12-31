@@ -265,7 +265,9 @@ export default async function twoProjects() {
       const typed = await win.evaluate((id) => window.__regattaText(id), shellPane.id)
       t.check('the server command reached the shell', typed.includes(`python3 -m http.server ${port}`), typed.slice(-300))
       const url = `http://127.0.0.1:${port}/`
-      t.check('the plain project server is up', await waitForUrl(url), url)
+      const serverUp = await waitForUrl(url)
+      const shellText = await win.evaluate((id) => window.__regattaText(id), shellPane.id)
+      t.check('the plain project server is up', serverUp, `${url} ${shellText.slice(-500)}`)
       const refused = await invokeCatch(win, 'spotfix:start', {
         pick: { url, selector: 'h1', text: 'Plain project', tag: 'h1', rect: { x: 1, y: 1, width: 20, height: 8 } },
         note: 'Change the heading',
