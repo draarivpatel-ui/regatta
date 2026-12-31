@@ -871,7 +871,11 @@ export async function countCommitsOnlyOnBranch(root: string, name: string, tip?:
   // A symbolic ref is only another name (perhaps for this very branch), so its line stays empty.
   const { stdout, stderr } = await gitFull(['for-each-ref', '--format=%(if)%(symref)%(then)%(else)%(refname)%(end)', 'refs/heads', 'refs/remotes', 'refs/tags'], root)
   if (stderr.trim()) throw new Error(stderr.trim())
-  const negative = stdout.split('\n').filter((line) => line.length > 0 && line !== ref)
+  const refs = stdout.split('\n').filter((line) => line.length > 0)
+  // On a disk that folds capitals a checkout of Fix on branch fix works on the one ref listed as fix.
+  const fold = (text: string): string => text.normalize('NFC').toLowerCase()
+  const own = refs.includes(ref) ? ref : refs.find((line) => fold(line) === fold(ref))
+  const negative = refs.filter((line) => line !== own)
   const input = [start, ...negative.map((other) => `^${other}`)].join('\n') + '\n'
   const out = await git(['rev-list', '--count', '--stdin'], root, { input })
   const count = Number(out.trim())

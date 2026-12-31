@@ -137,12 +137,13 @@ export function StorageSection(): React.JSX.Element {
   }
 
   const doRemove = (): void => {
-    const paths = removable.filter((l) => selected.has(l.path)).map((l) => l.path)
+    const chosen = removable.filter((l) => selected.has(l.path))
+    const paths = chosen.map((l) => l.path)
     if (paths.length === 0) return
     setRemoving(true)
     setRemoveError(null)
     void bridge
-      .invoke('storage:removeWorktrees', paths)
+      .invoke('storage:removeWorktrees', paths, Object.fromEntries(chosen.map((l) => [l.path, l.state])))
       .then((next) => {
         acceptReport(next)
         setSelected(new Set())

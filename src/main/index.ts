@@ -630,7 +630,7 @@ else if (!isFirst) {
   let lastScan: StorageReport | null = null
   const scanOptions = { background: true, onMeasured: (measurement: EventChannels['storage:measured']) => send('storage:measured', measurement) }
   handle('storage:scan', async () => (lastScan = await scanStorage(storageDeps, scanOptions)))
-  handle('storage:removeWorktrees', async (paths) => (lastScan = await removeWorktrees(storageDeps, paths, scanOptions)))
+  handle('storage:removeWorktrees', async (paths, shown) => (lastScan = await removeWorktrees(storageDeps, paths, scanOptions, shown)))
   handle('storage:countTrashBranches', async () => {
     // Counted only when the person opens the Empty trash confirmation, never on a scan, and one git
     // process at a time: a big repository pays nothing for a panel it only looks at.

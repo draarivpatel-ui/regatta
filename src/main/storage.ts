@@ -617,6 +617,7 @@ async function hasTrackedFiles(real: string, path: string, deadline: number): Pr
 
 /** True when a package in this node_modules folder is a git repository: a clone somebody works in, not an installed copy. */
 async function hasClonedPackage(modules: string, deadline: number): Promise<boolean> {
+  if (await pathExists(join(modules, '.git'))) return true
   for (const name of await readdir(modules)) {
     ignoredBudgetLeft(deadline)
     const path = join(modules, name)
@@ -887,8 +888,14 @@ async function findLeftovers(deps: StorageDeps, kept: Map<string, string>, defer
   })
 }
 
-/** Paths the newest list called merged. Only these can be picked without a word about work in them. */
-let listedAsMerged = new Set<string>()
+/** What the newest list said about each lane. A window sends what it showed itself, since another list can come in between. */
+export type ShownStates = Record<string, LeftoverWorktreeState>
+let listedStates: ShownStates = {}
+
+/** True when a lane holds a kind of work now that the person was not shown when they chose it. */
+function hasUnshownWork(shown: LeftoverWorktreeState, now: LeftoverWorktreeState): boolean {
+  return now !== 'merged' && now.split('-').some((fact) => !shown.split('-').includes(fact))
+}
 
 async function report(deps: StorageDeps, kept: Map<string, string>, emptyErrors?: ReadonlyMap<string, string>, options: StorageScanOptions = {}): Promise<StorageReport> {
   const deferred = options.background === true
@@ -899,7 +906,7 @@ async function report(deps: StorageDeps, kept: Map<string, string>, emptyErrors?
   ])
   const scanId = ++scanSequence
   const next = { scanId, items, leftovers, trash, scannedAt: Date.now() }
-  listedAsMerged = new Set(leftovers.filter((leftover) => leftover.state === 'merged').map((leftover) => leftover.path))
+  listedStates = Object.fromEntries(leftovers.map((leftover) => [leftover.path, leftover.state]))
   if (deferred) startMeasurements(scanId, [...items.map((item) => item.path), ...leftovers.map((leftover) => leftover.path)], options.onMeasured)
   return next
 }
@@ -934,7 +941,7 @@ function keptReason(reason: string | null, real: string): string {
  * Moves one chosen leftover worktree to Regatta's trash through trashOwnedWorktree (removeOwnedWorktree),
  * or keeps it and notes why in `kept`.
  */
-async function removeOne(deps: StorageDeps, requested: string, base: string | null, kept: Map<string, string>, moved: string[]): Promise<void> {
+async function removeOne(deps: StorageDeps, requested: string, base: string | null, kept: Map<string, string>, moved: string[], shown: LeftoverWorktreeState | undefined): Promise<void> {
   const real = await safeRealpath(requested)
   if (real === null) return skipped(requested, 'no such folder')
   // Strictly inside: worktreesDir itself is never a candidate.
@@ -966,9 +973,9 @@ async function removeOne(deps: StorageDeps, requested: string, base: string | nu
       }
       const usedNow = await realPathsInUse(deps)
       if (usedNow === null || usedBy(usedNow, real)) return skipped(requested, 'still in use')
-      if (listedAsMerged.has(requested)) {
+      if (shown !== undefined) {
         const { state } = await leftoverState(real, repo, branch)
-        if (state !== 'merged') {
+        if (state === 'unknown' || hasUnshownWork(shown, state)) {
           kept.set(real, state === 'unknown' ? 'Regatta can no longer tell whether it holds work, so it was kept.' : 'New work appeared in it after the list was made, so it was kept.')
           return
         }
@@ -988,7 +995,7 @@ async function removeOne(deps: StorageDeps, requested: string, base: string | nu
   }
 }
 
-export async function removeWorktrees(deps: StorageDeps, paths: string[], options: StorageScanOptions = {}): Promise<StorageReport & { moved: string[] }> {
+export async function removeWorktrees(deps: StorageDeps, paths: string[], options: StorageScanOptions = {}, shown: ShownStates = listedStates): Promise<StorageReport & { moved: string[] }> {
   cancelStorageMeasurements()
   const moved: string[] = []
   const kept = new Map<string, string>()
@@ -998,7 +1005,7 @@ export async function removeWorktrees(deps: StorageDeps, paths: string[], option
     if (typeof requested !== 'string' || requested.length === 0 || asked.has(requested)) continue
     asked.add(requested)
     try {
-      await removeOne(deps, requested, base, kept, moved)
+      await removeOne(deps, requested, base, kept, moved, shown[requested])
     } catch (err) {
       skipped(requested, err instanceof Error ? firstLine(err.message) : String(err))
     }

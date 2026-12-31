@@ -1172,6 +1172,67 @@ describe('removeWorktrees', () => {
     expect(names(report)).not.toContain('used')
   }, 30000)
 
+  it('keeps a lane that got work after it was shown as merged, also when another list came in between', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-rm-relisted-')
+    const d = deps({ worktreesDir })
+    const path = addWorktree(repo, worktreesDir, 'proj', 'relisted')
+    const shown = rowOf(await scanStorage(d), 'relisted')
+    expect(shown.state).toBe('merged')
+    writeFileSync(join(path, 'mine.txt'), 'new work\n')
+    await scanStorage(d)
+
+    const report = await removeWorktrees(d, [path], {}, { [path]: shown.state })
+    expect(report.moved).toEqual([])
+    expect(rowOf(report, 'relisted').reason).toContain('New work appeared')
+    // The list shows that work now, so choosing it again moves it.
+    expect((await removeWorktrees(d, [path])).moved).toEqual([path])
+  }, 30000)
+
+  it('keeps what a list said for the whole move, also when a new list comes in the middle', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-rm-middle-')
+    const d = deps({ worktreesDir })
+    const first = addWorktree(repo, worktreesDir, 'proj', 'a')
+    const last = addWorktree(repo, worktreesDir, 'proj', 'b')
+    await scanStorage(d)
+    const moving = removeWorktrees(d, [first, last])
+    writeFileSync(join(last, 'mine.txt'), 'new work\n')
+    await scanStorage(d)
+    expect((await moving).moved).not.toContain(last)
+    expect(existsSync(join(last, 'mine.txt'))).toBe(true)
+  }, 30000)
+
+  it('keeps a lane shown with ignored files only when it got a commit since', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-rm-ignored-')
+    const d = deps({ worktreesDir })
+    const path = addWorktree(repo, worktreesDir, 'proj', 'ignored')
+    writeFileSync(join(path, 'x.log'), 'log\n')
+    expect(rowOf(await scanStorage(d), 'ignored').state).toBe('ignored')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'new'], path)
+    expect((await removeWorktrees(d, [path])).moved).toEqual([])
+  }, 30000)
+
+  it('does not call the only branch of a lane merged when it is checked out in other capitals', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-capitals-')
+    const path = addWorktree(repo, worktreesDir, 'proj', 'capitals')
+    if (!existsSync(join(repo, '.GIT'))) return
+    sh(['checkout', 'regatta/CAPITALS'], path)
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], path)
+    expect(rowOf(await scanStorage(deps({ worktreesDir })), 'capitals').state).toBe('unpublished')
+  }, 30000)
+
+  it('does not call a node_modules folder that is a repository itself a derived copy', async () => {
+    const repo = makeRepo('node_modules/\n')
+    const worktreesDir = temp('regatta-storage-modules-repo-')
+    const path = addWorktree(repo, worktreesDir, 'proj', 'own')
+    mkdirSync(join(path, 'node_modules'))
+    sh(['init', '-b', 'main'], join(path, 'node_modules'))
+    expect(rowOf(await scanStorage(deps({ worktreesDir })), 'own').state).toBe('ignored')
+  }, 30000)
+
   it('looks at what is in use again right before it removes, not only at the start', async () => {
     const repo = makeRepo()
     const worktreesDir = temp('regatta-storage-rm-late-')
