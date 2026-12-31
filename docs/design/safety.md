@@ -189,7 +189,7 @@ what the user chose after being shown it; that is the user's own action, like em
      delete walk below is inside it is followed, see the README), and that no volume is mounted anywhere inside
      the folder; rename the folder to `<entry>/.regatta-deleting` (one `rename(2)` inside the entry) and delete it there,
      delete its git folder `<common dir>/worktrees/<id>` only when that folder's `gitdir` file, read before the
-     deletion and resolved as git does (a relative path against that git folder), names `<the deleted folder>/.git` (or, for an entry Regatta never repaired, `<originalPath>/.git` while nothing exists there), then delete its branch through `deleteOwnedBranch` (3), which at Empty trash also requires another branch or tag to hold the tip and otherwise keeps the branch with one plain sentence. Nothing empties the trash on a timer, by
+     deletion and resolved as git does (a relative path against that git folder), names `<the deleted folder>/.git` (or, for an entry Regatta never repaired, `<originalPath>/.git` while nothing exists there), then delete its branch through `deleteOwnedBranch` (3), which at Empty trash requires another branch or tag to hold the tip only when no commit was recorded, and says in one plain sentence why it keeps a branch. Nothing empties the trash on a timer, by
      age or by size.
    - **Every delete stays on one volume** (2026-10-17 fix round 2: a disk image mounted inside a trashed lane moved
      with it, and Empty trash deleted the files on that volume; Node's recursive `rmSync` has no one-file-system mode).
@@ -238,13 +238,13 @@ what the user chose after being shown it; that is the user's own action, like em
    trash (it is checked out there) and is deleted when that trash entry is emptied. An engine that retires a lane
    whose worktree is gone or not its own any more deletes the branch itself, only while the branch is not checked
    out anywhere and points exactly at the commit the engine recorded (the tested commit, or the start commit for a
-   lane that never committed): `git update-ref --no-deref -d refs/heads/<name> <expected sha>`. Empty trash asks
-   more: there the branch is deleted only while another branch or tag (a remote-tracking branch counts) contains
-   its latest commit, with or without a recorded commit (`requireOtherRef`; without a recorded commit this check
-   alone decides, as it always has for lanes Storage moved). A recorded commit can be one no other ref holds, and
-   then the branch is that commit's only branch, so Empty trash keeps the branch and says so in one plain sentence
-   instead of deleting it. A losing or discarded lane's last commit is usually on no other ref, so its branch
-   stays after Empty trash until the user deletes it with `git branch -D`. Every git command during preservation and branch deletion (`rev-parse`, `symbolic-ref`,
+   lane that never committed): `git update-ref --no-deref -d refs/heads/<name> <expected sha>`. Empty trash
+   goes by the same recorded commit. Without one (a lane that Storage moved) another branch or tag (a
+   remote-tracking branch counts) must contain its latest commit. In use also means an unfinished rebase or
+   bisect of the branch in any worktree, HEAD of a bare repository, and another spelling in capitals, which on a
+   Mac is the same ref (`branchInUse`). A branch with an upstream, or with a copy of the same name under a
+   remote, stays too. That is only what this repository knows: a shallow or single branch clone may have no trace
+   of a push. Every git command during preservation and branch deletion (`rev-parse`, `symbolic-ref`,
    `cat-file`, `hash-object`, `commit-tree`, and `update-ref` for both the keep ref and the branch delete)
    runs with `-c core.hooksPath=<an empty folder Regatta owns>` (refusing if that folder is not empty), so
    user hooks (`reference-transaction` and all others) never run during preservation or removal. A branch
@@ -258,9 +258,9 @@ what the user chose after being shown it; that is the user's own action, like em
    check and immediately before `update-ref`; if it grew in any of those windows, the branch is
    kept and looked at again. It is pointed at by `refs/regatta/discarded/<name>` (the branch name without the leading
    `regatta/`, or a name the caller gives; `-2`, `-3` when taken; created only if the name is free).
-   Only after that ref exists is the branch deleted; if any step fails everything is kept. The engine's own
-   deletion asks nothing about other branches, tags or stashes that might also hold the commits (the parked ref
-   keeps them reachable); Empty trash does ask, as above. The caller tells the user
+   Only after that ref exists is the branch deleted; if any step fails everything is kept. With a recorded commit
+   nothing is asked about other branches, tags or stashes that might also hold the commits (the parked ref
+   keeps them reachable). The caller tells the user
    where the copy is: `git branch <name> refs/regatta/discarded/<name>^1` restores the tip, `git log
    refs/regatta/discarded/<name>` lists everything kept.
 4. **Process lifetime** (`supervise` in `procgroup.ts`): agents and checks run in their own process
@@ -339,3 +339,9 @@ raw `ps` comparison can conservatively keep a lane when command text merely ment
 process inventory is unchanged. A branch reflog entry written in the microseconds between the final reflog
 comparison and `update-ref` can still be lost with the branch. A `gitdir`, `commondir` or `config.worktree`
 change in the microseconds between the last snapshot and the git-folder delete has the same residual race.
+
+A branch that Empty trash deletes was not pushed as far as this repository knows. A shallow or single branch clone may not
+know. Work that your own agent does after a silence, or after a question answered with one key, can be missing from the
+history and then cannot be rolled back. An Enter typed while a setup command runs is left out: the text is kept for the
+agent, and the pane says to press Enter when the agent is ready. Programs that a setup command leaves running are stopped
+when it ends, and a setup may take 10 minutes at most.
