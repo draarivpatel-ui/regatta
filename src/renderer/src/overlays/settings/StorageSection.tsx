@@ -123,7 +123,7 @@ export function StorageSection(): React.JSX.Element {
 
   const selectMergedOlder = (): void => {
     setResult(null)
-    const paths = mergedOlderPaths(leftovers, Date.now(), Number(olderDays))
+    const paths = mergedOlderPaths(leftovers, Date.now(), olderDays.trim() === '' ? Number.NaN : Number(olderDays))
     setSelected((prev) => new Set([...prev, ...paths]))
   }
 

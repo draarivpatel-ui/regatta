@@ -234,6 +234,26 @@ describe('scanStorage items', () => {
     }
   }, 30000)
 
+  it('does not call a partly unreadable folder measured', async () => {
+    const worktreesDir = temp('regatta-storage-partly-unreadable-')
+    fileWithBytes(join(worktreesDir, 'seen.txt'), 10)
+    const closed = join(worktreesDir, 'closed')
+    mkdirSync(closed)
+    fileWithBytes(join(closed, 'hidden.txt'), 1000)
+    chmodSync(closed, 0o000)
+
+    const report = await scanStorage(deps({ worktreesDir }))
+    const item = report.items.find((i) => i.id === 'worktrees')
+    try {
+      if (process.getuid?.() !== 0) {
+        expect(item?.bytes).toBeNull()
+        expect(item?.sizeState).toBe('unreadable')
+      }
+    } finally {
+      chmodSync(closed, 0o755)
+    }
+  }, 30000)
+
   it('does not follow links when it adds up a folder', async () => {
     const outside = temp('regatta-storage-items-outside-')
     fileWithBytes(join(outside, 'big.bin'), 50_000)

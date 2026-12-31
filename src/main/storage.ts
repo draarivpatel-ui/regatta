@@ -115,7 +115,9 @@ async function measure(path: string, control?: MeasurementControl): Promise<Meas
       await handle.close()
     }
   }
-  return acc
+  // A part that could not be read means the total is unknown, not merely small. The newest change
+  // time is still what was seen; the size state tells the user it could not be measured.
+  return acc.unreadable === null ? acc : { ...acc, bytes: null }
 }
 
 export interface StorageScanOptions {

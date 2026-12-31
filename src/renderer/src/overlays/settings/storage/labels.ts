@@ -90,7 +90,7 @@ export function worktreeStateLabel(state: LeftoverWorktreeState): string {
 export function mergedOlderPaths(leftovers: LeftoverWorktree[], now: number, days: number): string[] {
   if (!Number.isFinite(days) || days < 0) return []
   const cutoff = now - days * 24 * 60 * 60 * 1000
-  return leftovers.filter((l) => l.removable && l.state === 'merged' && l.changedAt !== null && l.changedAt <= cutoff).map((l) => l.path)
+  return leftovers.filter((l) => l.removable && l.state === 'merged' && l.sizeState === 'measured' && l.changedAt !== null && l.changedAt < cutoff).map((l) => l.path)
 }
 
 /** Honest upper bound for a group of rows, including when part of the group has no measurement yet. */
