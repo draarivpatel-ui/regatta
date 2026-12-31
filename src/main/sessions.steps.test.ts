@@ -677,8 +677,8 @@ describe('an Enter while the step of a prompt being typed still opens', () => {
 describe('recording the folder when a pane opens', () => {
   it('asks for it with the folder of an agent pane, never for a terminal', async () => {
     const { manager, steps, calls } = setup(agent('gemini', 'output'), () => {})
-    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, cwd: '/tmp/project' })
-    expect(steps.prepare.mock.calls).toEqual([[info.id, '/tmp/project']])
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, cwd: '/tmp' })
+    expect(steps.prepare.mock.calls).toEqual([[info.id, '/tmp']])
     expect(calls).toEqual([])
     expect(steps.release).not.toHaveBeenCalled()
     manager.remove(info.id)

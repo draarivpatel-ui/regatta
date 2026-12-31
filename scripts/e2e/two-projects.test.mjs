@@ -90,6 +90,11 @@ export default async function twoProjects() {
       const choice = win.locator('[data-testid=pane-project-choice]', { hasText: 'inner-project' }).first()
       await choice.waitFor({ timeout: 5000 })
       await choice.click()
+      await win.waitForFunction(
+        () => [...document.querySelectorAll('[data-testid=pane-project-choice]')].some((row) => row.textContent?.includes('inner-project') && row.textContent.includes('chosen')),
+        undefined,
+        { timeout: 5000 }
+      )
       const chosen = await win.locator('[data-testid=pane-project-choice]', { hasText: 'inner-project' }).first().innerText()
       t.check('the chosen project is visible before the agent starts', chosen.includes('chosen'), chosen.replace(/\n/g, ' | '))
       await win.locator('[data-testid=new-pane-menu] button', { hasText: 'Test Agent' }).first().click()
@@ -158,9 +163,14 @@ export default async function twoProjects() {
       t.check('restart keeps the same worktree', restarted.cwd === isolated.cwd, `${restarted.cwd} != ${isolated.cwd}`)
 
       await invoke(win, 'session:remove', restarted.id)
-      await win.waitForTimeout(800)
-      const scan = await invoke(win, 'storage:scan')
-      const leftover = (scan.leftovers ?? []).find((item) => item.path === isolated.cwd)
+      let leftover = null
+      const scanEnd = Date.now() + 10000
+      while (Date.now() < scanEnd) {
+        const scan = await invoke(win, 'storage:scan')
+        leftover = (scan.leftovers ?? []).find((item) => item.path === isolated.cwd) ?? null
+        if (leftover?.removable) break
+        await win.waitForTimeout(300)
+      }
       t.check('storage finds the leftover worktree', Boolean(leftover), String(leftover?.path))
       t.check('storage attributes it to the nested repository', real(leftover?.repo) === real(inner), String(leftover?.repo))
       t.check('nothing running in it keeps it', leftover?.removable === true, String(leftover?.reason))

@@ -101,6 +101,21 @@ jobs:
           tests=$(node scripts/e2e/ci.mjs "${{ matrix.part }}")
           echo "Running:$tests"
           env -u ELECTRON_RUN_AS_NODE node scripts/e2e/run.mjs $tests
+      - name: Collect two-project pictures
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/two-project-pictures"
+          if [ -d "${TMPDIR%/}/regatta-e2e/two-projects" ]; then
+            cp "${TMPDIR%/}/regatta-e2e/two-projects/"*.png "$RUNNER_TEMP/two-project-pictures/" 2>/dev/null || true
+          fi
+      - name: Upload two-project pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: two-projects-pictures-${{ matrix.part }}
+          path: ${{ runner.temp }}/two-project-pictures/*.png
+          if-no-files-found: ignore
+          retention-days: 5
 
   # The packaged smoke test builds a real Regatta.app. It stays off pull requests so they need no sixth macOS
   # machine; main and release branches still check the bundle.

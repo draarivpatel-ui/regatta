@@ -85,6 +85,7 @@ export interface InvokeChannels {
   'workspace:get': () => WorkspaceInfo
   'workspace:pick': () => WorkspaceInfo | null
   'workspace:set': (root: string) => WorkspaceInfo
+  'folder:pick': () => string | null
   'files:list': (dir: string) => FileEntry[]
   'files:read': (path: string) => FileContent
   /** `opened` is the text the editor started from; leave it out to replace the file whatever it holds now. */
@@ -368,6 +369,7 @@ export const INVOKE_CHANNELS = [
   'workspace:get',
   'workspace:pick',
   'workspace:set',
+  'folder:pick',
   'files:list',
   'files:read',
   'files:write',

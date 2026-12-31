@@ -23,6 +23,7 @@ function emptyCheck(): CheckSpec {
 
 function RaceForm(): React.JSX.Element {
   const allAgents = useSessions((s) => s.agents)
+  const projectName = useSessions((s) => s.workspace?.name ?? 'the open project')
   const [task, setTask] = useState('')
   const [picked, setPicked] = useState<AgentKind[]>([])
   const [checks, setChecks] = useState<CheckSpec[]>([])
@@ -109,7 +110,7 @@ function RaceForm(): React.JSX.Element {
     <div data-testid="heat-form" className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-[640px] px-6 py-6">
       <h2 className="text-[16px] font-semibold tracking-[-0.01em]">New heat</h2>
-      <p className="mt-1 text-[12.5px] text-muted">The same task goes to every lane. Checks pick the winner.</p>
+      <p className="mt-1 text-[12.5px] text-muted">The same task goes to every lane in {projectName}. Checks pick the winner.</p>
 
       <label className="mt-5 block">
         <span className="text-[12.5px] font-medium">Task</span>

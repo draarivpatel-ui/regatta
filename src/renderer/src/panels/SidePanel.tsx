@@ -4,6 +4,7 @@ import { X } from 'lucide-react'
 import { useSessions } from '../store/sessions'
 import { useUi, type SidePanel as PanelId } from '../store/ui'
 import { IconButton } from '../components/ui'
+import { basename } from '../lib/format'
 import { DevicePanel } from './DevicePanel'
 import { FilesPanel } from './FilesPanel'
 import { FindPanel } from './FindPanel'
@@ -31,7 +32,12 @@ export function SidePanel({ panel }: { panel: PanelId }): React.JSX.Element {
       className="flex w-[340px] shrink-0 flex-col overflow-hidden rounded-[11px] border border-line bg-panel animate-dock-in"
     >
       <header className="flex h-[38px] shrink-0 items-center border-b border-line px-3">
-        <span className="text-[12.5px] font-medium">{TITLES[panel]}</span>
+        <span className="shrink-0 text-[12.5px] font-medium">{TITLES[panel]}</span>
+        {(panel === 'files' || panel === 'find' || panel === 'flows') && root && (
+          <span data-testid="side-panel-project" className="ml-2 min-w-0 flex-1 truncate text-[11px] text-faint" title={`Open project: ${root}`}>
+            Open project: {basename(root)}
+          </span>
+        )}
         <IconButton className="ml-auto" onClick={() => toggle(panel)} aria-label={`Close ${TITLES[panel]}`} title="Close">
           <X size={14} />
         </IconButton>

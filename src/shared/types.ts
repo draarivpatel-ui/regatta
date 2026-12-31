@@ -160,11 +160,12 @@ export interface CreateSessionOptions {
   agent: AgentKind
   cols: number
   rows: number
+  /** The folder the pane runs in. With `isolate`, the project folder the worktree is made from. */
   cwd?: string
   title?: string
   /** Extra arguments appended after the agent's defaults. */
   args?: string[]
-  /** Run in a new git worktree of the workspace, on its own branch. */
+  /** Run in a new git worktree of the pane's project, on its own branch. */
   isolate?: boolean
   /** An AccountInfo id; absent means the default sign-in for that CLI. */
   account?: string | null

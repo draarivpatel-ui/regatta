@@ -23,6 +23,7 @@ interface SessionsState {
   restartSession: (id: string) => Promise<void>
   focus: (id: string | null) => void
   pickWorkspace: () => Promise<void>
+  pickFolder: () => Promise<string | null>
   setWorkspace: (root: string) => Promise<void>
   dismissError: () => void
 }
@@ -235,6 +236,14 @@ export const useSessions = create<SessionsState>((set, get) => ({
       disposeTerminal(id)
     } catch (err) {
       set({ error: err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err) })
+    }
+  },
+
+  pickFolder: async () => {
+    try {
+      return await bridge.invoke('folder:pick')
+    } catch {
+      return null
     }
   },
 

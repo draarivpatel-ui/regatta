@@ -2,7 +2,7 @@
 
 import { execFile as execFileCb } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { lstatSync } from 'node:fs'
+import { lstatSync, statSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { spawn, type IPty } from '@lydell/node-pty'
@@ -44,6 +44,14 @@ const STEP_START_CEILING_MS = 30_000
 const SAVING_SHOWN_MS = 1000
 /** The hook answer must come before the agent's own 30 second wait for it ends. */
 const HOOK_START_CEILING_MS = 25_000
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
 
 /** The hooks that end a turn of Claude Code: one of the first three for each turn, and the last when it closes. */
 const TURN_ENDS = ['Stop', 'StopFailure', 'Interrupt', 'SessionEnd']
@@ -295,9 +303,12 @@ export class SessionManager {
     if (!agent.installed || !agent.path) throw new Error(`${agent.name} is not installed (could not find "${agent.command}" on PATH)`)
 
     const id = randomUUID().slice(0, 8)
+    const explicit = opts.cwd ? resolve(opts.cwd) : null
+    if (explicit && !isDirectory(explicit)) throw new Error(`The folder ${explicit} is not there.`)
     // A pane with a folder of its own does not need the project, which may be gone.
-    const root = opts.cwd && !opts.isolate ? opts.cwd : (project ?? this.deps.workspaceRoot())
-    let cwd = opts.cwd || root
+    const root = restartPreparation?.root ?? (project ? resolve(project) : null) ?? explicit ?? this.deps.workspaceRoot()
+    if ((opts.isolate || !explicit) && !isDirectory(root)) throw new Error(`The project folder ${root} is not there.`)
+    let cwd = explicit && !opts.isolate ? explicit : root
     let worktree: WorktreeInfo | null = null
     let preparation = restartPreparation
     if (opts.isolate) {
@@ -311,6 +322,7 @@ export class SessionManager {
       agent: agent.kind,
       title: opts.title || agent.short,
       cwd,
+      project: root,
       command: agent.path,
       args: [],
       createdAt: Date.now(),
@@ -1072,7 +1084,7 @@ export class SessionManager {
     const preparation = s.preparation && { ...s.preparation }
     const brief = s.info.notice?.brief
     this.remove(id)
-    const info = await this.create(opts, undefined, preparation)
+    const info = await this.create(opts, s.info.project ?? s.info.cwd, preparation)
     // The note stood right above the Restart button and holds text the person may still need.
     if (brief !== undefined) this.notify(info.id, { text: 'The handover brief from before the restart.', brief })
     return info

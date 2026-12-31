@@ -42,8 +42,10 @@ accounts and subscriptions.
   prompt, shells as a command. If two or more chosen agents share one folder, a note warns they may
   edit the same files and suggests a crew with worktrees. The send button says how many sessions it
   will reach. Cmd+Enter sends.
-- **New pane menu:** every installed agent with its version, Terminal, the agents not found on this
-  computer (dimmed), "Start a crew…", "Change project folder".
+- **New pane menu:** a project for the pane (the open project, a recent project or another folder),
+  every installed agent with its version, Terminal, the agents not found on this computer (dimmed),
+  "Start a crew…", "Change project folder". A pane names its project only when panes from more than
+  one project are open.
 - **Start a crew:** pick agents and how many of each, optionally isolate each one in its own git
   worktree and branch so they cannot overwrite each other, then start them all.
 - **Files:** a tree of the project with a filter box; opening a file shows it in an editor with

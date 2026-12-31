@@ -518,6 +518,12 @@ else if (!isFirst) {
     send('workspace:changed', ws)
     return ws
   })
+  handle('folder:pick', async () => {
+    const result = win
+      ? await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Choose a folder for this pane' })
+      : await dialog.showOpenDialog({ properties: ['openDirectory'] })
+    return result.canceled ? null : (result.filePaths[0] ?? null)
+  })
   handle('files:list', (dir) => listDir(root(), dir))
   handle('files:read', (path) => readFile(root(), path))
   handle('files:write', (path, content, openedIn, opened) => writeFile(root(), path, content, openedIn, opened))

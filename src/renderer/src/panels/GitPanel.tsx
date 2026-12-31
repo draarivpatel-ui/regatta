@@ -12,6 +12,7 @@ import { GitWorktrees } from './git/GitWorktrees'
 import { RequestGate } from './git/requestGate'
 import { RefreshLoop } from './git/refreshLoop'
 import { cleanError } from './git/errors'
+import { basename } from '../lib/format'
 
 const STATUS_ORDER = ['U', 'M', 'A', 'D', 'R', 'C', '?']
 
@@ -225,8 +226,15 @@ export function GitPanel(): React.JSX.Element {
     <div className="flex h-full flex-col" data-testid="git-panel">
       <header className="flex h-[38px] shrink-0 items-center gap-2 border-b border-line px-3">
         <GitBranch size={16} className="shrink-0 text-accent" />
-        <span className="flex-1 truncate font-mono text-[12.5px] font-medium" data-testid="git-branch">
+        <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] font-medium" data-testid="git-branch">
           {branchDisplay}
+        </span>
+        <span
+          data-testid="git-scope"
+          className="max-w-[92px] shrink-0 truncate text-[10.5px] text-faint"
+          title={`${isPaneView ? 'Pane folder' : 'Open project'}: ${folder}`}
+        >
+          {isPaneView ? 'Pane' : 'Project'}: {basename(folder)}
         </span>
         {upstreamInfo && <span className="shrink-0 text-[11px] text-faint">{upstreamInfo}</span>}
         <div className="flex items-center gap-1">
