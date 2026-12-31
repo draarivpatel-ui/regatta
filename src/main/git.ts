@@ -51,7 +51,7 @@ async function tryGit(args: string[], cwd: string, extraEnv?: NodeJS.ProcessEnv)
 }
 
 /** True when `root` sits inside a git work tree (a plain folder returns false). */
-async function inWorkTree(root: string): Promise<boolean> {
+export async function inWorkTree(root: string): Promise<boolean> {
   return (await tryGit(['rev-parse', '--is-inside-work-tree'], root))?.trim() === 'true'
 }
 
@@ -62,7 +62,7 @@ async function isRepo(root: string): Promise<boolean> {
 }
 
 /** The top level folder of the repository `root` is in, or `root` itself. */
-async function repoTop(root: string): Promise<string> {
+export async function repoTop(root: string): Promise<string> {
   const top = await tryGit(['rev-parse', '--show-toplevel'], root)
   if (top === null) return resolve(root)
   return stripGitNewline(top) || resolve(root)

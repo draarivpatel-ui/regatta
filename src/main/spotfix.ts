@@ -16,6 +16,7 @@ import { isLocalUrl, SPOTFIX_AGENTS } from '../shared/spotfix'
 import type { SpotFix, SpotFixCheck, SpotFixRequest, SpotFixRound, SpotFixStatus } from '../shared/spotfix'
 import type { AgentKind, DetectedAgent } from '../shared/types'
 import { projectLabel } from '../shared/projects'
+import { inWorkTree, projectOf, repoTop } from './git'
 import { writeFileAtomic } from './atomic'
 import type { RunHandle, RunOptions, RunResult } from './heats/runner'
 import type { ServingPane } from './ports'
@@ -112,6 +113,43 @@ export interface SpotFixDeps {
   /** Every open project, used only to make same named projects distinct in the refusal. */
   projects?: () => string[]
   emit: (fix: SpotFix) => void
+}
+
+interface ProjectKey {
+  path: string
+  key: string
+}
+
+/** Open projects keyed canonically, keeping the first spelling the app already uses for each one. */
+function projectKeys(paths: string[]): ProjectKey[] {
+  const seen = new Set<string>()
+  const out: ProjectKey[] = []
+  for (const path of paths) {
+    const key = canonical(path)
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ path, key })
+  }
+  return out
+}
+
+/**
+ * The project whose files a server in `serverCwd` shows. The deepest open project holding the folder wins,
+ * but a git boundary inside it means the folder is a project of its own. Outside the open projects, git
+ * decides whether the folder belongs to one of them or to a repository of its own.
+ */
+async function serverProject(serverCwd: string, openProjects: ProjectKey[]): Promise<ProjectKey> {
+  const holding = openProjects.filter((project) => within(project.path, serverCwd)).sort((a, b) => b.key.length - a.key.length)
+  for (const project of holding) {
+    if (canonical(await projectOf(serverCwd, project.path)) === project.key || !(await inWorkTree(serverCwd))) return project
+  }
+  for (const project of openProjects) {
+    if (canonical(await projectOf(serverCwd, project.path)) === project.key) return project
+  }
+  const top = await repoTop(serverCwd)
+  const key = canonical(top)
+  const known = openProjects.find((project) => project.key === key)
+  return known ?? { path: top, key }
 }
 
 const PNG_PREFIX = 'data:image/png;base64,'
@@ -330,11 +368,17 @@ export class SpotFixEngine {
     }
     const cwd = resolve(this.deps.root())
     const serving = (await this.deps.servingPanes?.(url)) ?? []
-    const wrong = serving.filter((pane) => (pane.serverCwd ? !within(cwd, pane.serverCwd) : canonical(pane.project ?? pane.cwd) !== canonical(cwd)))
+    const openProjects = projectKeys([cwd, ...(this.deps.projects?.() ?? []), ...serving.map((pane) => pane.project ?? pane.cwd)])
+    const wrong: { pane: ServingPane; owner: ProjectKey }[] = []
+    for (const pane of serving) {
+      const owner = pane.serverCwd
+        ? await serverProject(pane.serverCwd, openProjects)
+        : openProjects.find((project) => project.key === canonical(pane.project ?? pane.cwd)) ?? { path: pane.project ?? pane.cwd, key: canonical(pane.project ?? pane.cwd) }
+      if (owner.key !== canonical(cwd)) wrong.push({ pane, owner })
+    }
     if (wrong.length > 0) {
-      const target = wrong[0]!.serverCwd ?? wrong[0]!.project ?? wrong[0]!.cwd
-      const names = [...new Set([...(this.deps.projects?.() ?? []), cwd, ...serving.map((pane) => pane.serverCwd ?? pane.project ?? pane.cwd)])]
-      throw new Error(`This page is served by a pane in ${projectLabel(target, names)}, so a Spot fix would have to change that project.`)
+      const names = openProjects.map((project) => project.path)
+      throw new Error(`This page is served by a pane in ${projectLabel(wrong[0]!.owner.path, names)}, so a Spot fix would have to change that project.`)
     }
     if (this.activeFor(cwd)) {
       throw new Error('A Spot fix is already running for this project folder.')

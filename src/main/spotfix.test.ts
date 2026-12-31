@@ -434,6 +434,67 @@ describe('SpotFixEngine.start refusals', () => {
     expect(calls).toHaveLength(0)
   })
 
+  it('refuses a server in a repository nested inside the open project', async () => {
+    let openProject = ''
+    let inner = ''
+    const { engine, project } = makeHarness({ servingPanes: async () => [{ ...servingPane(openProject), serverCwd: inner }] })
+    openProject = project
+    inner = join(project, 'inner-project')
+    mkdirSync(inner)
+    git(['init', '-b', 'main'], inner)
+    writeFileSync(join(inner, 'index.html'), 'inner\n')
+    git(['add', '.'], inner)
+    git([...IDENTITY, 'commit', '-m', 'inner'], inner)
+    await expectReject(engine.start(request()), 'This page is served by a pane in inner-project, so a Spot fix would have to change that project.')
+  })
+
+  it('names the other project rather than a subfolder of it', async () => {
+    const other = makeProject({ 'app.txt': 'other\n' })
+    const subfolder = join(other, 'apps', 'web')
+    mkdirSync(subfolder, { recursive: true })
+    let openProject = ''
+    const { engine, project } = makeHarness({ servingPanes: async () => [{ ...servingPane(openProject), serverCwd: subfolder }] })
+    openProject = project
+    const name = other.split('/').pop()
+    await expectReject(engine.start(request()), `This page is served by a pane in ${name}, so a Spot fix would have to change that project.`)
+  })
+
+  it('uses the spelling of the open project when the system reports the real path', async () => {
+    if (process.platform !== 'darwin') return
+    const other = makeProject({ 'app.txt': 'other\n' })
+    const realOther = other.replace(/^\/var\//, '/private/var/')
+    if (realOther === other || !existsSync(realOther)) return
+    let openProject = ''
+    const { engine, project } = makeHarness({ servingPanes: async () => [{ ...servingPane(openProject), serverCwd: realOther }], projects: () => [other] })
+    openProject = project
+    const name = other.split('/').pop()
+    await expectReject(engine.start(request()), `This page is served by a pane in ${name}, so a Spot fix would have to change that project.`)
+  })
+
+  it('lets a server in a worktree of the open project start', async () => {
+    let openProject = ''
+    let worktree = ''
+    const { engine, project } = makeHarness({ servingPanes: async () => [{ ...servingPane(openProject), serverCwd: worktree }] })
+    openProject = project
+    worktree = join(project, '..', `${project.split('/').pop()}-wt`)
+    git(['worktree', 'add', '-q', '-b', 'spot-worktree', worktree], project)
+    const started = await engine.start(request())
+    expect(started.status).toBe('running')
+    engine.stop(started.id)
+    await settle(engine, started.id)
+  })
+
+  it('names the project of another project worktree rather than the worktree folder', async () => {
+    const other = makeProject({ 'app.txt': 'other\n' })
+    const worktree = join(other, '..', `${other.split('/').pop()}-wt`)
+    git(['worktree', 'add', '-q', '-b', 'other-spot-worktree', worktree], other)
+    let openProject = ''
+    const { engine, project } = makeHarness({ servingPanes: async () => [{ ...servingPane(openProject), serverCwd: worktree }], projects: () => [other] })
+    openProject = project
+    const name = other.split('/').pop()
+    await expectReject(engine.start(request()), `This page is served by a pane in ${name}, so a Spot fix would have to change that project.`)
+  })
+
   it('lets a server in a folder inside the open project start', async () => {
     let inside = ''
     const { engine, project } = makeHarness({ servingPanes: async () => [{ ...servingPane(inside), serverCwd: inside }] })
