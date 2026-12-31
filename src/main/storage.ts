@@ -527,20 +527,21 @@ async function reallyIgnoredSet(real: string, paths: string[], deadline: number)
   for (let at = 0; at < paths.length; at += IGNORED_CHECK_BATCH) {
     const batch = paths.slice(at, at + IGNORED_CHECK_BATCH)
     if (batch.length === 0) continue
-    // Every character in the name is literal. `./` keeps a leading colon away from pathspec magic,
-    // and backslashes quote the glob characters. Git answers with this same spelling, so it maps back
-    // to the exact name here.
-    const spelled = batch.map((path) => `./${path.replace(/[\\*?\[]/g, '\\$&')}`)
-    const check = await runGit(['check-ignore', '-z', '--no-index', '--stdin'], real, `${spelled.join('\0')}\0`, ignoredBudgetLeft(deadline))
-    if (check.failed) {
-      if (check.exitCode === 1) continue
+    // check-ignore reads names, not globs. Only protect a leading colon from pathspec magic.
+    // Ask for non-matches too: a parent printed by ls-files may itself be visible, but a
+    // missing answer must never be taken to mean that a file is safe to discard.
+    const spelled = batch.map((path) => `./${path}`)
+    const check = await runGit(['check-ignore', '-z', '--no-index', '--verbose', '--non-matching', '--stdin'], real, `${spelled.join('\0')}\0`, ignoredBudgetLeft(deadline))
+    if (check.failed && check.exitCode !== 1) {
       throw new Error(`git could not check an ignore rule${firstLine(check.stderr) ? ` (${firstLine(check.stderr)})` : ''}`)
     }
-    const asked = new Map(batch.map((path, index) => [spelled[index]!, path]))
-    for (const answer of splitZ(check.stdout)) {
-      const path = asked.get(answer)
-      if (path === undefined) throw new Error('git gave an ignore answer Regatta could not read')
-      out.add(path)
+    // Each answer is source, line, pattern, pathname. Non-matches have three empty fields.
+    const fields = check.stdout.split('\0')
+    if (fields.pop() !== '' || fields.length !== batch.length * 4) throw new Error('git did not answer for every ignored name')
+    for (let i = 0; i < batch.length; i++) {
+      if (fields[i * 4 + 3] !== spelled[i]) throw new Error('git gave an ignore answer for another name')
+      const pattern = fields[i * 4 + 2]!
+      if (pattern && !pattern.startsWith('!')) out.add(batch[i]!)
     }
   }
   return out

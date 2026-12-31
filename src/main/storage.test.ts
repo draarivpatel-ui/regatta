@@ -718,6 +718,36 @@ describe('scanStorage worktree state', () => {
     }
   }, 30000)
 
+  it('lists exact ignored names and keeps them when they appear after selection', async () => {
+    const worktreesDir = temp('regatta-literal-')
+    const d = deps({ worktreesDir })
+    const repo = makeRepo('app/\\[id\\]/local.json\ndraft[[]1].json\nnotes?.txt\nwith space\nback\\\\slash\n')
+    const names = ['app/[id]/local.json', 'draft[1].json', 'notes?.txt', 'notes*.txt', 'with space', 'back\\slash']
+    const lanes = names.map((_, i) => addWorktree(repo, worktreesDir, 'proj', 'lane' + i))
+    const before = await scanStorage(d)
+    for (const [i, name] of names.entries()) {
+      const lane = lanes[i]!
+      mkdirSync(join(lane, 'app', '[id]'), { recursive: true })
+      writeFileSync(join(lane, name), 'local work')
+      expect(sh(['check-ignore', '-z', '--stdin'], lane, name + '\0')).toBe(name + '\0')
+    }
+    const after = await removeWorktrees(d, lanes, {}, Object.fromEntries(before.leftovers.map((l) => [l.path, l.state])))
+    expect(after.moved).toEqual([])
+    expect(after.leftovers.map((l) => l.ignoredFiles)).toEqual(names.map((name) => [name]))
+  }, 60000)
+
+  it('keeps an ignored file when git gives no answer for its name', async () => {
+    const worktreesDir = temp('regatta-no-answer-')
+    const lane = addWorktree(makeRepo(), worktreesDir, 'proj', 'quiet')
+    writeFileSync(join(lane, 'draft.log'), 'notes')
+    const shim = wrapGit('if [ "$sub" = check-ignore ]; then exit 1; fi')
+    try {
+      expect(rowOf(await scanStorage(deps({ worktreesDir })), 'quiet')).toMatchObject({ state: 'unknown', removable: false })
+    } finally {
+      shim.stop()
+    }
+  }, 30000)
+
   it('keeps control characters exact in ignored names', async () => {
     const repo = makeRepo()
     const worktreesDir = temp('regatta-storage-state-control-name-')
