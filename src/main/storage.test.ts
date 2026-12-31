@@ -515,6 +515,81 @@ describe('scanStorage worktree state', () => {
     expect(rowOf(await scanStorage(deps({ worktreesDir })), 'with-modules').state).toBe('merged')
   }, 60000)
 
+  it('sees work that git status leaves out by itself, and an unfinished git operation', async () => {
+    const repo = makeRepo()
+    writeFileSync(join(repo, 'caf\u00e9.txt'), 'first\n')
+    writeFileSync(join(repo, 'plain.txt'), 'first\n')
+    sh(['add', '.'], repo)
+    sh([...IDENTITY, 'commit', '-m', 'two files'], repo)
+    const worktreesDir = temp('regatta-storage-state-hidden-')
+    const lane = (name: string): string => addWorktree(repo, worktreesDir, 'proj', name)
+    const edited = 'edited!\n'
+    for (const flag of ['skip-worktree', 'assume-unchanged']) {
+      const path = lane(flag)
+      sh(['update-index', `--${flag}`, 'plain.txt'], path)
+      writeFileSync(join(path, 'plain.txt'), edited)
+      sh(['update-index', `--${flag}`, 'plain.txt'], lane(`${flag}-same`))
+    }
+    const accent = lane('accent')
+    sh(['update-index', '--skip-worktree', 'caf\u00e9.txt'], accent)
+    writeFileSync(join(accent, 'caf\u00e9.txt'), edited)
+    const gone = lane('flagged-gone')
+    sh(['update-index', '--skip-worktree', 'plain.txt'], gone)
+    rmSync(join(gone, 'plain.txt'))
+    const bisect = lane('bisect')
+    sh(['bisect', 'start'], bisect)
+    const merge = lane('merge')
+    sh(['branch', 'side', 'HEAD~1'], repo)
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'main goes on'], repo)
+    const side = sh([...IDENTITY, 'commit-tree', '-p', 'side', '-m', 'side', 'side^{tree}'], repo).trim()
+    sh([...IDENTITY, 'merge', '-s', 'ours', '--no-commit', '--no-ff', side], merge)
+
+    const report = await scanStorage(deps({ worktreesDir }))
+    const states = Object.fromEntries(report.leftovers.map((row) => [basename(row.path), row.state]))
+    expect(states).toEqual({
+      'skip-worktree': 'unsaved',
+      'skip-worktree-same': 'merged',
+      'assume-unchanged': 'unsaved',
+      'assume-unchanged-same': 'merged',
+      accent: 'unsaved',
+      'flagged-gone': 'merged',
+      bisect: 'unsaved',
+      merge: 'unsaved'
+    })
+  }, 60000)
+
+  it('sees new files when git is told not to show untracked ones', async () => {
+    const repo = makeRepo()
+    sh(['config', 'status.showUntrackedFiles', 'no'], repo)
+    const worktreesDir = temp('regatta-storage-state-show-untracked-')
+    writeFileSync(join(addWorktree(repo, worktreesDir, 'proj', 'new-file'), 'notes.txt'), 'only here\n')
+
+    expect(rowOf(await scanStorage(deps({ worktreesDir })), 'new-file').state).toBe('unsaved')
+  }, 30000)
+
+  it.skipIf(process.getuid?.() === 0)('keeps the state unknown when git cannot look into a folder', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-state-closed-')
+    const closed = join(addWorktree(repo, worktreesDir, 'proj', 'closed'), 'closed')
+    mkdirSync(closed)
+    writeFileSync(join(closed, 'notes.txt'), 'only here\n')
+    chmodSync(closed, 0o000)
+    try {
+      expect(rowOf(await scanStorage(deps({ worktreesDir })), 'closed')).toMatchObject({ state: 'unknown', removable: false })
+    } finally {
+      chmodSync(closed, 0o755)
+    }
+  }, 30000)
+
+  it('does not take another name for the same branch as a second holder of its commits', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-state-alias-')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], addWorktree(repo, worktreesDir, 'proj', 'aliased'))
+    sh(['symbolic-ref', 'refs/heads/alias', 'refs/heads/regatta/aliased'], repo)
+
+    expect(rowOf(await scanStorage(deps({ worktreesDir })), 'aliased').state).toBe('unpublished')
+  }, 30000)
+
   it('does not count ignored node_modules folders at any depth as work', async () => {
     const repo = makeRepo('node_modules/\n')
     const worktreesDir = temp('regatta-storage-state-any-modules-')

@@ -8,7 +8,7 @@ import type { Dir } from 'node:fs'
 import { lstat, opendir, readdir, readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type { EmptyTrashResult, LeftoverWorktree, LeftoverWorktreeState, LicenseNotice, StorageItem, StorageMeasurement, StorageReport } from '../shared/types'
-import { COULD_NOT_CHECK, TRASH_DIR_NAME, TRASH_LOCK_REASON, countCommitsOnlyOnBranch, emptyTrash, inUseInside, listTrash, mapLimit, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity } from './heats/git-ops'
+import { COULD_NOT_CHECK, TRASH_DIR_NAME, TRASH_LOCK_REASON, countCommitsOnlyOnBranch, emptyTrash, inUseInside, listTrash, mapLimit, operationInProgress, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity } from './heats/git-ops'
 import { withRepoLock } from './heats/repo-lock'
 import { withoutRepoRouting } from './env'
 
@@ -249,7 +249,9 @@ async function gitCommandParts(cwd: string): Promise<GitCommandParts> {
     ...withoutRepoRouting({ ...process.env }),
     GIT_NO_REPLACE_OBJECTS: '1',
     GIT_NO_LAZY_FETCH: '1',
-    GIT_ALLOW_PROTOCOL: ''
+    GIT_ALLOW_PROTOCOL: '',
+    // One of git's warnings is read below, so git must not translate it.
+    LC_ALL: 'C'
   }
   return { settings: await sandboxGitArgs(cwd, env), env }
 }
@@ -511,23 +513,38 @@ function ignoredBudgetLeft(deadline: number): number {
   return left
 }
 
+interface IndexNotes {
+  /** Paths the index holds as submodules (mode 160000). */
+  submodules: string[]
+  /** Per folder, the object id of each file marked skip-worktree or assume-unchanged: git status never says that one changed. */
+  unwatched: Map<string, Map<string, string>>
+}
+
 /**
- * Paths the index holds as submodules (mode 160000), streamed so a huge index never fills runGit's
+ * What git status cannot answer about the index, streamed so a huge index never fills runGit's
  * output buffer. Only the index is read here: no submodule configuration, hook or command is run.
  */
-async function submoduleIndexPaths(real: string): Promise<string[]> {
-  const paths: string[] = []
+async function indexNotes(real: string): Promise<IndexNotes> {
+  const notes: IndexNotes = { submodules: [], unwatched: new Map() }
   try {
-    await streamGitZ(['ls-files', '-z', '--stage'], real, GIT_TIMEOUT_MS, (row) => {
+    await streamGitZ(['ls-files', '-z', '--stage', '-v'], real, GIT_TIMEOUT_MS, (row) => {
       const tab = row.indexOf('\t')
-      if (tab === -1) throw new Error('git gave an index line Regatta could not read')
-      if (row.slice(0, tab).split(' ')[0] === '160000') paths.push(row.slice(tab + 1))
+      const [tag, mode, oid] = row.slice(0, tab).split(' ')
+      if (tab === -1 || !tag || !oid) throw new Error('git gave an index line Regatta could not read')
+      const path = row.slice(tab + 1)
+      if (mode === '160000') notes.submodules.push(path)
+      // -v: S is skip-worktree, a small letter is assume-unchanged.
+      else if (tag === 'S' || tag !== tag.toUpperCase()) {
+        const folder = dirname(path)
+        if (!notes.unwatched.has(folder)) notes.unwatched.set(folder, new Map())
+        notes.unwatched.get(folder)!.set(path, oid)
+      }
     })
   } catch (err) {
     const said = err instanceof Error ? firstLine(err.message) : ''
     throw new Error(`git could not list the index${said ? ` (${said})` : ''}`)
   }
-  return paths
+  return notes
 }
 
 /** True when a submodule path holds a checkout, or when that cannot be told (the safe answer). */
@@ -550,11 +567,38 @@ async function submoduleCheckoutPresent(real: string, path: string): Promise<boo
 }
 
 /** True when the lane's index holds a submodule with a checkout whose inside git status cannot see. */
-async function hasCheckedOutSubmodule(real: string): Promise<boolean> {
-  for (const path of await submoduleIndexPaths(real)) {
+async function hasCheckedOutSubmodule(real: string, submodules: string[]): Promise<boolean> {
+  for (const path of submodules) {
     if (await submoduleCheckoutPresent(real, path)) return true
   }
   return false
+}
+
+/**
+ * True when a file git status was told not to watch is there with other content than the index has. Each
+ * folder is read once, so a sparse checkout, whose marked files are not on disk, costs no look per file.
+ */
+async function unwatchedFileChanged(real: string, unwatched: IndexNotes['unwatched']): Promise<boolean> {
+  // The disk may spell a name with other capitals or accents than the index; the content decides below.
+  const spelling = (name: string): string => name.normalize('NFC').toLowerCase()
+  const here: [path: string, oid: string][] = []
+  for (const [folder, files] of unwatched) {
+    let onDisk: Set<string>
+    try {
+      onDisk = new Set((await readdir(join(real, folder))).map(spelling))
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (code === 'ENOENT' || code === 'ENOTDIR') continue
+      throw err
+    }
+    for (const file of files) if (onDisk.has(spelling(basename(file[0])))) here.push(file)
+  }
+  if (here.length === 0) return false
+  // hash-object reads one name a line and unquotes one that starts with a quote; such a name counts as changed.
+  if (here.some(([path]) => path.includes('\n') || path.startsWith('"'))) return true
+  const hashed = await runGit(['hash-object', '--stdin-paths'], real, `${here.map(([path]) => path).join('\n')}\n`)
+  if (hashed.failed) throw new Error('git could not read a file it was told not to watch')
+  return hashed.stdout !== `${here.map(([, oid]) => oid).join('\n')}\n`
 }
 
 /** True when the index holds a file in this folder, so it is not only a derived dependency copy. */
@@ -645,21 +689,25 @@ function combinedState(unsaved: boolean, unpublished: boolean, ignored: boolean)
 }
 
 /**
- * Says whether the lane has unsaved files, commits no other local branch, remote-tracking branch or
+ * Says whether the lane has unsaved files or an unfinished git operation, commits no other local branch, remote-tracking branch or
  * tag has, ignored files, a combination, or neither. Refs under refs/regatta/discarded are deliberately
  * not counted by countCommitsOnlyOnBranch: commits parked there when another lane was emptied do not
  * make work new. Any failed git answer throws, and the caller keeps the worktree as unknown.
  */
 async function leftoverState(real: string, repo: string, branch: string | null): Promise<WorktreeStateAnswer> {
-  if (await hasCheckedOutSubmodule(real)) return { state: 'unknown', ignoredFiles: [] }
-  const status = await runGit(['--no-optional-locks', '-c', 'submodule.recurse=false', 'status', '--porcelain=v1', '-z'], real)
+  const notes = await indexNotes(real)
+  if (await hasCheckedOutSubmodule(real, notes.submodules)) return { state: 'unknown', ignoredFiles: [] }
+  const status = await runGit(['--no-optional-locks', '-c', 'submodule.recurse=false', 'status', '--porcelain=v1', '--untracked-files=normal', '-z'], real)
   if (status.failed) throw new Error(`git status could not answer${firstLine(status.stderr) ? ` (${firstLine(status.stderr)})` : ''}`)
+  // git skips a folder it cannot open with only a warning, and then everything looks clean.
+  if (status.stderr.includes('could not open directory')) throw new Error('git could not look into every folder')
+  const unsaved = statusShowsWork(status.stdout) || (await operationInProgress(real)) !== null || (await unwatchedFileChanged(real, notes.unwatched))
   const ignoredFiles = await ignoredWorkFiles(real)
   const tipOut = await runGit(['rev-parse', '--verify', '--quiet', 'HEAD'], real)
   const tip = tipOut.failed ? '' : stripGitNewline(tipOut.stdout)
   if (!tip) throw new Error('git could not tell which commit it is on')
   const unpublished = (await countCommitsOnlyOnBranch(repo, branch ?? '', tip)) > 0
-  return { state: combinedState(statusShowsWork(status.stdout), unpublished, ignoredFiles.length > 0), ignoredFiles }
+  return { state: combinedState(unsaved, unpublished, ignoredFiles.length > 0), ignoredFiles }
 }
 
 // What is in use.

@@ -81,7 +81,10 @@ what the user chose after being shown it; that is the user's own action, like em
      scan cancels the older measurement. Git's work state is shown in plain words (merged or nothing new,
      unsaved changes, commits no other branch, remote-tracking branch or tag has, files git ignores, or a
      combination). A lane whose index holds a checked-out submodule is unknown: git does not look inside it,
-     so Regatta never guesses that it is merged. The index is read one entry at a time, so the listing of a very
+     so Regatta never guesses that it is merged. New files count whatever `status.showUntrackedFiles`
+     says, a file marked skip-worktree or assume-unchanged is compared with the index by content, an unfinished
+     merge, rebase, cherry-pick, revert or bisect counts as unsaved, and a folder git cannot open makes the lane
+     unknown. The index is read one entry at a time, so the listing of a very
      large project does not fill a fixed output buffer. An ignored real folder named node_modules at any depth
      counts as derived dependency content only when git tracks nothing in it and it is not a link; other ignored
      files keep their own state and up to two names are shown. The ignored scan stops as soon as two such names

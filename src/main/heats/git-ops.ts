@@ -882,7 +882,8 @@ async function otherRefContaining(root: string, ref: string, tip: string): Promi
 export async function countCommitsOnlyOnBranch(root: string, name: string, tip?: string): Promise<number> {
   const ref = `refs/heads/${name}`
   const start = tip ?? (await git(['rev-parse', '--verify', '--quiet', ref], root)).trim()
-  const { stdout, stderr } = await gitFull(['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes', 'refs/tags'], root)
+  // A symbolic ref is only another name (perhaps for this very branch), so its line stays empty.
+  const { stdout, stderr } = await gitFull(['for-each-ref', '--format=%(if)%(symref)%(then)%(else)%(refname)%(end)', 'refs/heads', 'refs/remotes', 'refs/tags'], root)
   if (stderr.trim()) throw new Error(stderr.trim())
   const negative = stdout.split('\n').filter((line) => line.length > 0 && line !== ref)
   const input = [start, ...negative.map((other) => `^${other}`)].join('\n') + '\n'
