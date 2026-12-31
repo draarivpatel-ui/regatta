@@ -230,6 +230,32 @@ const OPENCODE_FORM_SINGLE = `  What is the name?
 
 const OPENCODE_KEYS = 'ctrl+f fullscreen  ⇆ select  enter confirm'
 
+/** The permission footer of OpenCode 2.7.0, laid out as its SessionQuestion source lays it out. */
+const opencode270PermissionRows = (width: number): string[] => {
+  const side = width > 120 ? width - 42 : null
+  const main = side ?? width
+  const keys = 'ctrl+f fullscreen  ⇆ select  enter confirm'
+  const choices = '  ┃   Allow once   Always allow   Reject'
+  const footer = main < 80
+    ? `  ┃  ${keys}`
+    : `${choices}${' '.repeat(Math.max(2, main - choices.length - keys.length))}${keys}`
+  const rows = [
+    '  ┃',
+    '  ┃  △ Permission required',
+    '  ┃',
+    '  ┃  - rg parser',
+    '  ┃',
+    '  ┃',
+    footer.slice(0, main).trimEnd(),
+    '  ┃'
+  ]
+  if (side === null) return rows
+  return rows.map((row, i) => {
+    const text = i === rows.length - 1 ? '/tmp/opencode/packages/tui:main' : ''
+    return text ? row.padEnd(side) + text : row
+  })
+}
+
 /** The permission row as OpenCode's space-between footer lays it out. */
 const opencodePermissionRow = (width: number, docked: boolean): string => {
   const choices = '  ┃   Allow once   Reject'
@@ -345,6 +371,13 @@ describe('open dialogs', () => {
   it.each([80, 100, 120])('reads an OpenCode permission without a sidebar at %s columns', (width) => {
     expect(read('opencode', opencodePermissionRows(width, false).join('\n'))).toBe('waiting')
   })
+
+  it.each(Array.from({ length: 121 }, (_row, i) => i + 40))(
+    'reads an OpenCode 2.7.0 permission at %s columns',
+    (width) => {
+      expect(read('opencode', opencode270PermissionRows(width).join('\n'))).toBe('waiting')
+    }
+  )
 
   it('does not take eight blanks in an OpenCode answer for the sidebar', () => {
     const screen = [
@@ -475,6 +508,8 @@ describe('answers about dialogs', () => {
     ['qwen', '  ⠏ Waiting for user comments'],
     ['opencode', 'Allow once  Always allow  Reject are the three actions.'],
     ['opencode', 'Press enter confirm or esc dismiss in the form.'],
+    ['opencode', '  ┃  output ctrl+f fullscreen  ⇆ select  enter con'],
+    ['opencode', `  ┃  ctrl+f fullscreen  ⇆ select  enter con\n${OPENCODE_INPUT}`],
     // The input box of OpenCode stands below an answer that shows a question, with and without its last row, or half drawn.
     ['opencode', `${OPENCODE_CAPTURED}\n${OPENCODE_INPUT}`],
     ['opencode', `${OPENCODE_CAPTURED}\n  ┃`],
