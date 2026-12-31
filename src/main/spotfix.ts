@@ -14,11 +14,12 @@ import type { CheckpointStep, LeftOutFiles, RollbackResult, StepFile } from '../
 import type { CheckResult, CheckSpec } from '../shared/heats'
 import { isLocalUrl, SPOTFIX_AGENTS } from '../shared/spotfix'
 import type { SpotFix, SpotFixCheck, SpotFixRequest, SpotFixRound, SpotFixStatus } from '../shared/spotfix'
-import type { AgentKind, DetectedAgent, SessionInfo } from '../shared/types'
+import type { AgentKind, DetectedAgent } from '../shared/types'
 import { projectLabel } from '../shared/projects'
 import { writeFileAtomic } from './atomic'
 import type { RunHandle, RunOptions, RunResult } from './heats/runner'
-import { canonical, related } from './paths'
+import type { ServingPane } from './ports'
+import { canonical, related, within } from './paths'
 
 /**
  * Extra arguments per agent that keep it from running commands. Restricted mode removes every Claude Code
@@ -107,7 +108,7 @@ export interface SpotFixDeps {
   /** Names of panes or runs already working in that folder; the coordinator wires it in index.ts. */
   othersWorking?: (cwd: string) => string[]
   /** Live panes whose process tree serves this page's port, when the system can say. */
-  servingPanes?: (url: string) => Promise<SessionInfo[]>
+  servingPanes?: (url: string) => Promise<ServingPane[]>
   /** Every open project, used only to make same named projects distinct in the refusal. */
   projects?: () => string[]
   emit: (fix: SpotFix) => void
@@ -329,10 +330,10 @@ export class SpotFixEngine {
     }
     const cwd = resolve(this.deps.root())
     const serving = (await this.deps.servingPanes?.(url)) ?? []
-    const wrong = serving.filter((pane) => canonical(pane.project ?? pane.cwd) !== canonical(cwd))
+    const wrong = serving.filter((pane) => (pane.serverCwd ? !within(cwd, pane.serverCwd) : canonical(pane.project ?? pane.cwd) !== canonical(cwd)))
     if (wrong.length > 0) {
-      const target = wrong[0]!.project ?? wrong[0]!.cwd
-      const names = [...new Set([...(this.deps.projects?.() ?? []), cwd, ...serving.map((pane) => pane.project ?? pane.cwd)])]
+      const target = wrong[0]!.serverCwd ?? wrong[0]!.project ?? wrong[0]!.cwd
+      const names = [...new Set([...(this.deps.projects?.() ?? []), cwd, ...serving.map((pane) => pane.serverCwd ?? pane.project ?? pane.cwd)])]
       throw new Error(`This page is served by a pane in ${projectLabel(target, names)}, so a Spot fix would have to change that project.`)
     }
     if (this.activeFor(cwd)) {

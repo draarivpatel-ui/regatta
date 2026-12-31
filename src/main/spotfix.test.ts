@@ -15,6 +15,7 @@ import { Checkpoints } from './checkpoints'
 import { SPOTFIX_ARGS, SpotFixEngine, buildPrompt } from './spotfix'
 import type { SpotFixDeps } from './spotfix'
 import type { RunHandle, RunOptions, RunResult } from './heats/runner'
+import type { ServingPane } from './ports'
 
 const IDENTITY = ['-c', 'user.name=Regatta Test', '-c', 'user.email=test@regatta.local', '-c', 'commit.gpgsign=false']
 
@@ -121,7 +122,7 @@ interface HarnessOptions {
     opts?: { signal?: AbortSignal }
   ) => Promise<CheckResult[]>
   othersWorking?: (cwd: string) => string[]
-  servingPanes?: (url: string) => Promise<SessionInfo[]>
+  servingPanes?: (url: string) => Promise<ServingPane[]>
   projects?: () => string[]
   /** Replaces the stub runner entirely (a test can make it throw or hang). */
   run?: (opts: RunOptions) => RunHandle
@@ -416,6 +417,32 @@ describe('SpotFixEngine.start refusals', () => {
       message = err instanceof Error ? err.message : String(err)
     }
     expect(message).toBe('This page is served by a pane in plain/inner-project, so a Spot fix would have to change that project.')
+  })
+
+  it('refuses when the server process runs outside the project even though its pane belongs to it', async () => {
+    const otherProject = temp('regatta-spot-server-outside-')
+    let openProject = ''
+    const { engine, project, calls } = makeHarness({ servingPanes: async () => [{ ...servingPane(openProject), serverCwd: otherProject }] })
+    openProject = project
+    let message = ''
+    try {
+      await engine.start(request())
+    } catch (err) {
+      message = err instanceof Error ? err.message : String(err)
+    }
+    expect(message).toBe(`This page is served by a pane in ${otherProject.split('/').pop()}, so a Spot fix would have to change that project.`)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('lets a server in a folder inside the open project start', async () => {
+    let inside = ''
+    const { engine, project } = makeHarness({ servingPanes: async () => [{ ...servingPane(inside), serverCwd: inside }] })
+    inside = join(project, 'web')
+    mkdirSync(inside)
+    const started = await engine.start(request())
+    expect(started.status).toBe('running')
+    engine.stop(started.id)
+    await settle(engine, started.id)
   })
 
   it('lets a page served by a pane of the open project start', async () => {

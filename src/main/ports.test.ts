@@ -24,10 +24,11 @@ function pane(pid: number, project: string, cwd = project): SessionInfo {
   }
 }
 
-function probe(listeners: number[], pairs: [number, number][]): PortProbe {
+function probe(listeners: number[], pairs: [number, number][], cwds: Record<number, string> = {}): PortProbe {
   return {
     listeners: async () => listeners,
-    parents: async () => new Map(pairs)
+    parents: async () => new Map(pairs),
+    cwd: async (pid) => cwds[pid] ?? null
   }
 }
 
@@ -45,6 +46,13 @@ it('finds the pane whose descendant serves the port', async () => {
   expect(found.map((x) => x.id)).toEqual([server.id])
 })
 
+it('keeps the working folder of the listener process with the owning pane', async () => {
+  const server = pane(100, '/projects/open')
+  const found = await panesServingUrl('http://127.0.0.1:5173/', [server], probe([431], [[431, 100]], { 431: '/projects/other' }))
+  expect(found[0]?.id).toBe(server.id)
+  expect(found[0]?.serverCwd).toBe('/projects/other')
+})
+
 it('returns no pane when the server is outside Regatta or detached from it', async () => {
   const open = pane(100, '/projects/open')
   expect(await panesServingUrl('http://127.0.0.1:5173/', [open], probe([431], [[431, 1]]))).toEqual([])
@@ -53,7 +61,8 @@ it('returns no pane when the server is outside Regatta or detached from it', asy
 
 it('does not follow the pid of a pane whose process already exited', async () => {
   const dead = { ...pane(100, '/projects/open'), exitCode: 0 }
-  expect(await panesServingUrl('http://127.0.0.1:5173/', [dead], probe([100], [[100, 1]]))).toEqual([])
+  const stopped = { ...pane(101, '/projects/open'), status: { ...pane(101, '/projects/open').status, state: 'done' as const } }
+  expect(await panesServingUrl('http://127.0.0.1:5173/', [dead, stopped], probe([100, 101], [[100, 1], [101, 1]]))).toEqual([])
 })
 
 it('returns every pane when a port has listeners in several panes', async () => {

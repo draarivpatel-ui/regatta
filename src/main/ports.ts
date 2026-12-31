@@ -8,12 +8,19 @@ export interface PortProbe {
   listeners(port: number): Promise<number[]>
   /** The process table as pid to parent pid. */
   parents(): Promise<Map<number, number>>
+  /** The working folder of one listener process, when it can be read. */
+  cwd?(pid: number): Promise<string | null>
+}
+
+export interface ServingPane extends SessionInfo {
+  /** The folder the listener process itself is running in, when the system could read it. */
+  serverCwd?: string
 }
 
 function run(file: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(file, args, { encoding: 'utf8', timeout: 2500, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
-      if (err) reject(err)
+      if (err && stdout === '') reject(err)
       else resolve(stdout)
     })
   })
@@ -39,6 +46,16 @@ async function systemListeners(port: number): Promise<number[]> {
   return [...new Set(out.split('\n').filter((line) => /^p\d+$/.test(line)).map((line) => Number(line.slice(1))))]
 }
 
+async function systemCwd(pid: number): Promise<string | null> {
+  try {
+    const out = await run('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'])
+    const line = out.split('\n').find((x) => x.startsWith('n/'))
+    return line ? line.slice(1) : null
+  } catch {
+    return null
+  }
+}
+
 async function systemParents(): Promise<Map<number, number>> {
   const out = await run('ps', ['-axo', 'pid=,ppid='])
   const parents = new Map<number, number>()
@@ -49,13 +66,13 @@ async function systemParents(): Promise<Map<number, number>> {
   return parents
 }
 
-const systemProbe: PortProbe = { listeners: systemListeners, parents: systemParents }
+const systemProbe: PortProbe = { listeners: systemListeners, parents: systemParents, cwd: systemCwd }
 
 /**
  * The live panes whose own process or one of its descendants listens on this URL's port. Anything else
  * is unknown: a server that was detached, started outside Regatta, or whose process table cannot be read.
  */
-export async function panesServingUrl(raw: string, sessions: SessionInfo[], probe: PortProbe = systemProbe): Promise<SessionInfo[]> {
+export async function panesServingUrl(raw: string, sessions: SessionInfo[], probe: PortProbe = systemProbe): Promise<ServingPane[]> {
   const port = localUrlPort(raw)
   if (port === null) return []
   let pids: number[]
@@ -70,9 +87,9 @@ export async function panesServingUrl(raw: string, sessions: SessionInfo[], prob
 
   const byPid = new Map<number, SessionInfo>()
   for (const session of sessions) {
-    if (typeof session.pid === 'number' && session.exitCode === null) byPid.set(session.pid, session)
+    if (typeof session.pid === 'number' && session.exitCode === null && session.status.state !== 'done' && session.status.state !== 'failed') byPid.set(session.pid, session)
   }
-  const found = new Map<string, SessionInfo>()
+  const found = new Map<string, ServingPane>()
   for (const first of pids) {
     const seen = new Set<number>()
     let pid: number | undefined = first
@@ -80,7 +97,8 @@ export async function panesServingUrl(raw: string, sessions: SessionInfo[], prob
       seen.add(pid)
       const session = byPid.get(pid)
       if (session) {
-        found.set(session.id, session)
+        const serverCwd = probe.cwd ? await probe.cwd(first).catch(() => null) : null
+        found.set(session.id, serverCwd ? { ...session, serverCwd } : session)
         break
       }
       pid = parents.get(pid)
