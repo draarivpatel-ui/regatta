@@ -149,7 +149,7 @@ export default async function twoProjects() {
       t.check('the pane reports the nested project', isolated.project === inner, String(isolated.project))
       t.check('the pane runs in a worktree', typeof isolated.cwd === 'string' && isolated.cwd !== inner && isolated.cwd.includes('worktrees'), String(isolated.cwd))
       t.check('the original repository stays on the branch both repositories share', git(['branch', '--show-current'], inner).trim() === 'shared-branch')
-      t.check("the worktree branch is Regatta's own", typeof isolated.branch === 'string' && isolated.branch.startsWith('regatta/fake-'), String(isolated.branch))
+      t.check("the worktree branch is Regatta's own", typeof isolated.branch === 'string' && isolated.branch.startsWith('regatta/test-agent-'), String(isolated.branch))
 
       const proofFile = join(isolated.cwd, 'setup-proof.txt')
       t.check('the setup command finished', await waitForText(proofFile, 'inner setup\n'), proofFile)
@@ -162,6 +162,11 @@ export default async function twoProjects() {
       t.check('restart keeps the nested project', restarted.project === inner, String(restarted.project))
       t.check('restart keeps the same worktree', restarted.cwd === isolated.cwd, `${restarted.cwd} != ${isolated.cwd}`)
 
+      const handed = await invoke(win, 'relay:continueIn', restarted.id, 'fake')
+      t.check('handover keeps the nested project', handed.project === inner, String(handed.project))
+      t.check('handover stays in the same worktree', handed.cwd === restarted.cwd, `${handed.cwd} != ${restarted.cwd}`)
+
+      await invoke(win, 'session:remove', handed.id)
       await invoke(win, 'session:remove', restarted.id)
       let leftover = null
       const scanEnd = Date.now() + 10000
@@ -220,10 +225,10 @@ export default async function twoProjects() {
       await win.waitForSelector('[data-testid=new-pane-menu]', { timeout: 5000 })
       await t.shot('02-new-pane-dark-200')
       const menuBox = await win.locator('[data-testid=new-pane-menu]').boundingBox()
-      const viewport = win.viewportSize()
+      const viewport = await win.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))
       t.check(
         'the magnified menu fits the window',
-        Boolean(menuBox && viewport && menuBox.x >= 0 && menuBox.y >= 0 && menuBox.x + menuBox.width <= viewport.width + 1 && menuBox.y + menuBox.height <= viewport.height + 1),
+        Boolean(menuBox && menuBox.x >= 0 && menuBox.y >= 0 && menuBox.x + menuBox.width <= viewport.width + 1 && menuBox.y + menuBox.height <= viewport.height + 1),
         JSON.stringify({ menuBox, viewport })
       )
       const rowBox = await win.locator('[data-testid=pane-project-choice]').first().boundingBox()
