@@ -345,6 +345,8 @@ export interface ReturnedPane {
   kind: ReturnedKind
   /** Why it could not be started. */
   error: string | null
+  /** The sign-in saved for it is gone, also when another state decides what the button does. */
+  signInMissing?: boolean
 }
 
 export interface ReturnedPanes {

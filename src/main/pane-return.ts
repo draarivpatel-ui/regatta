@@ -205,7 +205,7 @@ export class PaneReturn {
     try {
       await this.look(id, pane)
       if (this.kindOf(id, pane) !== kind || !this.find(id)) return
-      const account = kind === 'sign-in' ? null : pane.account
+      const account = kind === 'sign-in' || this.signInMissing(pane) ? null : pane.account
       const folder = pane.worktree ? { root: pane.cwd, worktree: pane.worktree, branch: pane.branch, done: true, held: [] } : null
       await this.deps.create({ agent: pane.agent, cwd: pane.cwd, cols, rows, account }, undefined, folder, { id, chat: kind === 'chat' ? pane.chat : null, choose: kind === 'unsure' || kind === 'unnamed' })
     } catch (err) {
@@ -380,7 +380,12 @@ export class PaneReturn {
 
   private describe(id: string, pane: SavedPane): ReturnedPane {
     const { agent, cwd, lastUsed } = pane
-    return { id, agent, cwd, lastUsed, kind: this.kindOf(id, pane), error: this.errors.get(id) ?? null }
+    return { id, agent, cwd, lastUsed, kind: this.kindOf(id, pane), error: this.errors.get(id) ?? null, ...(this.signInMissing(pane) ? { signInMissing: true } : {}) }
+  }
+
+  /** Whether the sign-in saved for the pane is not there any more. */
+  private signInMissing(pane: SavedPane): boolean {
+    return (pane.agent === 'claude' || pane.agent === 'codex') && !this.deps.hasAccount(pane.agent, pane.account)
   }
 
   private kindOf(id: string, pane: SavedPane): ReturnedKind {
@@ -391,7 +396,7 @@ export class PaneReturn {
     if (!agent.installed) return 'not-installed'
     if (!pane.setupDone) return 'setup'
     if (pane.agent === 'shell') return 'terminal'
-    if ((pane.agent === 'claude' || pane.agent === 'codex') && !this.deps.hasAccount(pane.agent, pane.account)) return 'sign-in'
+    if (this.signInMissing(pane)) return 'sign-in'
     if (!pane.chat && !pane.begun) return 'unused'
     if (!pane.chat) return pane.agent !== 'codex' ? 'new' : pane.unsure ? 'unsure' : 'unnamed'
     // Two panes in one chat would write over each other.

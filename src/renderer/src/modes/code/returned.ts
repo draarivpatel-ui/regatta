@@ -50,8 +50,10 @@ export function returnedText(pane: ReturnedPane, now: number): ReturnedText {
       return say(lastUsed(pane.lastUsed, now), start)
     case 'sign-in':
       return say('The sign-in for this chat was removed. A new chat uses your default sign-in.', 'Start a new chat')
-    case 'setup':
-      return say('Setup did not finish. Starting now skips it.', start)
+    case 'setup': {
+      const line = 'Setup did not finish. Starting now skips it.'
+      return say(pane.signInMissing ? `${line} The saved sign-in was removed, so it uses your default sign-in.` : line, start)
+    }
     case 'no-folder':
       return say('Regatta cannot find this folder. It may be moved or deleted, or its disk is unplugged.', 'Look again', true)
     case 'unlooked':
