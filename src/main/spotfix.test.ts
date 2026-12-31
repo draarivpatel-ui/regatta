@@ -504,8 +504,10 @@ describe('SpotFixEngine.start refusals', () => {
   })
 
   it('lets a server in a folder inside the open project start', async () => {
+    let openProject = ''
     let inside = ''
-    const { engine, project } = makeHarness({ servingPanes: async () => [{ ...servingPane(inside), serverCwd: inside }] })
+    const { engine, project } = makeHarness({ servingPanes: async () => [{ ...servingPane(openProject), serverCwd: inside }] })
+    openProject = project
     inside = join(project, 'web')
     mkdirSync(inside)
     const started = await engine.start(request())
