@@ -28,6 +28,7 @@ describe('what a pane from before a restart says', () => {
     expect(text('terminal', { agent: 'shell' })).toEqual({ line: `Last used yesterday, ${clock(at(30, 18))}.`, button: 'Open a new terminal', looks: false })
     expect(text('setup')).toMatchObject({ line: 'Setup did not finish. Starting now skips it.', button: 'Start Claude Code' })
     expect(text('no-folder')).toEqual({ line: 'Regatta cannot find this folder. It may be moved or deleted, or its disk is unplugged.', button: 'Look again', looks: true })
+    expect(text('no-project')).toEqual({ line: 'This folder is no longer connected to its project. If you moved the project, move it back or run git worktree repair in it, then look again.', button: 'Look again', looks: true })
     expect(text('not-installed', { agent: 'codex' })).toEqual({ line: 'Codex is not installed.', button: 'Look again', looks: true })
     expect(text('no-agent', { agent: 'custom:gone' })).toEqual({ line: 'This agent was removed from Settings.', button: null, looks: false })
   })
