@@ -138,40 +138,50 @@ function LayoutMenu({ gridSize }: { gridSize: { width: number; height: number } 
 
 function NewPaneMenuItems({ close }: { close: () => void }): React.JSX.Element {
   const agents = useSessions((s) => s.agents)
+  const sessions = useSessions((s) => s.sessions)
   const createSession = useSessions((s) => s.createSession)
   const workspace = useSessions((s) => s.workspace)
   const pickWorkspace = useSessions((s) => s.pickWorkspace)
   const pickFolder = useSessions((s) => s.pickFolder)
   const [folder, setFolder] = useState<string | null>(null)
   const [isolate, setIsolate] = useState(false)
+  const [showRecents, setShowRecents] = useState(false)
   const installed = agents.filter((a) => a.installed && a.kind !== 'shell')
   const missing = agents.filter((a) => !a.installed)
   const shell = agents.find((a) => a.kind === 'shell')
   const projectRoot = workspace?.root ?? null
   const target = folder ?? projectRoot
   const recents = workspace?.recent ?? []
-  const choices = [...new Set([...(projectRoot ? [projectRoot] : []), ...recents, ...(folder ? [folder] : [])])]
-  const targetName = target ? projectLabel(target, choices) : 'this folder'
+  const openProjects = [...new Set([...(projectRoot ? [projectRoot] : []), ...Object.values(sessions).map((session) => session.project ?? session.cwd)])]
+  const severalProjects = openProjects.length > 1
+  const allChoices = [...new Set([...(projectRoot ? [projectRoot] : []), ...recents, ...(folder ? [folder] : [])])]
+  const visibleChoices = [
+    ...new Set([...(projectRoot ? [projectRoot] : []), ...(severalProjects ? recents : []), ...(folder ? [folder] : [])])
+  ]
+  const hiddenRecents = recents.filter((path) => path !== projectRoot && path !== folder)
+  const targetName = target ? projectLabel(target, allChoices) : 'this folder'
 
   const start = (kind: Parameters<typeof createSession>[0]): void => {
     close()
     void createSession(kind, target && target !== projectRoot ? target : undefined, isolate)
   }
 
-  return (
-    <div className="max-h-[calc(100vh-64px)] overflow-y-auto">
+  const projectChoice = (path: string): React.JSX.Element => (
+    <MenuItem
+      key={path}
+      testId="pane-project-choice"
+      icon={<FolderOpen size={14} />}
+      label={<span className="block truncate" title={path}>{projectLabel(path, allChoices)}</span>}
+      hint={target === path ? 'chosen' : undefined}
+      pressed={target === path}
+      onClick={() => setFolder(path === projectRoot ? null : path)}
+    />
+  )
+
+  const projectSection = (
+    <>
       <MenuLabel>Project for this pane</MenuLabel>
-      {choices.map((path) => (
-        <MenuItem
-          key={path}
-          testId="pane-project-choice"
-          icon={<FolderOpen size={14} />}
-          label={<span className="block truncate" title={path}>{projectLabel(path, choices)}</span>}
-          hint={target === path ? 'chosen' : undefined}
-          pressed={target === path}
-          onClick={() => setFolder(path === projectRoot ? null : path)}
-        />
-      ))}
+      {visibleChoices.map(projectChoice)}
       <MenuItem
         testId="pane-project-browse"
         icon={<FolderOpen size={14} />}
@@ -190,7 +200,24 @@ function NewPaneMenuItems({ close }: { close: () => void }): React.JSX.Element {
         pressed={isolate}
         onClick={() => setIsolate((on) => !on)}
       />
-      <MenuDivider />
+      {!severalProjects && hiddenRecents.length > 0 && (
+        <>
+          <MenuItem
+            testId="pane-recent-projects"
+            icon={<FolderOpen size={14} />}
+            label={showRecents ? 'Hide recent projects' : 'Show recent projects'}
+            hint={String(hiddenRecents.length)}
+            pressed={showRecents}
+            onClick={() => setShowRecents((on) => !on)}
+          />
+          {showRecents && hiddenRecents.map(projectChoice)}
+        </>
+      )}
+    </>
+  )
+
+  const agentSection = (
+    <>
       <MenuLabel>{isolate ? `Start an agent in a worktree of ${targetName}` : `Start an agent in ${targetName}`}</MenuLabel>
       {installed.map((a) => (
         <MenuItem
@@ -221,6 +248,24 @@ function NewPaneMenuItems({ close }: { close: () => void }): React.JSX.Element {
               </span>
             ))}
           </div>
+        </>
+      )}
+    </>
+  )
+
+  return (
+    <div className="max-h-[calc(100vh-64px)] overflow-y-auto">
+      {severalProjects ? (
+        <>
+          {projectSection}
+          <MenuDivider />
+          {agentSection}
+        </>
+      ) : (
+        <>
+          {agentSection}
+          <MenuDivider />
+          {projectSection}
         </>
       )}
       <MenuDivider />

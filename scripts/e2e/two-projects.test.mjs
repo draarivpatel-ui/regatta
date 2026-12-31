@@ -110,6 +110,18 @@ export default async function twoProjects() {
       await t.waitForState(0, 'idle', 12000)
 
       await win.click('[data-testid=new-pane-button]')
+      const firstMenuText = await win.locator('[data-testid=new-pane-menu]').innerText()
+      t.check(
+        'with one project the agents come before the project choices',
+        firstMenuText.indexOf('Test Agent') !== -1 && firstMenuText.indexOf('Project for this pane') !== -1 && firstMenuText.indexOf('Test Agent') < firstMenuText.indexOf('Project for this pane'),
+        firstMenuText.replace(/\n/g, ' | ')
+      )
+      t.check(
+        'recent projects are behind one entry while only one project is open',
+        firstMenuText.includes('Show recent projects') && !firstMenuText.includes('outer/inner-project'),
+        firstMenuText.replace(/\n/g, ' | ')
+      )
+      await win.click('[data-testid=pane-recent-projects]')
       const choice = win.locator('[data-testid=pane-project-choice]', { hasText: 'outer/inner-project' }).first()
       await choice.waitFor({ timeout: 5000 })
       await choice.click()
