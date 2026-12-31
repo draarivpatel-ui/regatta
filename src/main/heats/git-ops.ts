@@ -2408,24 +2408,30 @@ export async function trashOwnedWorktree(record: OwnedWorktree): Promise<Worktre
 export const removeOwnedWorktree = trashOwnedWorktree
 
 const MAX_TRASH_SCAN_ENTRIES = 100_000
+/** A scan of a large trashed lane gives the app a turn after this many entries. */
+const TRASH_SCAN_ENTRIES_PER_TURN = 64
+
+const pauseForTrashScan = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
 /**
  * Checks whether any entry inside `trashPath` has an `lstat` mtime newer than `movedAtIso`, without
  * following symlinks, skipping `.git` and the `node_modules` copy that Regatta (`provideModules`)
  * provided. Stops at 100,000 entries and returns `'unknown'` ("could not check every file").
  */
-function checkChangedSinceMoved(trashPath: string, movedAtIso: string): 'yes' | 'no' | 'unknown' {
+async function checkChangedSinceMoved(trashPath: string, movedAtIso: string): Promise<'yes' | 'no' | 'unknown'> {
   const movedAtMs = Date.parse(movedAtIso)
   if (!Number.isFinite(movedAtMs)) return 'unknown'
   let count = 0
   let newestMs = 0
+  let entriesInTurn = 0
+  let top: ReturnType<typeof lstatSync>
   try {
-    const top = lstatSync(trashPath)
-    if (top.isSymbolicLink() || !top.isDirectory()) return 'unknown'
-    newestMs = Math.floor(top.mtimeMs)
+    top = lstatSync(trashPath)
   } catch {
     return 'unknown'
   }
+  if (top.isSymbolicLink() || !top.isDirectory()) return 'unknown'
+  newestMs = Math.floor(top.mtimeMs)
   const stack = [trashPath]
   while (stack.length > 0) {
     const dir = stack.pop()!
@@ -2437,25 +2443,39 @@ function checkChangedSinceMoved(trashPath: string, movedAtIso: string): 'yes' | 
     }
     try {
       for (let entry = handle.readSync(); entry !== null; entry = handle.readSync()) {
-        if (dir === trashPath && entry.name === '.git') continue
-        if (entry.name === 'node_modules' && isMarkedCopy(dir)) continue
-        count++
-        if (count > MAX_TRASH_SCAN_ENTRIES) return 'unknown'
-        const full = join(dir, entry.name)
-        let st: ReturnType<typeof lstatSync>
-        try {
-          st = lstatSync(full)
-        } catch {
-          return 'unknown'
+        const skipped = (dir === trashPath && entry.name === '.git') || (entry.name === 'node_modules' && isMarkedCopy(dir))
+        if (!skipped) {
+          count++
+          if (count > MAX_TRASH_SCAN_ENTRIES) return 'unknown'
+          const full = join(dir, entry.name)
+          let st: ReturnType<typeof lstatSync>
+          try {
+            st = lstatSync(full)
+          } catch {
+            return 'unknown'
+          }
+          if (st.mtimeMs > newestMs) newestMs = st.mtimeMs
+          if (!st.isSymbolicLink() && st.isDirectory()) {
+            stack.push(full)
+          }
         }
-        if (st.mtimeMs > newestMs) newestMs = st.mtimeMs
-        if (!st.isSymbolicLink() && st.isDirectory()) {
-          stack.push(full)
+        entriesInTurn++
+        if (entriesInTurn >= TRASH_SCAN_ENTRIES_PER_TURN) {
+          entriesInTurn = 0
+          await pauseForTrashScan()
         }
       }
+    } catch {
+      return 'unknown'
     } finally {
       handle.closeSync()
     }
+  }
+  try {
+    const after = lstatSync(trashPath)
+    if (after.isSymbolicLink() || !after.isDirectory() || after.dev !== top.dev || after.ino !== top.ino) return 'unknown'
+  } catch {
+    return 'unknown'
   }
   return newestMs > movedAtMs ? 'yes' : 'no'
 }
@@ -2884,14 +2904,14 @@ export async function listTrash(worktreesDir: string, emptyErrors?: ReadonlyMap<
     const inUse = await inUseInside(entryPath)
     // A volume mounted inside is not part of the worktree: Empty trash skips the entry until it is ejected.
     try {
-      const mounted = foreignVolumeInside(trashPath, lstatSync(entryPath).dev, MAX_TRASH_SCAN_ENTRIES)
+      const mounted = await foreignVolumeInsideForList(trashPath, lstatSync(entryPath).dev, MAX_TRASH_SCAN_ENTRIES)
       if (mounted) inUse.push(`a volume mounted at ${mounted} (eject it first)`)
     } catch {
       // The entry went away while listing; Empty trash checks again.
     }
 
     const movedAt = meta?.movedAt ?? ''
-    const changedSinceMoved = meta ? checkChangedSinceMoved(trashPath, movedAt) : 'unknown'
+    const changedSinceMoved = meta ? await checkChangedSinceMoved(trashPath, movedAt) : 'unknown'
     const emptyError = emptyErrors?.get(entryPath) ?? lastEmptyTrashErrors.get(entryPath) ?? meta?.lastEmptyError ?? null
     const repairError = unfinished ? UNFINISHED_TRASH_ENTRY : meta ? meta.repairError : LOST_ENTRY_RECORD
 
@@ -3108,6 +3128,52 @@ function foreignVolumeInside(root: string, baseDev: number, limit = Number.POSIT
       } catch {
         // Gone or unreadable: nothing on another device to find there.
       }
+    }
+  }
+  return null
+}
+
+/** The list form of `foreignVolumeInside`: the same answer, but a large tree gives the app a turn every few entries. */
+async function foreignVolumeInsideForList(root: string, baseDev: number, limit = Number.POSITIVE_INFINITY): Promise<string | null> {
+  const stack = [root]
+  let seen = 0
+  let entriesInTurn = 0
+  while (stack.length > 0) {
+    const dir = stack.pop()!
+    let st: ReturnType<typeof lstatSync>
+    try {
+      st = lstatSync(dir)
+    } catch {
+      continue
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) continue
+    if (st.dev !== baseDev) return dir
+    let handle
+    try {
+      handle = opendirSync(dir)
+    } catch {
+      continue
+    }
+    try {
+      for (let entry = handle.readSync(); entry !== null; entry = handle.readSync()) {
+        if (++seen > limit) return null
+        const full = join(dir, entry.name)
+        try {
+          const child = lstatSync(full)
+          if (child.isDirectory() && !child.isSymbolicLink()) stack.push(full)
+        } catch {
+          // Gone or unreadable: nothing on another device to find there.
+        }
+        entriesInTurn++
+        if (entriesInTurn >= TRASH_SCAN_ENTRIES_PER_TURN) {
+          entriesInTurn = 0
+          await pauseForTrashScan()
+        }
+      }
+    } catch {
+      // A folder whose list breaks is treated like an unreadable folder in the synchronous form.
+    } finally {
+      handle.closeSync()
     }
   }
   return null
