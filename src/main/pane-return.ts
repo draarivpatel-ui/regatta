@@ -388,6 +388,12 @@ export class PaneReturn {
     return (pane.agent === 'claude' || pane.agent === 'codex') && !this.deps.hasAccount(pane.agent, pane.account)
   }
 
+  /** Whether a waiting pane could continue its own chat now. Only such a pane keeps the same chat from another one. */
+  private canContinueChat(id: string, pane: SavedPane): boolean {
+    const agent = this.deps.agents().find((a) => a.kind === pane.agent)
+    return Boolean(agent?.installed) && !this.missing.has(id) && pane.setupDone && pane.agent !== 'shell' && !this.signInMissing(pane) && pane.chat !== null
+  }
+
   private kindOf(id: string, pane: SavedPane): ReturnedKind {
     const agent = this.deps.agents().find((a) => a.kind === pane.agent)
     if (!agent) return 'no-agent'
@@ -402,7 +408,7 @@ export class PaneReturn {
     // Two panes in one chat would write over each other.
     const slots = this.deps.list.list()
     const at = slots.findIndex((slot) => slot.id === id)
-    return slots.some((slot, i) => i !== at && slot.pane.chat === pane.chat && (slot.live || i < at)) ? 'open' : 'chat'
+    return slots.some((slot, i) => i !== at && slot.pane.chat === pane.chat && (slot.live || (i < at && this.canContinueChat(slot.id, slot.pane)))) ? 'open' : 'chat'
   }
 
   private async look(id: string, pane: SavedPane): Promise<void> {
