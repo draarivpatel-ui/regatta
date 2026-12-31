@@ -7,7 +7,7 @@ import type { SessionInfo, SessionState } from '@shared/types'
 import { useSessions } from '../store/sessions'
 import { useUi } from '../store/ui'
 import { useNow } from '../lib/useNow'
-import { projectLabel } from '../lib/format'
+import { paneFolder } from '../lib/format'
 import { AgentBadge, StatusChip, StatusDot } from '../components/marks'
 import { Button } from '../components/ui'
 import { idleOrDone } from './inbox/idle'
@@ -146,7 +146,7 @@ export function InboxPanel({ onClose }: { onClose: () => void }): React.JSX.Elem
                     key={s.id}
                     s={s}
                     now={now}
-                    project={projectLabel(s.project ?? s.cwd, projectPaths)}
+                    project={paneFolder(s, projectPaths)}
                     projectTitle={s.project && s.project !== s.cwd ? `${s.project}\nRuns in ${s.cwd}` : s.cwd}
                   />
                 ))}

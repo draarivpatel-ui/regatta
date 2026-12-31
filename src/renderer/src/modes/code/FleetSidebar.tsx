@@ -3,7 +3,7 @@ import type { SessionInfo, SessionState } from '@shared/types'
 import { useSessions } from '../../store/sessions'
 import { useUi } from '../../store/ui'
 import { useNow } from '../../lib/useNow'
-import { STATE_COLOR, ago, projectLabel } from '../../lib/format'
+import { STATE_COLOR, ago, paneFolder, projectLabel } from '../../lib/format'
 import { AgentBadge, StatusDot } from '../../components/marks'
 import { IconButton, cx } from '../../components/ui'
 import { agentDefinition } from '@shared/agents'
@@ -114,7 +114,7 @@ export function FleetSidebar(): React.JSX.Element {
                         key={s.id}
                         s={s}
                         now={now}
-                        project={projectLabel(s.project ?? s.cwd, projectPaths)}
+                        project={paneFolder(s, projectPaths)}
                         projectTitle={s.project && s.project !== s.cwd ? `${s.project}\nRuns in ${s.cwd}` : s.cwd}
                       />
                     ))}

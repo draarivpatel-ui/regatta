@@ -126,6 +126,14 @@ export default async function worktrees() {
       t.check('the worktrees live under the worktrees folder', list.slice(1).every((w) => w.path.startsWith(worktreesPath)), worktreesPath)
       t.check('the project folder is untouched', git(['status', '--porcelain'], repo).trim() === '')
     })
+
+    await t.step('the lists tell panes of one project apart', async () => {
+      await win.click('[data-testid=broadcast-button]')
+      const names = await win.locator('[data-testid=broadcast-dialog] input[type=checkbox]').evaluateAll((boxes) => boxes.map((box) => box.getAttribute('aria-label')))
+      t.check('every Broadcast target has a name of its own', names.length > 1 && new Set(names).size === names.length, names.join(' | '))
+      await win.keyboard.press('Escape')
+      await win.waitForSelector('[data-testid=broadcast-dialog]', { state: 'detached', timeout: 5000 })
+    })
   } finally {
     results = await t.close()
     rmSync(repo, { recursive: true, force: true })

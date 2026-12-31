@@ -8,7 +8,7 @@ import { Modal } from '../components/overlay'
 import { AgentBadge, StatusChip } from '../components/marks'
 import { Button, cx } from '../components/ui'
 import { bridge } from '../lib/bridge'
-import { projectLabel } from '../lib/format'
+import { paneFolder } from '../lib/format'
 import { useNow } from '../lib/useNow'
 import { useSessions } from '../store/sessions'
 import { useUi } from '../store/ui'
@@ -155,8 +155,7 @@ export function BroadcastDialog({ onClose }: { onClose: () => void }): React.JSX
         <div className="max-h-[248px] overflow-y-auto rounded-lg border border-line bg-panel/60">
           {targets.map((s) => {
             const on = !unchecked.has(s.id)
-            const projectPath = s.project ?? s.cwd
-            const project = projectLabel(projectPath, projectPaths)
+            const project = paneFolder(s, projectPaths)
             const projectTitle = s.project && s.project !== s.cwd ? `${s.project}\nRuns in ${s.cwd}` : s.cwd
             return (
               <label

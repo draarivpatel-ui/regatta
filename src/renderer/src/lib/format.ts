@@ -48,6 +48,14 @@ export function projectLabel(path: string, paths: string[]): string {
   return path
 }
 
+/** Where a pane works, as the lists say it: its project when there are several, and the folder of its own if it has one. */
+export function paneFolder(pane: { cwd: string; project?: string }, projects: string[]): string {
+  const project = pane.project ?? pane.cwd
+  if (pane.cwd === project) return projectLabel(project, projects)
+  const folder = basename(pane.cwd)
+  return new Set(projects).size > 1 ? `${projectLabel(project, projects)} · ${folder}` : folder
+}
+
 /**
  * Strips the Electron IPC wrapper off a thrown error, leaving the message the user should read.
  * Removes the channel name and one error class name ("Error" for most, or the engine's own such as
