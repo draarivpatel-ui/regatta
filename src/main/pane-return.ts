@@ -6,8 +6,8 @@
 
 import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, renameSync, rmSync } from 'node:fs'
-import { lstat, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { lstat, readFile, realpath, stat } from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
 import type { AgentKind, DetectedAgent, ReturnedKind, ReturnedPane, ReturnedPanes } from '../shared/types'
 import { writePrivateFile } from './atomic'
 import { diskLooks } from './disk-looks'
@@ -24,6 +24,42 @@ const WHY = {
   window: 'The window stopped working twice with your panes in it, so Regatta left them out this time.',
   both: 'Regatta closed once and its window stopped working once while opening your panes, so it left them out this time.',
   unread: 'Your panes from last time could not be read.'
+}
+
+/** The small files git puts in a worktree and in its folder in the project. Anything larger is not one of them. */
+const GIT_LINK_BYTES = 4096
+
+/** The first line of one of git's small path files, or null when it does not name one clean path. */
+function gitPathLine(text: string): string | null {
+  const line = text.split('\n', 1)[0]?.replace(/\r$/, '')
+  return line && !/[\r\n]/.test(line) ? line : null
+}
+
+/**
+ * Whether the worktree at `path` is still the worktree its .git file names. Git writes no process for this:
+ * the file points at the worktree's own folder in the project's git folder, and that folder points back here.
+ * Links, including the one from /tmp to /private/tmp, are resolved on both sides. Errors are for the caller:
+ * a missing file means not there, while a disk that cannot be read means unknown.
+ */
+async function worktreeBelongs(path: string): Promise<boolean> {
+  const file = join(path, '.git')
+  const meta = await lstat(file)
+  if (!meta.isFile() || meta.size > GIT_LINK_BYTES) return false
+  const line = gitPathLine(await readFile(file, 'utf8'))
+  const target = line?.startsWith('gitdir: ') ? line.slice('gitdir: '.length) : null
+  if (!target) return false
+  const realTarget = await realpath(resolve(path, target))
+  const worktrees = dirname(realTarget)
+  const projectGit = dirname(worktrees)
+  if (basename(worktrees) !== 'worktrees' || basename(projectGit) !== '.git') return false
+
+  const back = join(realTarget, 'gitdir')
+  const backMeta = await lstat(back)
+  if (!backMeta.isFile() || backMeta.size > GIT_LINK_BYTES) return false
+  const backLine = gitPathLine(await readFile(back, 'utf8'))
+  if (!backLine) return false
+  const [here, there] = await Promise.all([realpath(file), realpath(resolve(realTarget, backLine))])
+  return here === there
 }
 
 export interface PaneReturnDeps {
@@ -365,7 +401,7 @@ export class PaneReturn {
   private async look(id: string, pane: SavedPane): Promise<void> {
     // A worktree whose .git file is gone is only what was left of it, and git would take its files for ones of another folder.
     let there = await this.ask(pane.cwd, async (path) => (await stat(path)).isDirectory())
-    if (there && pane.worktree) there = await this.ask(join(pane.worktree, '.git'), async (path) => Boolean(await lstat(path)))
+    if (there && pane.worktree) there = await this.ask(pane.worktree, (path) => worktreeBelongs(path))
     if (there) this.missing.delete(id)
     else this.missing.set(id, there === false ? 'no-folder' : 'unlooked')
   }
