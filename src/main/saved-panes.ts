@@ -76,7 +76,7 @@ function readPane(raw: unknown, now: number): SavedPane | null {
 }
 
 /** The text of a file that only this person can have written. Throws when it is anything else. */
-function readOwnFile(file: string): string {
+export function readOwnFile(file: string): string {
   // Not through a link, and without waiting for a pipe.
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
@@ -267,7 +267,7 @@ export class PaneList {
     if (this.ended) return
     for (const { pane, info } of this.slots) if (info) pane.lastUsed = Math.max(pane.lastUsed ?? 0, info.status.since)
     this.stopTimer()
-    this.save()
+    this.saveNow()
     this.ended = true
   }
 
@@ -307,20 +307,23 @@ export class PaneList {
     if (!this.saving) return
     this.timer ??= setTimeout(() => {
       this.timer = null
-      this.save()
+      this.saveNow()
     }, SAVE_MS)
   }
 
-  private save(): void {
-    if (!this.saving) return
+  /** Saves now what waits to be saved. False when the file does not hold the list of panes. */
+  saveNow(): boolean {
+    if (!this.saving) return false
     const text = JSON.stringify({ version: 1, layout: this.view, panes: this.slots.slice(0, MAX_PANES).map((slot) => slot.pane) })
-    if (text === this.written) return
+    if (text === this.written) return true
     try {
       writePrivateFile(join(this.deps.dir, PANES_FILE), text)
       this.written = text
+      return true
     } catch (err) {
       // The file from before is still whole, and the next change tries again.
       this.deps.log?.(`the open panes could not be saved: ${err instanceof Error ? err.message : String(err)}`)
+      return false
     }
   }
 }

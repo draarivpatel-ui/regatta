@@ -271,6 +271,17 @@ describe('AccountStore', () => {
     await expect(access(work.dir!, constants.F_OK)).rejects.toThrow()
   })
 
+  it('says whether a sign-in is one of this CLI', async () => {
+    const { store } = createStore()
+    const work = await store.add('codex', 'Work')
+    expect(store.has('codex', work.id)).toBe(true)
+    expect(store.has('claude', work.id)).toBe(false)
+    expect(store.has('claude', 'claude:system')).toBe(true)
+    expect(store.has('claude', 'codex:system')).toBe(false)
+    await store.remove(work.id)
+    expect([store.has('codex', work.id), store.has('codex', null)]).toEqual([false, false])
+  })
+
   it('reload from disk preserves accounts', async () => {
     const { store } = createStore()
     const work = await store.add('claude', 'Work')

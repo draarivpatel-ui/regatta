@@ -1,5 +1,7 @@
 // Types shared by the main process, the preload bridge and the renderer.
 
+import type { LayoutId } from './layouts'
+
 export type BuiltInAgentKind =
   | 'claude'
   | 'codex'
@@ -315,6 +317,41 @@ export interface Prefs {
 export interface MemorySample {
   id: string
   rssBytes: number
+}
+
+/** What can be done with a pane from before a restart. `chat` goes on with its chat, the last three wait for something. */
+export type ReturnedKind =
+  | 'chat'
+  | 'new' // the agent did not tell us which chat it was
+  | 'open' // another pane has this chat open
+  | 'terminal'
+  | 'sign-in' // the sign-in of the chat was removed
+  | 'setup' // the folder of an isolated pane was not finished
+  | 'no-folder'
+  | 'no-agent' // removed from Settings
+  | 'not-installed'
+
+/** A pane from before a restart that nobody pressed yet. It is no session: nothing runs in it. */
+export interface ReturnedPane {
+  id: string
+  agent: AgentKind
+  cwd: string
+  /** Epoch ms, or null when it is not known. */
+  lastUsed: number | null
+  kind: ReturnedKind
+  /** Why it could not be started. */
+  error: string | null
+}
+
+export interface ReturnedPanes {
+  panes: ReturnedPane[]
+  /** The ids of all panes in the order of the grid, those that run too. */
+  order: string[]
+  layout: { id: LayoutId; pinned: boolean } | null
+  /** Why panes did not come back. `again`: the person can ask for them once more. */
+  notice: { text: string; again: boolean } | null
+  /** Goes up each time panes are brought back, and the window answers once it has shown them. */
+  attempt: number
 }
 
 export interface WorkspaceInfo {
