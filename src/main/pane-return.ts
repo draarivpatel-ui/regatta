@@ -36,7 +36,7 @@ function gitPathLine(text: string): string | null {
 }
 
 /**
- * Whether the worktree at `path` is still the worktree its .git file names. Git writes no process for this:
+ * Whether the worktree at `path` is still the worktree its .git file names. This starts no git process:
  * the file points at the worktree's own folder in the project's git folder, and that folder points back here.
  * Links, including the one from /tmp to /private/tmp, are resolved on both sides. Errors are for the caller:
  * a missing file means not there, while a disk that cannot be read means unknown.
@@ -255,7 +255,8 @@ export class PaneReturn {
     // One recovery file can bring its layout back, unless the person already chose one here. Several files can disagree, so neither wins.
     // An unpinned one is only the grid growing with its panes, so it is no such choice.
     const current = this.deps.list.layout()
-    const layout = read.length === 1 && current?.pinned !== true ? read[0]!.file.layout : null
+    const withPanes = read.filter(({ file }) => file.panes.length > 0)
+    const layout = withPanes.length === 1 && current?.pinned !== true ? withPanes[0]!.file.layout : null
     for (const { file } of read) this.bringBack({ ...file, layout })
     this.trying = this.deps.list.list().some((slot) => !slot.live)
     this.unsaved = read.map(({ name }) => name)

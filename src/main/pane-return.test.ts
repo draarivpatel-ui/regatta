@@ -721,6 +721,15 @@ describe('release return faults', () => {
     expect(a.back.state().layout).toEqual(expected)
   })
 
+  it('reads the layout of the one recovery file with panes, even beside an empty one', () => {
+    writeFileSync(join(dir, ASIDE), JSON.stringify({ version: 1, layout: { id: 'six', pinned: true }, panes: [pane()] }), { mode: 0o600 })
+    writeFileSync(join(dir, SECOND), JSON.stringify({ version: 1, layout: { id: 'four', pinned: true }, panes: [] }), { mode: 0o600 })
+    writeFileSync(join(dir, COUNT), JSON.stringify({ starts: 0, windows: 0, aside: [ASIDE, SECOND], why: 'closed' }), { mode: 0o600 })
+    const a = app()
+    a.back.tryAgain()
+    expect(a.back.state().layout).toEqual({ id: 'six', pinned: true })
+  })
+
   it('does not bind the old chat to a different saved sign-in with a recycled id', async () => {
     const { AccountStore } = await import('./accounts')
     const fresh = () => new AccountStore({ dataDir: dir, home: dir, emit: () => {} })
@@ -760,6 +769,7 @@ describe('release return faults', () => {
     git(lane, 'branch', '-M', 'unrelated')
     const b = app()
     await wait(10)
+    expect(b.kinds()[0]).toBe('no-folder')
     if (b.kinds()[0] === 'chat') await b.press()
     expect(git(lane, 'branch', '--show-current')).toBe('unrelated')
     expect(spawned).toHaveLength(0)
