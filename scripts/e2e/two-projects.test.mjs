@@ -284,7 +284,14 @@ export default async function twoProjects() {
       await win.click('[data-testid=new-pane-button]')
       await win.waitForSelector('[data-testid=new-pane-menu]', { timeout: 5000 })
       await win.waitForFunction(() => document.querySelector('[data-testid=new-pane-menu]')?.matches(':popover-open'), undefined, { timeout: 5000 })
+      await win.locator('[data-testid=pane-project-choice]', { hasText: 'plain/inner-project' }).first().click()
       await win.waitForTimeout(250)
+      const menuText = await win.locator('[data-testid=new-pane-menu]').innerText()
+      t.check(
+        'the magnified menu action names the same named project',
+        menuText.includes('Start an agent in plain/inner-project'),
+        menuText.replace(/\n/g, ' | ')
+      )
       await t.shot('02-new-pane-dark-200')
       const menuBox = await win.locator('[data-testid=new-pane-menu]').boundingBox()
       const viewport = await win.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))
@@ -307,6 +314,17 @@ export default async function twoProjects() {
       await t.shot('03-side-panel-light')
       const bg = await win.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--color-bg').trim())
       t.check('the light theme is really on', bg.toLowerCase() !== '#0b0e13', bg)
+
+      const remaining = await invoke(win, 'session:list')
+      for (const session of remaining.filter((pane) => pane.cwd !== plain)) await invoke(win, 'session:remove', session.id)
+      await win.waitForFunction(() => document.querySelectorAll('[data-testid=pane]').length === 1, undefined, { timeout: 10000 })
+      await win.waitForTimeout(300)
+      const remainingFleet = await win.locator('[data-testid=fleet-sidebar]').innerText()
+      t.check(
+        'the Fleet heading follows the remaining project rather than the open project',
+        remainingFleet.includes('1 agent in inner-project') && !remainingFleet.includes('1 agent in outer'),
+        remainingFleet.replace(/\n/g, ' | ')
+      )
     })
   } finally {
     results = await t.close()

@@ -55,7 +55,10 @@ export function FleetSidebar(): React.JSX.Element {
   const { sidebarTab, setSidebarTab, setSidebarOpen, sidebarOpen } = useUi()
   const projectPaths = sessions.map((s) => s.project ?? s.cwd)
   const projects = new Set(projectPaths).size
-  const agentsIn = `${sessions.length === 1 ? '1 agent' : `${sessions.length} agents`} in ${projects <= 1 ? (workspace?.name ?? '1 project') : `${projects} projects`}`
+  let projectScope = workspace?.name ?? '1 project'
+  if (projects === 1 && projectPaths[0]) projectScope = projectLabel(projectPaths[0], projectPaths)
+  else if (projects > 1) projectScope = `${projects} projects`
+  const agentsIn = `${sessions.length === 1 ? '1 agent' : `${sessions.length} agents`} in ${projectScope}`
 
   return (
     <aside className={cx('flex w-[300px] min-w-0 shrink flex-col overflow-hidden border-l border-line bg-chrome', !sidebarOpen && 'hidden')} data-testid="fleet-sidebar">

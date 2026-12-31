@@ -21,7 +21,7 @@ import { useSessions } from '../../store/sessions'
 import { useUi, type Density, type SidePanel } from '../../store/ui'
 import { AgentBadge } from '../../components/marks'
 import { toggleDictation } from '../../dictation/controller'
-import { basename, projectLabel } from '../../lib/format'
+import { projectLabel } from '../../lib/format'
 import { Button, IconButton, MenuDivider, MenuItem, MenuLabel, Popover, cx } from '../../components/ui'
 
 const PANELS: { id: SidePanel; label: string; icon: React.JSX.Element }[] = [
@@ -149,9 +149,9 @@ function NewPaneMenuItems({ close }: { close: () => void }): React.JSX.Element {
   const shell = agents.find((a) => a.kind === 'shell')
   const projectRoot = workspace?.root ?? null
   const target = folder ?? projectRoot
-  const targetName = target ? basename(target) : 'this folder'
   const recents = workspace?.recent ?? []
   const choices = [...new Set([...(projectRoot ? [projectRoot] : []), ...recents, ...(folder ? [folder] : [])])]
+  const targetName = target ? projectLabel(target, choices) : 'this folder'
 
   const start = (kind: Parameters<typeof createSession>[0]): void => {
     close()
