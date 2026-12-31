@@ -4973,11 +4973,20 @@ export class Checkpoints {
       if (busy.size > 0) summary += ` (${busy.size} open in a program; close it, then use Retry)`
       const texts = [...heldBack.values()]
       if (texts.length > 3) texts.splice(3, texts.length, `${texts.length - 3} more like this`)
-      const putBack = heldBack.size > 0 && [...heldBack.keys()].every((path) => fileBack.has(path))
-        ? heldBack.size === 1
-          ? ' and put the file back'
-          : ' and put the files back'
-        : ''
+      const nameList = (paths: string[]): string => {
+        if (paths.length === 1) return paths[0]!
+        if (paths.length === 2) return `${paths[0]} and ${paths[1]}`
+        return `${paths.slice(0, -1).join(', ')} and ${paths[paths.length - 1]}`
+      }
+      const putBackPaths = [...heldBack.keys()].filter((path) => fileBack.has(path))
+      const putBack =
+        putBackPaths.length === 0
+          ? ''
+          : putBackPaths.length === heldBack.size
+            ? heldBack.size === 1
+              ? ' and put the file back'
+              : ' and put the files back'
+            : ` and put ${nameList(putBackPaths)} back`
       const stays = texts.length > 0 ? `${texts.join('; ')}. Move ${heldBack.size === 1 ? [...heldBack.keys()][0] : 'them'} away${putBack}` : ''
       if (stays) summary += ` (${stays}, then use Retry)`
       if (!saved) summary += ' (the history could not be saved; Regatta tries again after the next step)'
