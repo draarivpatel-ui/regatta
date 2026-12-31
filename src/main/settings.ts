@@ -17,7 +17,6 @@ interface StoredSettings {
 
 export const DEFAULT_PREFS: Prefs = { notifications: true, quietAfterSec: 8, confirmClosePane: false, theme: 'harbor', accent: null, labs: { video: false, board: false, anywhere: false }, welcomeSeen: false }
 
-
 function sanitizeCustomAgent(raw: unknown): CustomAgentConfig | null {
   if (typeof raw !== 'object' || raw === null) return null
   const r = raw as Record<string, unknown>
@@ -59,12 +58,6 @@ function validDraft(draft: CustomAgentDraft): { name: string; command: string; a
   return { name, command, args: [...draft.args] }
 }
 
-
-/**
- * Setup commands keyed by the folder itself, not by one spelling of it. A direct path to the folder
- * wins over a link or another spelling of the same folder; anything left is kept in order. This is
- * what lets Settings show, replace and clear the same command main will run.
- */
 function pathParts(path: string): string[] {
   return path.split(/[\\/]/).filter(Boolean)
 }
@@ -78,6 +71,11 @@ function spellingScore(folder: string, key: string): number {
   return score
 }
 
+/**
+ * Setup commands keyed by the folder itself, not by one spelling of it. A direct path to the folder
+ * wins over a link or another spelling of the same folder; anything left is kept in order. This is
+ * what lets Settings show, replace and clear the same command main will run.
+ */
 function canonicalSetupCommands(commands: Record<string, string>): Record<string, string> {
   const entries = Object.entries(commands).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
   const best = new Map<string, { command: string; score: number }>()
@@ -124,7 +122,8 @@ export class SettingsStore {
     if (last && before !== last && existsSync(last)) this.opened = last
     const root = (this.opened ??= fallbackRoot)
     if (before && before !== root) this.cameBack()
-    return { root, name: basename(root) || root, recent: this.data.recent.filter((r) => r !== root), canonicalRoot: canonical(root) }
+    const key = canonical(root)
+    return { root, name: basename(root) || root, recent: this.data.recent.filter((r) => r !== root && canonical(r) !== key), canonicalRoot: key }
   }
 
   /**
@@ -191,7 +190,8 @@ export class SettingsStore {
   }
 
   setWorkspace(root: string): void {
-    const recent = [root, ...this.data.recent.filter((r) => r !== root)].slice(0, 8)
+    const key = canonical(root)
+    const recent = [root, ...this.data.recent.filter((r) => r !== root && canonical(r) !== key)].slice(0, 8)
     this.save({ ...this.data, workspaceRoot: root, recent })
     this.opened = null
   }

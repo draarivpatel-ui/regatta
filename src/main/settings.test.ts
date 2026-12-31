@@ -122,6 +122,25 @@ it('keeps one visible setup command for duplicate spellings of a project', () =>
   expect(settings.projectSetup(real)).toBe('')
 })
 
+it('treats two spellings of one folder as one recent project', () => {
+  const real = join(dir, 'RealProject')
+  const link = join(dir, 'linked-real')
+  const other = join(dir, 'other')
+  mkdirSync(real)
+  mkdirSync(other)
+  symlinkSync(real, link, 'dir')
+  const settings = new SettingsStore(dir)
+
+  settings.setWorkspace(real)
+  settings.setWorkspace(other)
+  settings.setWorkspace(link)
+  settings.setWorkspace(project)
+
+  const recent = settings.workspace(home).recent
+  expect(recent.filter((r) => canonical(r) === canonical(real))).toEqual([link])
+  expect(recent).not.toContain(real)
+})
+
 it('remembers a chosen folder with the recent projects without changing the open one', () => {
   const chosen = join(dir, 'chosen')
   const later = join(dir, 'later')
