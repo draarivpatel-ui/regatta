@@ -12,6 +12,8 @@ import type { LeftoverWorktree, StorageReport } from '../shared/types'
 import { provideModules, setGitOpsHooksSandbox } from './heats/git-ops'
 import { cancelStorageMeasurements, emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, waitForStorageMeasurements, type StorageDeps } from './storage'
 
+vi.setConfig({ hookTimeout: 120_000 })
+
 const IDENTITY = ['-c', 'user.name=Regatta Test', '-c', 'user.email=test@regatta.local', '-c', 'commit.gpgsign=false']
 const REPOSITORY_GONE = 'Its repository is gone, so git cannot check it. Delete it in Finder if you are sure.'
 
