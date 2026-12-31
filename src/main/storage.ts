@@ -966,9 +966,12 @@ async function removeOne(deps: StorageDeps, requested: string, base: string | nu
       }
       const usedNow = await realPathsInUse(deps)
       if (usedNow === null || usedBy(usedNow, real)) return skipped(requested, 'still in use')
-      if (listedAsMerged.has(requested) && (await leftoverState(real, repo, branch)).state !== 'merged') {
-        kept.set(real, 'New work appeared in it after the list was made, so it was kept.')
-        return
+      if (listedAsMerged.has(requested)) {
+        const { state } = await leftoverState(real, repo, branch)
+        if (state !== 'merged') {
+          kept.set(real, state === 'unknown' ? 'Regatta can no longer tell whether it holds work, so it was kept.' : 'New work appeared in it after the list was made, so it was kept.')
+          return
+        }
       }
       const result = await trashOwnedWorktree({
         root: repo,
