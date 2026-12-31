@@ -17,6 +17,7 @@ export const SECONDS = {
   budgets: 17,
   chat: 6,
   checkpoints: 21,
+  'checkpoints-scope': 12,
   core: 14,
   device: 24,
   dictation: 12,

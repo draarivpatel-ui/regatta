@@ -91,6 +91,8 @@ export default async function gaps() {
     await t.waitForState(0, 'idle', 9000)
     await win.click('[data-testid=inbox-button]')
     await win.waitForSelector('[data-testid=inbox-close-idle]', { timeout: 5000 })
+    // The pane was idle before the Enter too, so the button follows only when the new prompt is drawn.
+    await win.waitForSelector('[data-testid=inbox-close-idle]:enabled', { timeout: 9000 }).catch(() => undefined)
     const label = (await win.locator('[data-testid=inbox-close-idle]').textContent()) ?? ''
     t.check('the Close idle button reads as enabled', !(await win.locator('[data-testid=inbox-close-idle]').isDisabled()), label.trim())
     await win.click('[data-testid=inbox-close-idle]')

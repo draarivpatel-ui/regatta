@@ -37,7 +37,8 @@ project's own checks decide which change to keep. Nothing reaches the user's bra
    are parked at `refs/regatta/discarded/<heat id>/<lane>`, its branch stays checked out in the trash
    until you empty the trash in Settings > Storage, which deletes the trashed folder and its worktree
    git folder, and deletes its branch through `deleteOwnedBranch` when it still points at the recorded
-   commit, is checked out nowhere and was never pushed, keeping the branch and saying so otherwise.
+   commit, nobody uses it (no checkout, unfinished rebase or bisect) and it has neither an upstream nor a
+   copy of the same name on a remote, keeping the branch and saying so otherwise.
    Because the commits are parked first, a branch no other ref holds is deleted too, and the result
    says how many commits only it held. Only engine lanes go by the recorded commit: a leftover branch
    moved to the trash from Settings > Storage is deleted solely when another branch or tag holds its

@@ -16,6 +16,9 @@ interface FakePty {
   kill: ReturnType<typeof vi.fn>
   onData: (cb: (d: string) => void) => void
   onExit: (cb: (e: { exitCode: number; signal: number }) => void) => void
+  /** Prints something, as the program in the pane would. */
+  data: (text: string) => void
+  exit: () => void
 }
 
 const ptys: FakePty[] = []
@@ -29,8 +32,14 @@ vi.mock('@lydell/node-pty', () => ({
       write: vi.fn(),
       resize: vi.fn(),
       kill: vi.fn(),
-      onData: () => undefined,
-      onExit: () => undefined
+      onData: (cb) => {
+        pty.data = cb
+      },
+      onExit: (cb) => {
+        pty.exit = () => cb({ exitCode: 0, signal: 0 })
+      },
+      data: () => {},
+      exit: () => {}
     }
     ptys.push(pty)
     return pty
@@ -77,7 +86,7 @@ function testAgent(): DetectedAgent {
   }
 }
 
-function setupManager(repo: string, setupCommand = '', prepare?: (id: string, cwd: string) => void, quietAfterSec = 60) {
+function setupManager(repo: string, setupCommand = '', prepare?: (id: string, cwd: string) => void, quietAfterSec = 60, agents: () => DetectedAgent[] = () => [testAgent()]) {
   const data: string[] = []
   const states: string[] = []
   const steps = {
@@ -88,7 +97,7 @@ function setupManager(repo: string, setupCommand = '', prepare?: (id: string, cw
   }
   const manager = new SessionManager({
     env: () => ({ PATH: process.env['PATH'] ?? '/usr/bin:/bin' }),
-    agents: () => [testAgent()],
+    agents,
     hooks: {} as never,
     workspaceRoot: () => repo,
     emit: (channel: string, payload: unknown) => {
@@ -193,6 +202,66 @@ describe('preparing an isolated pane', () => {
     expect(spawned).toHaveLength(0)
     await waitFor(() => spawned.length === 1)
     await waitFor(() => ptys[0]!.write.mock.calls.some(([data]) => data === 'fix the tests'))
+  })
+
+  it('leaves out an Enter at the end of what was typed, and says that the text is not sent', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const { manager, states, steps } = setupManager(repo, 'sleep 1')
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    for (const data of ['fix the\rtests', '\r', '\r']) manager.write(info.id, data)
+    await waitFor(() => (ptys[0]?.write.mock.calls.length ?? 0) > 0)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+
+    // The line break in the middle stays, behind a snapshot: an agent that reads lines starts on it.
+    expect(steps.start).toHaveBeenCalledTimes(1)
+    // Nothing counts as sent, neither for the pane nor for its unsent text.
+    expect(ptys[0]!.write.mock.calls.map(([data]) => data)).toEqual(['fix the\rtests'])
+    expect(states()).not.toContain('working')
+    expect(manager.get(info.id)).toMatchObject({ draft: true, notice: { text: expect.stringContaining('not sent') } })
+
+    manager.write(info.id, '\r')
+    await waitFor(() => ptys[0]!.write.mock.calls.length === 2)
+    expect(manager.get(info.id)!.notice).toBeUndefined()
+    expect(manager.get(info.id)!.status.state).toBe('working')
+  })
+
+  it.each([
+    ['an arrow after text', ['abc', '\x1b[D', '\r']],
+    ['backspaces after an arrow', ['abc', '\x1b[D', '\x7f', '\x7f', '\x7f', '\r']],
+    ['Ctrl-U, which may leave a part of the text', ['abc', '\x1b[D', '\x15', '\r']]
+  ])('keeps the unsent-text note while text may still be there: %s', async (_name, keys) => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const { manager } = setupManager(repo, 'sleep 1')
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    for (const data of keys) manager.write(info.id, data)
+
+    await waitFor(() => manager.get(info.id)?.notice !== undefined)
+  })
+
+  it('clears the unsent-text note when the agent ends', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const { manager } = setupManager(repo, 'sleep 1')
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    manager.write(info.id, 'abc\r')
+    await waitFor(() => manager.get(info.id)?.notice !== undefined)
+
+    ptys[0]!.exit()
+    expect(manager.get(info.id)!.notice).toBeUndefined()
+  })
+
+  it('does not call a plain Terminal an agent in the unsent-text note', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const terminal: DetectedAgent = { ...testAgent(), kind: 'shell', name: 'Terminal', short: 'terminal', command: 'sh', path: '/bin/sh' }
+    const { manager } = setupManager(repo, 'sleep 1', undefined, 60, () => [terminal])
+    const info = await manager.create({ agent: 'shell', cols: 80, rows: 24, isolate: true })
+    manager.write(info.id, 'abc\r')
+    await waitFor(() => manager.get(info.id)?.notice !== undefined)
+
+    expect(manager.get(info.id)!.notice!.text).toBe('Your text is in the pane but not sent. Press Enter when the command is ready.')
   })
 
   it('keeps what was typed when the setup fails and the pane is restarted', async () => {
@@ -340,6 +409,46 @@ describe('preparing an isolated pane', () => {
     expect(alive(pids[1]!)).toBe(true)
     expect(spawned).toHaveLength(0)
   })
+
+  it('checks the agent again after the old setup stops before replacing the pane', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    let agents = [testAgent()]
+    const command = 'test -e once || { touch once; echo begun; sleep 30; }'
+    const { manager, output } = setupManager(repo, command, undefined, 60, () => agents)
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    manager.write(info.id, 'keep me\r')
+    await waitFor(() => output().includes('begun'))
+
+    const restarting = manager.restart(info.id)
+    agents = []
+    await expect(restarting).rejects.toThrow('is not in Settings anymore')
+    expect(manager.get(info.id)?.status.state).toBe('failed')
+    await waitFor(() => output().includes('is not in Settings anymore'))
+    expect(spawned).toHaveLength(0)
+
+    agents = [testAgent()]
+    const retried = await manager.restart(info.id)
+    await waitFor(() => (ptys[0]?.write.mock.calls.length ?? 0) > 0)
+    expect(retried.id).not.toBe(info.id)
+    expect(ptys[0]!.write.mock.calls.map(([data]) => data)).toEqual(['keep me'])
+  }, 20_000)
+
+  it('leaves a running setup alone when its agent is gone and cannot be restarted', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    let agents = [testAgent()]
+    const { manager, output } = setupManager(repo, 'echo begun; sleep 30', undefined, 60, () => agents)
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    await waitFor(() => output().includes('begun'))
+
+    agents = []
+    await expect(manager.restart(info.id)).rejects.toThrow('is not in Settings anymore')
+    // The pane is still at its setup, so Stop has something to stop and the pane says how it ended.
+    manager.kill(info.id)
+    await waitFor(() => manager.get(info.id)!.status.state === 'failed', 12_000)
+    expect(spawned).toHaveLength(0)
+  }, 20_000)
 
   it('Stop process ends a running setup as stopped and stops its children', async () => {
     const repo = makeRepo()

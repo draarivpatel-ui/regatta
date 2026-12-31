@@ -478,8 +478,8 @@ function insideGitFolder(path: string, folder: string): boolean {
 
 /**
  * Which of these candidate folders git's ignore rules really name. ls-files --directory can also print
- * parent folders that are not ignored themselves, so this answer is only for the node_modules candidate
- * folders. Ordinary entries from ls-files are already git's own ignored answer and are trusted as such.
+ * parent folders that are not ignored themselves; those are dropped here, and the ignored files in them
+ * stay in the list with their own names.
  */
 async function reallyIgnoredSet(real: string, paths: string[], deadline: number): Promise<Set<string>> {
   const out = new Set<string>()
@@ -804,7 +804,9 @@ async function describeLeftover(candidate: Candidate, unknownUse: boolean, defer
       return { ...shown, repo, branch, state, ignoredFiles, removable: false, reason: 'Regatta cannot tell whether it is the worktree it made, so it was kept.' }
     }
     if (stateError !== null) throw stateError
-    if (state === 'unknown') throw new Error('git could not tell what work it holds')
+    if (state === 'unknown') {
+      return { ...shown, repo, branch, state, ignoredFiles, removable: false, reason: 'It holds a submodule, and git cannot see from here what is inside, so it was kept.' }
+    }
     return { ...shown, repo, branch, state, ignoredFiles, removable: true, reason: null }
   } catch (err) {
     const said = err instanceof Error ? firstLine(err.message) : ''

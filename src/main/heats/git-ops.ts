@@ -567,6 +567,40 @@ export async function branchCheckedOut(cwd: string, branch: string): Promise<boo
 }
 
 /**
+ * How a branch is in use, or null. `git worktree list` alone does not tell: during a rebase or a bisect the worktree is
+ * detached, a bare repository shows no branch, and on a disk that folds capitals another spelling is the same ref.
+ * Throws when a git folder cannot be read, so an unsure answer never deletes.
+ */
+async function branchInUse(root: string, name: string): Promise<string | null> {
+  const fold = (text: string): string => text.trim().replace(/^ref:\s*/, '').replace(/^refs\/heads\//, '').normalize('NFC').toLowerCase()
+  const wanted = fold(name)
+  if ((await registeredWorktrees(root)).some((entry) => entry.branch !== null && fold(entry.branch) === wanted)) return 'it is checked out in a worktree'
+  const read = <T>(get: () => T, missing: T): T => {
+    try {
+      return get()
+    } catch (err) {
+      if (['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '')) return missing
+      throw err
+    }
+  }
+  const common = await commonGitDir(root)
+  const linked = join(common, 'worktrees')
+  const uses: [file: string, why: string][] = [
+    ['HEAD', 'it is checked out in a worktree'],
+    ['rebase-merge/head-name', 'a rebase of it is not finished'],
+    ['rebase-merge/update-refs', 'a rebase that moves it is not finished'],
+    ['rebase-apply/head-name', 'a rebase of it is not finished'],
+    ['BISECT_START', 'a bisect that began on it is not finished']
+  ]
+  for (const dir of [common, ...read(() => readdirSync(linked), []).map((entry) => join(linked, entry))]) {
+    for (const [file, why] of uses) {
+      if (read(() => readFileSync(join(dir, file), 'utf8'), '').split('\n').some((line) => fold(line) === wanted)) return why
+    }
+  }
+  return null
+}
+
+/**
  * Creates a branch only when it is still free, in one git ref update. Returns false when another
  * actor won the race; anything else throws, and then the branch is left alone because ownership is unsure.
  */
@@ -928,7 +962,15 @@ export async function deleteOwnedBranch(
     return { deleted: false, reason: null }
   }
   if (expectedSha !== null && tip !== expectedSha) return keep(`Branch ${name} was kept: it no longer points to the recorded commit.`)
-  if (await branchCheckedOut(root, name)) return keep(`Branch ${name} was kept: it is checked out in a worktree.`)
+  try {
+    // Also a branch that only another spelling names now: a person renamed it.
+    const listed = (await git(['for-each-ref', '--format=%(refname)', 'refs/heads'], root)).split('\n').includes(ref)
+    if (!listed) return keep(`Branch ${name} was kept: it is spelled differently now, so a person renamed it.`)
+    const used = await branchInUse(root, name)
+    if (used) return keep(`Branch ${name} was kept: ${used}.`)
+  } catch (err) {
+    return keep(`Branch ${name} was kept: Git could not check whether it is in use (${errorText(err)}).`)
+  }
   try {
     const pushed = await branchPushEvidence(root, name)
     if (pushed) return keep(`Branch ${name} was kept: ${pushed}.`)
@@ -960,7 +1002,7 @@ export async function deleteOwnedBranch(
     }
   }
 
-  let parked: string
+  let parked = ''
   let common = ''
   let logPath = ''
   let snapshot = ''
@@ -981,11 +1023,21 @@ export async function deleteOwnedBranch(
       return { deleted: false, reason: `Branch ${name} was kept: its history changed while its commits were being kept, so it will be looked at again.`, parked, uniqueCommits }
     }
   } catch (err) {
-    return keep(`Branch ${name} was kept: a copy of its commits could not be made (${err instanceof Error ? err.message : String(err)}).`)
+    const why = err instanceof Error ? err.message : String(err)
+    if (parked) {
+      return {
+        deleted: false,
+        reason: `Branch ${name} was kept: a copy of its commits is at ${parked}, but its history could not be checked again (${why}).`,
+        parked,
+        uniqueCommits
+      }
+    }
+    return keep(`Branch ${name} was kept: a copy of its commits could not be made (${why}).`)
   }
   // The last looks before the delete: someone may have checked it out or added reflog entries while we were looking.
-  if (await branchCheckedOut(root, name)) return { deleted: false, reason: `Branch ${name} was kept: it is checked out in a worktree.`, parked, uniqueCommits }
   try {
+    const used = await branchInUse(root, name)
+    if (used) return { deleted: false, reason: `Branch ${name} was kept: ${used}.`, parked, uniqueCommits }
     if ((await reflogSnapshot(common, logPath)) !== snapshot) {
       return { deleted: false, reason: `Branch ${name} was kept: its history changed after the final worktree check, so it will be looked at again.`, parked, uniqueCommits }
     }

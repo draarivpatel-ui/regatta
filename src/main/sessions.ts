@@ -83,6 +83,8 @@ interface QueuedInput {
   /** A key such as Ctrl-U may have changed the line, so the agent may have got another text than `submitted`. */
   edited: boolean
   control?: WriteControl
+  /** Unsent text with a line break. An agent that reads line by line starts on it, so it waits for a snapshot too. */
+  lines?: boolean
 }
 
 /** The question on the screen when a step opened for a key that may be the answer to it. */
@@ -93,6 +95,11 @@ interface Asked {
   dialog: string | null
   screen: string
 }
+
+/** Shown when an Enter typed during the setup was left out. */
+const NOT_SENT_START = 'Your text is in the pane but not sent.'
+const notSentText = (agent: AgentKind): string => `${NOT_SENT_START} Press Enter when the ${agent === 'shell' ? 'command' : 'agent'} is ready.`
+const isNotSent = (text: string | undefined): boolean => text?.startsWith(NOT_SENT_START) === true
 
 interface PanePreparation {
   root: string
@@ -433,7 +440,7 @@ export class SessionManager {
         return
       }
       if (session.info.agent !== 'shell') this.deps.steps?.prepare?.(session.info.id, session.info.cwd)
-      for (const typed of preparation.held.splice(0)) this.write(session.info.id, ...typed)
+      this.giveHeld(session, preparation.held.splice(0))
     } catch (err) {
       if (!active() || preparation.abort.signal.aborted) {
         if (active() && preparation.stopRequested) this.failBeforeAgent(session, null, null)
@@ -441,6 +448,24 @@ export class SessionManager {
       }
       this.failBeforeAgent(session, null, err instanceof Error ? err.message : String(err))
     }
+  }
+
+  /**
+   * What was typed during the setup, without an Enter at its end. The agent has only just started: its terminal would still
+   * turn that Enter into a line break, and a later one could answer a question that nobody has read. A line break further
+   * up stays, but does not count as sent.
+   */
+  private giveHeld(session: Session, held: PanePreparation['held']): void {
+    let left = false
+    for (let last = held.length - 1; last >= 0; last--) {
+      const text = held[last]![0].replace(/(?:\x1b?[\r\n])+$/, '')
+      left ||= text !== held[last]![0]
+      held[last]![0] = text
+      if (text) break
+    }
+    const texts = held.filter(([text]) => text)
+    for (const [text, ...how] of texts) this.write(session.info.id, text, how[0], how[1], true)
+    if (left && texts.length > 0) this.notify(session.info.id, { text: notSentText(session.info.agent) })
   }
 
   private failBeforeAgent(session: Session, code: number | null, message: string | null): void {
@@ -481,6 +506,7 @@ export class SessionManager {
       const code = signal ? null : exitCode
       info.exitCode = code
       this.applyStatus(session, session.tracker.onExit(code))
+      if (isNotSent(info.notice?.text)) this.notify(info.id, null)
       this.deps.emit('session:exit', { id: info.id, exitCode: code })
       this.onSessionExit?.(info.id)
     })
@@ -714,10 +740,10 @@ export class SessionManager {
       }, ceilingMs)
     })
     const opens = !session.stepOpen
-    const begun = this.beginStep(session, job?.submitted.slice(0, STEP_LABEL), job !== undefined && !job.submit)
+    const begun = this.beginStep(session, job?.submitted.slice(0, STEP_LABEL), job !== undefined && !job.submit && !job.lines)
     if (opens && job?.submitted) session.stepFor = job
     // It is about the prompt before, unless this is the first letter of an answer that Enter sends.
-    if (opens && session.asked) session.stepUnnamed = true
+    if (opens && (session.asked || job?.lines)) session.stepUnnamed = true
     let long = false
     const show = setTimeout(() => {
       long = true
@@ -786,7 +812,7 @@ export class SessionManager {
    * that can answer the question on the screen: the agent goes on the moment it gets it.
    */
   private mustWait(s: Session, job: QueuedInput): boolean {
-    if (!job.submit && !(job.answers && s.state === 'waiting')) return false
+    if (!job.submit && !job.lines && !(job.answers && s.state === 'waiting')) return false
     return this.needsStep(s) || (s.stepOpen && s.opening !== null && !s.stepLate && !this.usesHooks(s))
   }
 
@@ -808,6 +834,7 @@ export class SessionManager {
     if (job.fromUser && !isTerminalReport(job.data)) s.awaitingEcho = true
     s.pty.write(job.data)
     if (s.asked && job.answers) s.asked.sent = true
+    if (job.submit && isNotSent(s.info.notice?.text)) this.notify(s.info.id, null)
     if (job.fromUser && job.submit) this.onUserSubmit?.(s.info.id, job.submitted, job.edited)
     this.applyStatus(s, s.tracker.onInput(job.data, job.submit))
     job.control?.delivered?.()
@@ -856,7 +883,8 @@ export class SessionManager {
     }
   }
 
-  write(id: string, data: string, fromUser = true, control?: WriteControl): void {
+  /** `unsent` is text from before the agent started: a line break in it is no Enter. */
+  write(id: string, data: string, fromUser = true, control?: WriteControl, unsent = false): void {
     const s = this.sessions.get(id)
     if (s?.preparation && !s.preparation.done && s.info.status.state === 'starting') {
       if (data.includes('\x03')) this.kill(id)
@@ -879,7 +907,8 @@ export class SessionManager {
     if (interrupt) this.cancelQueued(s)
     let submitted = ''
     // Keys and paste marks are left out of the label only. The terminal gets the data as it is.
-    const typed = typedText(s.heldKey, data.slice(interruptAt + 1), Date.now())
+    const keys = typedText(s.heldKey, data.slice(interruptAt + 1), Date.now())
+    const typed = unsent ? keys.replace(/\r/g, '\n') : keys
     for (const ch of typed) {
       if (ch === '\r') {
         if (s.typed.trim()) submitted = s.typed.trim().slice(0, MAX_PROMPT)
@@ -894,7 +923,7 @@ export class SessionManager {
     const submit = typed.includes('\r')
     const edited = s.edited || (!isTerminalReport(data) && editsLine(data.slice(interruptAt + 1)))
     s.edited = edited && !submit
-    const job: QueuedInput = { data, at: performance.now(), fromUser, submit, answers: !submit && canAnswer(data, s.info.agent), submitted, edited, control }
+    const job: QueuedInput = { data, at: performance.now(), fromUser, submit, answers: !submit && canAnswer(data, s.info.agent), submitted, edited, control, lines: unsent && typed.includes('\n') }
     // Pressing Enter on an idle agent starts its work, and so does the answer to its question. The opening checkpoint
     // must exist before the agent can touch a file, so that input (and anything typed after it) waits for the snapshot.
     if (interrupt || (!s.draining && s.inputQueue.length === 0 && !this.mustWait(s, job))) {
@@ -1014,21 +1043,34 @@ export class SessionManager {
   async restart(id: string): Promise<SessionInfo> {
     const s = this.sessions.get(id)
     if (!s) throw new Error(`No session ${id}`)
-    // Two setups must not work in one folder. The pane stays until the old one has ended.
-    if (s.preparation && !s.preparation.done) {
-      s.preparation.abort.abort()
-      await s.preparation.ended
-      if (this.sessions.get(id) !== s) throw new Error(`No session ${id}`)
-    }
-    const opts = { ...s.opts, cwd: s.info.cwd, title: s.info.title, isolate: false, account: s.info.account }
-    const preparation = s.preparation && { ...s.preparation }
-    const brief = s.info.notice?.brief
+    // Asked before anything is stopped: a pane that cannot start again keeps its setup, and the pane stays as it is.
     const agent = this.deps.agents().find((a) => a.kind === s.info.agent)
     if (!agent) {
       const name = this.knownAgentNames.get(s.info.agent) ?? 'This agent'
       throw new Error(`${name} is not in Settings anymore. The pane stays open as text.`)
     }
     if (!agent.installed || !agent.path) throw new Error(`${agent.name} is not installed (could not find "${agent.command}" on PATH)`)
+    // Two setups must not work in one folder. The pane stays until the old one has ended.
+    if (s.preparation && !s.preparation.done) {
+      s.preparation.abort.abort()
+      await s.preparation.ended
+      if (this.sessions.get(id) !== s) throw new Error(`No session ${id}`)
+      const now = this.deps.agents().find((a) => a.kind === s.info.agent)
+      if (!now) {
+        const name = this.knownAgentNames.get(s.info.agent) ?? 'This agent'
+        const message = `${name} is not in Settings anymore. The pane stays open as text.`
+        this.failBeforeAgent(s, null, message)
+        throw new Error(message)
+      }
+      if (!now.installed || !now.path) {
+        const message = `${now.name} is not installed (could not find "${now.command}" on PATH)`
+        this.failBeforeAgent(s, null, message)
+        throw new Error(message)
+      }
+    }
+    const opts = { ...s.opts, cwd: s.info.cwd, title: s.info.title, isolate: false, account: s.info.account }
+    const preparation = s.preparation && { ...s.preparation }
+    const brief = s.info.notice?.brief
     this.remove(id)
     const info = await this.create(opts, undefined, preparation)
     // The note stood right above the Restart button and holds text the person may still need.
