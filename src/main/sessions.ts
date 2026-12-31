@@ -1080,6 +1080,12 @@ export class SessionManager {
         throw new Error(message)
       }
     }
+    // The disk of the folder can come back. Until then the pane keeps its text, which is nowhere else.
+    if (!isDirectory(s.info.cwd)) {
+      const message = `The folder ${s.info.cwd} is not there.`
+      if (s.preparation && !s.preparation.done) this.failBeforeAgent(s, null, message)
+      throw new Error(message)
+    }
     const opts = { ...s.opts, cwd: s.info.cwd, title: s.info.title, isolate: false, account: s.info.account }
     const preparation = s.preparation && { ...s.preparation }
     const brief = s.info.notice?.brief

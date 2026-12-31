@@ -2,7 +2,7 @@
 // copied the way heats copy them, or the project's typed setup command runs first, visibly and stoppably.
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -545,5 +545,22 @@ describe('a pane in a second project', () => {
     await expect(manager.create({ agent: 'gemini', cols: 80, rows: 24, cwd: missing })).rejects.toThrow(/not there|does not exist/)
     await expect(manager.create({ agent: 'gemini', cols: 80, rows: 24, cwd: missing, isolate: true })).rejects.toThrow(/not there|does not exist/)
     expect(spawned).toHaveLength(0)
+  })
+
+  it('keeps the pane and its brief when Restart finds the folder gone, and starts once it is back', async () => {
+    const open = makeRepo()
+    const folder = temp('regatta-pane-away-')
+    const { manager } = setupManager(open)
+    const pane = await manager.create({ agent: 'gemini', cols: 80, rows: 24, cwd: folder })
+    manager.notify(pane.id, { text: 'Not sent.', brief: 'the only copy' })
+    renameSync(folder, `${folder}-away`)
+
+    await expect(manager.restart(pane.id)).rejects.toThrow('is not there')
+    expect(manager.list().map((s) => [s.id, s.notice?.brief])).toEqual([[pane.id, 'the only copy']])
+
+    renameSync(`${folder}-away`, folder)
+    const back = await manager.restart(pane.id)
+    expect(back.cwd).toBe(folder)
+    expect(back.notice?.brief).toBe('the only copy')
   })
 })
