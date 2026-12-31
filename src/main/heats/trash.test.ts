@@ -25,6 +25,7 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
+import { emptyConfirmedTrash as emptyTrash } from '../../../test/confirm-trash'
 import { supportsRelativeWorktrees } from '../../../test/git-features'
 
 // Hooks on rmSync and openSync, so a test can make something happen at the exact moment Empty trash deletes a
@@ -84,8 +85,6 @@ import {
   addDetachedWorktree,
   addWorktree,
   commitAll,
-  emptyTrash as emptySelected,
-  trashEntryKey,
   listTrash,
   LOST_ENTRY_RECORD,
   provideModules,
@@ -100,17 +99,6 @@ import {
 import type { OwnedWorktree, TrashEntryMeta } from './git-ops'
 import { withRepoLock } from './repo-lock'
 import { emptyStorageTrash, removeWorktrees } from '../storage'
-
-// These engine tests confirm the existing entries without a listTrash pass, which
-// can repair the broken records the tests are about to present to the engine.
-function emptyTrash(worktreesDir: string, lock?: typeof withRepoLock) {
-  const dir = join(realpathSync(worktreesDir), TRASH_DIR_NAME)
-  const confirmed = existsSync(dir) ? readdirSync(dir).map((name) => {
-    const entryPath = join(dir, name)
-    return { entryPath, confirmation: trashEntryKey(entryPath) }
-  }) : []
-  return emptySelected(worktreesDir, lock, confirmed)
-}
 
 const IDENTITY = ['-c', 'user.name=Regatta Test', '-c', 'user.email=test@regatta.local', '-c', 'commit.gpgsign=false']
 
