@@ -101,7 +101,7 @@ export class PaneReturn {
   private drawnTimer: NodeJS.Timeout | null = null
   private attempt = 0
   /** The panes whose folder is not there, and those where nobody could look. */
-  private readonly missing = new Map<string, 'no-folder' | 'unlooked'>()
+  private readonly missing = new Map<string, 'no-folder' | 'no-project' | 'unlooked'>()
   private readonly errors = new Map<string, string>()
   private readonly starting = new Set<string>()
 
@@ -422,11 +422,24 @@ export class PaneReturn {
   }
 
   private async look(id: string, pane: SavedPane): Promise<void> {
-    // A worktree whose .git file is gone is only what was left of it, and git would take its files for ones of another folder.
-    let there = await this.ask(pane.cwd, async (path) => (await stat(path)).isDirectory())
-    if (there && pane.worktree) there = await this.ask(pane.worktree, (path) => worktreeBelongs(path))
-    if (there) this.missing.delete(id)
-    else this.missing.set(id, there === false ? 'no-folder' : 'unlooked')
+    // A worktree whose project link is broken is there, but git would take its files for ones of another folder.
+    const cwdThere = await this.ask(pane.cwd, async (path) => (await stat(path)).isDirectory())
+    if (!cwdThere) {
+      this.missing.set(id, cwdThere === false ? 'no-folder' : 'unlooked')
+      return
+    }
+    if (!pane.worktree) {
+      this.missing.delete(id)
+      return
+    }
+    const folderThere = await this.ask(pane.worktree, async (path) => (await stat(path)).isDirectory())
+    if (!folderThere) {
+      this.missing.set(id, folderThere === false ? 'no-folder' : 'unlooked')
+      return
+    }
+    const belongs = await this.ask(pane.worktree, (path) => worktreeBelongs(path))
+    if (belongs) this.missing.delete(id)
+    else this.missing.set(id, belongs === false ? 'no-project' : 'unlooked')
   }
 
   /** The answer, or null when there is none: it takes too long, or the disk does not let us look. */

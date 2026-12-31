@@ -331,6 +331,7 @@ export type ReturnedKind =
   | 'sign-in' // the sign-in of the chat was removed
   | 'setup' // the folder of an isolated pane was not finished
   | 'no-folder'
+  | 'no-project' // the folder is there, but its worktree is no longer connected to its project
   | 'unlooked' // the disk of the folder gave no answer
   | 'no-agent' // removed from Settings
   | 'not-installed'
