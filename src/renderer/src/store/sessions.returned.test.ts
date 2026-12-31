@@ -123,3 +123,15 @@ it('does not replace a sidebar tab the person already chose', async () => {
   const { ui } = await open()
   expect(ui.getState().sidebarTab).toBe('fleet')
 })
+
+it('uses a layout that Try again brings back unless a pinned one is there', async () => {
+  state.layout = null
+  const { ui } = await open()
+  expect(ui.getState()).toMatchObject({ layoutId: 'four', layoutPinned: false })
+  emit('panes:changed', { ...state, layout: { id: 'six', pinned: true } })
+  expect(ui.getState()).toMatchObject({ layoutId: 'six', layoutPinned: true })
+
+  ui.getState().setLayout('one')
+  emit('panes:changed', { ...state, layout: { id: 'nine', pinned: true } })
+  expect(ui.getState()).toMatchObject({ layoutId: 'one', layoutPinned: true })
+})

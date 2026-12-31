@@ -700,6 +700,19 @@ describe('release return faults', () => {
     expect(b.back.state().layout).toEqual({ id: 'six', pinned: true })
   })
 
+  it.each([
+    [{ id: 'one', pinned: false }, { id: 'six', pinned: true }],
+    [{ id: 'four', pinned: true }, { id: 'four', pinned: true }]
+  ] as const)('lets a pinned recovery layout replace only the automatic one, never a chosen one', (given, expected) => {
+    plant(pane())
+    app().kill()
+    app().kill()
+    const a = app()
+    a.back.setLayout(given)
+    a.back.tryAgain()
+    expect(a.back.state().layout).toEqual(expected)
+  })
+
   it('does not bind the old chat to a different saved sign-in with a recycled id', async () => {
     const { AccountStore } = await import('./accounts')
     const fresh = () => new AccountStore({ dataDir: dir, home: dir, emit: () => {} })
