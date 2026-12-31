@@ -478,10 +478,14 @@ describe('SpotFixEngine.start refusals', () => {
     openProject = project
     worktree = join(project, '..', `${project.split('/').pop()}-wt`)
     git(['worktree', 'add', '-q', '-b', 'spot-worktree', worktree], project)
-    const started = await engine.start(request())
-    expect(started.status).toBe('running')
-    engine.stop(started.id)
-    await settle(engine, started.id)
+    try {
+      const started = await engine.start(request())
+      expect(started.status).toBe('running')
+      engine.stop(started.id)
+      await settle(engine, started.id)
+    } finally {
+      git(['worktree', 'remove', '--force', worktree], project)
+    }
   })
 
   it('names the project of another project worktree rather than the worktree folder', async () => {
@@ -492,7 +496,11 @@ describe('SpotFixEngine.start refusals', () => {
     const { engine, project } = makeHarness({ servingPanes: async () => [{ ...servingPane(openProject), serverCwd: worktree }], projects: () => [other] })
     openProject = project
     const name = other.split('/').pop()
-    await expectReject(engine.start(request()), `This page is served by a pane in ${name}, so a Spot fix would have to change that project.`)
+    try {
+      await expectReject(engine.start(request()), `This page is served by a pane in ${name}, so a Spot fix would have to change that project.`)
+    } finally {
+      git(['worktree', 'remove', '--force', worktree], other)
+    }
   })
 
   it('lets a server in a folder inside the open project start', async () => {
