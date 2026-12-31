@@ -140,6 +140,8 @@ export default async function spotfix() {
       await win.click('[data-testid=spotfix-send]')
       await win.waitForSelector('[data-testid=spotfix-card]', { timeout: 10000 })
       t.check('a card opened beside the preview', (await win.locator('[data-testid=spotfix-card]').count()) === 1)
+      const scope = await win.locator('[data-testid=spotfix-project]').innerText()
+      t.check('the card names the project it will change', scope.includes(proj.split('/').pop() ?? ''), scope)
     })
 
     await t.step('the card shows before, after and the changed files', async () => {

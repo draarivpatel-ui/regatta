@@ -53,6 +53,7 @@ import { NightWatch } from './nightwatch/engine'
 import { bootDevice, listDevices, openSimulator, screenshotDevice, shutdownDevice } from './device'
 import { readThread } from './thread'
 import { Notifier } from './notifier'
+import { panesServingUrl } from './ports'
 import { runSearch } from './search'
 import { SessionManager } from './sessions'
 import { SettingsStore } from './settings'
@@ -435,6 +436,7 @@ else if (!isFirst) {
     detectChecks: (cwd) => detectChecks(cwd),
     runChecks: (specs, cwd, env, opts) => runChecks(specs, cwd, env, opts),
     emit: (fix) => send('spotfix:changed', fix),
+    servingPanes: (url) => panesServingUrl(url, s.list()),
     // A Spot fix refuses to start while another agent may be changing the same folder: a pane there that is
     // working, waiting or quiet, a running Chat turn there, or a flow run that works in the project itself.
     // Folders are compared canonically (realpath, same/inside/holding), so a pane in a subfolder of the

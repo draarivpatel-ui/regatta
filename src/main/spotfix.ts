@@ -14,10 +14,11 @@ import type { CheckpointStep, LeftOutFiles, RollbackResult, StepFile } from '../
 import type { CheckResult, CheckSpec } from '../shared/heats'
 import { isLocalUrl, SPOTFIX_AGENTS } from '../shared/spotfix'
 import type { SpotFix, SpotFixCheck, SpotFixRequest, SpotFixRound, SpotFixStatus } from '../shared/spotfix'
-import type { AgentKind, DetectedAgent } from '../shared/types'
+import type { AgentKind, DetectedAgent, SessionInfo } from '../shared/types'
+import { projectLabel } from '../shared/projects'
 import { writeFileAtomic } from './atomic'
 import type { RunHandle, RunOptions, RunResult } from './heats/runner'
-import { related } from './paths'
+import { canonical, related } from './paths'
 
 /**
  * Extra arguments per agent that keep it from running commands. Restricted mode removes every Claude Code
@@ -105,6 +106,8 @@ export interface SpotFixDeps {
   runChecks: (specs: CheckSpec[], cwd: string, env: Record<string, string>, opts?: { signal?: AbortSignal }) => Promise<CheckResult[]>
   /** Names of panes or runs already working in that folder; the coordinator wires it in index.ts. */
   othersWorking?: (cwd: string) => string[]
+  /** Live panes whose process tree serves this page's port, when the system can say. */
+  servingPanes?: (url: string) => Promise<SessionInfo[]>
   emit: (fix: SpotFix) => void
 }
 
@@ -323,6 +326,13 @@ export class SpotFixEngine {
       throw new Error('This agent cannot be used for a Spot fix.')
     }
     const cwd = resolve(this.deps.root())
+    const serving = (await this.deps.servingPanes?.(url)) ?? []
+    const wrong = serving.filter((pane) => canonical(pane.project ?? pane.cwd) !== canonical(cwd))
+    if (wrong.length > 0) {
+      const target = wrong[0]!.project ?? wrong[0]!.cwd
+      const names = [cwd, ...serving.map((pane) => pane.project ?? pane.cwd)]
+      throw new Error(`This page is served by a pane in ${projectLabel(target, names)}, so a Spot fix would have to change that project.`)
+    }
     if (this.activeFor(cwd)) {
       throw new Error('A Spot fix is already running for this project folder.')
     }

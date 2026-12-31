@@ -1,4 +1,7 @@
 import type { SessionState } from '@shared/types'
+import { projectLabel } from '@shared/projects'
+
+export { projectLabel }
 
 /** "4 s", "3 m", "2 h" since `since`. */
 export function ago(since: number, now: number): string {
@@ -32,20 +35,6 @@ export const STATE_COLOR: Record<SessionState, string> = {
 export function basename(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean)
   return parts[parts.length - 1] ?? path
-}
-
-/** A short project name, with enough parent folders to tell same named projects apart. */
-export function projectLabel(path: string, paths: string[]): string {
-  const parts = path.split(/[\\/]/).filter(Boolean)
-  const base = parts[parts.length - 1] ?? path
-  const others = paths.filter((other) => other !== path)
-  if (!others.some((other) => basename(other) === base)) return base
-  for (let count = 2; count <= parts.length; count++) {
-    const candidate = parts.slice(-count).join('/')
-    const same = others.some((other) => other.split(/[\\/]/).filter(Boolean).slice(-count).join('/') === candidate)
-    if (!same) return candidate
-  }
-  return path
 }
 
 /** Where a pane works, as the lists say it: its project when there are several, and the folder of its own if it has one. */

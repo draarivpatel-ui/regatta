@@ -2,6 +2,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launch } from './lib.mjs'
@@ -50,6 +51,28 @@ function real(path) {
   } catch {
     return path
   }
+}
+
+async function freePort() {
+  const server = createServer()
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = server.address().port
+  await new Promise((resolve) => server.close(resolve))
+  return port
+}
+
+async function waitForUrl(url, timeout = 10000) {
+  const end = Date.now() + timeout
+  while (Date.now() < end) {
+    try {
+      const answer = await fetch(url)
+      if (answer.ok) return true
+    } catch {
+      // The server is not up yet.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 120))
+  }
+  return false
 }
 
 export default async function twoProjects() {
@@ -194,6 +217,24 @@ export default async function twoProjects() {
         const removed = await invoke(win, 'storage:removeWorktrees', [leftover.path])
         t.check('the worktree moves to Regatta trash', (removed.moved ?? []).includes(leftover.path) && !existsSync(leftover.path), JSON.stringify(removed.moved))
       }
+    })
+
+    await t.step('a Spot fix refuses a page served by another project', async () => {
+      writeFileSync(join(plain, 'index.html'), '<h1>Plain project</h1>\n')
+      const shellPane = await invoke(win, 'session:create', { agent: 'shell', cols: 80, rows: 24, cwd: plain })
+      const port = await freePort()
+      await win.evaluate(([id, command]) => window.regatta.send('session:write', id, command), [shellPane.id, `python3 -m http.server ${port} --bind 127.0.0.1\r`])
+      const url = `http://127.0.0.1:${port}/`
+      t.check('the plain project server is up', await waitForUrl(url), url)
+      const refused = await invokeCatch(win, 'spotfix:start', { url, instruction: 'Change the heading', agent: 'fake', mode: 'manual' })
+      t.check(
+        'the refusal plainly names the project it would otherwise change',
+        Boolean(refused.error) && refused.error.includes('served by a pane in inner-project') && refused.error.includes('would have to change that project'),
+        refused.error ?? 'started'
+      )
+      const fixes = await invoke(win, 'spotfix:list')
+      t.check('nothing starts in the wrong project', fixes.length === 0, String(fixes.length))
+      await invoke(win, 'session:remove', shellPane.id)
     })
 
     await t.step('a plain folder works and a missing folder is refused cleanly', async () => {

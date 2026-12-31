@@ -1,0 +1,59 @@
+import { expect, it } from 'vitest'
+import type { SessionInfo } from '../shared/types'
+import { localUrlPort, panesServingUrl, type PortProbe } from './ports'
+
+function pane(pid: number, project: string, cwd = project): SessionInfo {
+  return {
+    id: `s${pid}`,
+    agent: 'shell',
+    title: 'Terminal',
+    cwd,
+    project,
+    command: 'sh',
+    args: [],
+    createdAt: 1,
+    pid,
+    status: { state: 'working', since: 1, reason: 'working', source: 'process' },
+    exitCode: null,
+    signals: 'output',
+    worktree: null,
+    branch: null,
+    limit: null,
+    transcriptPath: null,
+    account: null
+  }
+}
+
+function probe(listeners: number[], pairs: [number, number][]): PortProbe {
+  return {
+    listeners: async () => listeners,
+    parents: async () => new Map(pairs)
+  }
+}
+
+it('reads written and default ports of local URLs', () => {
+  expect(localUrlPort('http://127.0.0.1:5173/')).toBe(5173)
+  expect(localUrlPort('http://localhost/')).toBe(80)
+  expect(localUrlPort('https://localhost/')).toBe(443)
+  expect(localUrlPort('file:///tmp/page.html')).toBeNull()
+})
+
+it('finds the pane whose descendant serves the port', async () => {
+  const server = pane(100, '/projects/open')
+  const other = pane(200, '/projects/other')
+  const found = await panesServingUrl('http://127.0.0.1:5173/', [server, other], probe([431], [[431, 130], [130, 100], [100, 1], [200, 1]]))
+  expect(found.map((x) => x.id)).toEqual([server.id])
+})
+
+it('returns no pane when the server is outside Regatta or detached from it', async () => {
+  const open = pane(100, '/projects/open')
+  expect(await panesServingUrl('http://127.0.0.1:5173/', [open], probe([431], [[431, 1]]))).toEqual([])
+  expect(await panesServingUrl('http://127.0.0.1:5173/', [open], probe([], []))).toEqual([])
+})
+
+it('returns every pane when a port has listeners in several panes', async () => {
+  const one = pane(100, '/projects/one')
+  const two = pane(200, '/projects/two')
+  const found = await panesServingUrl('http://localhost:3000/', [one, two], probe([101, 202], [[101, 100], [202, 200]]))
+  expect(new Set(found.map((x) => x.id))).toEqual(new Set([one.id, two.id]))
+})

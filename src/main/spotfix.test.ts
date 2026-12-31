@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { CheckResult, CheckSpec } from '../shared/heats'
-import type { AgentKind, DetectedAgent } from '../shared/types'
+import type { AgentKind, DetectedAgent, SessionInfo } from '../shared/types'
 import type { SpotFix, SpotFixPick, SpotFixRequest } from '../shared/spotfix'
 import { Checkpoints } from './checkpoints'
 import { SPOTFIX_ARGS, SpotFixEngine, buildPrompt } from './spotfix'
@@ -45,6 +45,28 @@ function makeProject(startFiles: Record<string, string>): string {
   git(['add', '.'], dir)
   git([...IDENTITY, 'commit', '-m', 'initial commit'], dir)
   return dir
+}
+
+function servingPane(project: string): SessionInfo {
+  return {
+    id: `serving-${project}`,
+    agent: 'shell',
+    title: 'Terminal',
+    cwd: project,
+    project,
+    command: 'sh',
+    args: [],
+    createdAt: 1,
+    pid: 100,
+    status: { state: 'working', since: 1, reason: 'working', source: 'process' },
+    exitCode: null,
+    signals: 'output',
+    worktree: null,
+    branch: null,
+    limit: null,
+    transcriptPath: null,
+    account: null
+  }
 }
 
 function agent(kind: AgentKind, installed: boolean): DetectedAgent {
@@ -99,6 +121,7 @@ interface HarnessOptions {
     opts?: { signal?: AbortSignal }
   ) => Promise<CheckResult[]>
   othersWorking?: (cwd: string) => string[]
+  servingPanes?: (url: string) => Promise<SessionInfo[]>
   /** Replaces the stub runner entirely (a test can make it throw or hang). */
   run?: (opts: RunOptions) => RunHandle
   /** Overrides individual checkpoint-store methods while the real store still backs the rest. */
@@ -174,6 +197,7 @@ function makeHarness(options: HarnessOptions = {}): Harness {
     othersWorking: options.othersWorking,
     emit: (fix) => emitted.push(fix)
   }
+  ;(deps as unknown as { servingPanes?: HarnessOptions['servingPanes'] }).servingPanes = options.servingPanes
 
   return {
     engine: new SpotFixEngine(deps),
@@ -356,6 +380,31 @@ describe('SpotFixEngine.start refusals', () => {
     await expectReject(engine.start(request()), 'already running')
     engine.stop(first.id)
     await settle(engine, first.id)
+  })
+
+
+  it('refuses a page served by a pane of another project before anything starts', async () => {
+    const otherProject = temp('regatta-spot-other-')
+    const serving = [servingPane(otherProject)]
+    const { engine, calls, dataDir } = makeHarness({ servingPanes: async () => serving })
+    let message = ''
+    try {
+      await engine.start(request())
+    } catch (err) {
+      message = err instanceof Error ? err.message : String(err)
+    }
+    expect(message).toBe(`This page is served by a pane in ${otherProject.split('/').pop()}, so a Spot fix would have to change that project.`)
+    expect(message.split('.').filter(Boolean)).toHaveLength(1)
+    expect(calls).toHaveLength(0)
+    expect(existsSync(join(dataDir, 'spotfix'))).toBe(false)
+  })
+
+  it('lets a page served by a pane of the open project start', async () => {
+    const { engine, project } = makeHarness({ servingPanes: async () => [servingPane(project)] })
+    const started = await engine.start(request())
+    expect(started.status).toBe('running')
+    engine.stop(started.id)
+    await settle(engine, started.id)
   })
 
   // Finding 5: another agent already working in the folder blocks the start.
