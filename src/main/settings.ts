@@ -59,6 +59,32 @@ function validDraft(draft: CustomAgentDraft): { name: string; command: string; a
   return { name, command, args: [...draft.args] }
 }
 
+
+/**
+ * Setup commands keyed by the folder itself, not by one spelling of it. A direct path to the folder
+ * wins over a link or another spelling of the same folder; anything left is kept in order. This is
+ * what lets Settings show, replace and clear the same command main will run.
+ */
+function canonicalSetupCommands(commands: Record<string, string>): Record<string, string> {
+  const entries = Object.entries(commands).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+  const out: Record<string, string> = {}
+  for (const ownKey of [true, false]) {
+    for (const [folder, command] of entries) {
+      const key = canonical(folder)
+      let direct = folder === key
+      if (!direct) {
+        try {
+          direct = !lstatSync(folder).isSymbolicLink()
+        } catch {
+          direct = false
+        }
+      }
+      if (direct === ownKey && !(key in out)) out[key] = command
+    }
+  }
+  return out
+}
+
 export class SettingsStore {
   private data: StoredSettings = { workspaceRoot: null, recent: [], prefs: { ...DEFAULT_PREFS }, customAgents: [] }
   private readonly file: string
@@ -93,7 +119,7 @@ export class SettingsStore {
     if (last && before !== last && existsSync(last)) this.opened = last
     const root = (this.opened ??= fallbackRoot)
     if (before && before !== root) this.cameBack()
-    return { root, name: basename(root) || root, recent: this.data.recent.filter((r) => r !== root) }
+    return { root, name: basename(root) || root, recent: this.data.recent.filter((r) => r !== root), canonicalRoot: canonical(root) }
   }
 
   /**
@@ -110,17 +136,13 @@ export class SettingsStore {
   }
 
   prefs(): Prefs {
-    return this.data.prefs
+    const commands = this.data.prefs.projectSetupCommands
+    return commands ? { ...this.data.prefs, projectSetupCommands: canonicalSetupCommands(commands) } : this.data.prefs
   }
 
   /** The setup command typed for this project, found by the folder itself rather than its spelling. */
   projectSetup(project: string): string {
-    const commands = this.data.prefs.projectSetupCommands ?? {}
-    const wanted = canonical(project)
-    for (const [root, command] of Object.entries(commands)) {
-      if (typeof command === 'string' && canonical(root) === wanted) return command
-    }
-    return ''
+    return canonicalSetupCommands(this.data.prefs.projectSetupCommands ?? {})[canonical(project)] ?? ''
   }
 
   /** Remembers a folder chosen for a pane with the recent projects, without making it the open project. */
@@ -156,8 +178,10 @@ export class SettingsStore {
   }
 
   setPrefs(patch: Partial<Prefs>): Prefs {
-    this.save({ ...this.data, prefs: { ...this.data.prefs, ...patch } })
-    return this.data.prefs
+    const next = { ...patch }
+    if (next.projectSetupCommands) next.projectSetupCommands = canonicalSetupCommands(next.projectSetupCommands)
+    this.save({ ...this.data, prefs: { ...this.data.prefs, ...next } })
+    return this.prefs()
   }
 
   setWorkspace(root: string): void {

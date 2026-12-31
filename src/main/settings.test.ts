@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { canonical } from './paths'
 import { SettingsStore } from './settings'
 
 let dir: string
@@ -95,6 +96,25 @@ it('finds a setup command for the same project through a link or other capitals,
   if (existsSync(capitals)) expect(probe.projectSetup?.(capitals) ?? '').toBe('npm install')
   expect(probe.projectSetup?.(other) ?? '').toBe('')
   expect(probe.projectSetup?.(join(other, 'inside')) ?? '').toBe('')
+})
+
+it('keeps one visible setup command for duplicate spellings of a project', () => {
+  const real = join(dir, 'RealProject')
+  const link = join(dir, 'linked-project')
+  mkdirSync(real)
+  symlinkSync(real, link, 'dir')
+  const settings = new SettingsStore(dir)
+
+  const key = canonical(real)
+  settings.setPrefs({ projectSetupCommands: { [link]: 'old command', [real]: 'new command' } })
+  expect(settings.projectSetup(real)).toBe('new command')
+  expect(settings.prefs().projectSetupCommands).toEqual({ [key]: 'new command' })
+
+  settings.setPrefs({ projectSetupCommands: { [link]: 'linked command' } })
+  expect(settings.projectSetup(real)).toBe('linked command')
+  expect(settings.prefs().projectSetupCommands).toEqual({ [key]: 'linked command' })
+  settings.setPrefs({ projectSetupCommands: {} })
+  expect(settings.projectSetup(real)).toBe('')
 })
 
 it('remembers a chosen folder with the recent projects without changing the open one', () => {
