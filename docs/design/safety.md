@@ -86,7 +86,8 @@ what the user chose after being shown it; that is the user's own action, like em
      merge, rebase, cherry-pick, revert or bisect counts as unsaved, and a folder git cannot open makes the lane
      unknown. The index is read one entry at a time, so the listing of a very
      large project does not fill a fixed output buffer. An ignored real folder named node_modules at any depth
-     counts as derived dependency content only when git tracks nothing in it and it is not a link; other ignored
+     counts as derived dependency content only when git tracks nothing in it, no package in it is a git
+     repository and it is not a link; a file written by hand into an installed package is not noticed; other ignored
      files keep their own state and up to two names are shown. The ignored scan stops as soon as two such names
      are known; if it cannot finish inside its two-second budget, the state is unknown, never merged. If git
      cannot answer, the state is unknown, the row counts as in use and says that Refresh can try again. A lane

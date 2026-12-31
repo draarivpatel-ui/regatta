@@ -652,6 +652,20 @@ describe('scanStorage worktree state', () => {
     expect(row.ignoredFiles.length).toBeGreaterThan(0)
   }, 30000)
 
+  it('does not treat node_modules as derived when a package in it is a git repository', async () => {
+    const repo = makeRepo('node_modules/\n')
+    const worktreesDir = temp('regatta-storage-state-modules-clone-')
+    for (const [name, pkg] of [['plain', 'left'], ['scoped', '@me/left']] as const) {
+      const clone = join(addWorktree(repo, worktreesDir, 'proj', name), 'node_modules', pkg)
+      mkdirSync(clone, { recursive: true })
+      sh(['init', '-b', 'main'], clone)
+      sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], clone)
+    }
+
+    const report = await scanStorage(deps({ worktreesDir }))
+    for (const name of ['plain', 'scoped']) expect(rowOf(report, name)).toMatchObject({ state: 'ignored', ignoredFiles: ['node_modules'] })
+  }, 30000)
+
   it('names up to two other ignored entries without calling them unsaved work', async () => {
     const repo = makeRepo('.env\ndist/\n*.log\n')
     const worktreesDir = temp('regatta-storage-state-ignored-names-')

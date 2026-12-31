@@ -615,6 +615,17 @@ async function hasTrackedFiles(real: string, path: string, deadline: number): Pr
   return found
 }
 
+/** True when a package in this node_modules folder is a git repository: a clone somebody works in, not an installed copy. */
+async function hasClonedPackage(modules: string, deadline: number): Promise<boolean> {
+  for (const name of await readdir(modules)) {
+    ignoredBudgetLeft(deadline)
+    const path = join(modules, name)
+    if (await pathExists(join(path, '.git'))) return true
+    if (name.startsWith('@') && (await isRealFolder(path)) && (await hasClonedPackage(path, deadline))) return true
+  }
+  return false
+}
+
 /**
  * Ignored untracked files and folders that are someone's possible work, with up to two names kept for the row.
  * Entries are checked in large stdin batches, in git's order, and the scan ends as soon as two real ignored
@@ -644,7 +655,7 @@ async function ignoredWorkFiles(real: string): Promise<string[]> {
     info.derived = false
     if (!ignoredPaths.has(candidate)) return false
     if (!(await isRealFolder(join(real, candidate)))) return false
-    info.derived = !(await hasTrackedFiles(real, candidate, deadline))
+    info.derived = !(await hasTrackedFiles(real, candidate, deadline)) && !(await hasClonedPackage(join(real, candidate), deadline))
     return info.derived
   }
 
