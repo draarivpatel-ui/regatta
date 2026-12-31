@@ -197,6 +197,20 @@ export function GitPanel({ onScope }: { onScope?: (scope: { text: string; title:
     refreshNow()
   }, [refreshNow])
 
+  const isPaneView = view === 'pane' && paneCwd !== null
+  const projectPaths = [...new Set([...(projectCwd ? [projectCwd] : []), ...Object.values(sessions).map((session) => session.project ?? session.cwd)])]
+  const severalProjects = projectPaths.length > 1
+  const paneProjectName = focusedProject ? projectLabel(focusedProject, projectPaths) : null
+  const paneScopeTitle = focusedProject && focusedProject !== folder ? `Pane project: ${focusedProject}\nRuns in ${folder}` : `Pane folder: ${folder}`
+  const openProjectName = folder ? projectLabel(folder, projectPaths) : null
+  const scopeText = !folder || !severalProjects ? null : isPaneView ? `Pane project: ${paneProjectName ?? basename(folder)}` : `Open project: ${openProjectName ?? basename(folder)}`
+  const scopeTitle = !folder || !severalProjects ? null : isPaneView ? paneScopeTitle : `Open project: ${folder}`
+
+  useEffect(() => {
+    onScope?.(scopeText && scopeTitle ? { text: scopeText, title: scopeTitle } : null)
+    return () => onScope?.(null)
+  }, [onScope, scopeText, scopeTitle])
+
   if (!ready) {
     return (
       <div className="flex h-full flex-col items-center justify-center px-6 text-center">
@@ -222,17 +236,6 @@ export function GitPanel({ onScope }: { onScope?: (scope: { text: string; title:
         : 'Detached HEAD'
       : (overview.branch ?? 'No branch')
   const upstreamInfo = overview?.upstream ? `${overview.ahead} ahead, ${overview.behind} behind` : null
-  const isPaneView = view === 'pane' && paneCwd !== null
-  const projectPaths = [...new Set([...(projectCwd ? [projectCwd] : []), ...Object.values(sessions).map((session) => session.project ?? session.cwd)])]
-  const paneProjectName = focusedProject ? projectLabel(focusedProject, projectPaths) : null
-  const paneScopeTitle = focusedProject && focusedProject !== folder ? `Pane project: ${focusedProject}\nRuns in ${folder}` : `Pane folder: ${folder}`
-  const scopeText = !folder ? null : isPaneView ? `Pane project: ${paneProjectName ?? basename(folder)}` : `Open project: ${basename(folder)}`
-  const scopeTitle = !folder ? null : isPaneView ? paneScopeTitle : `Open project: ${folder}`
-
-  useEffect(() => {
-    onScope?.(scopeText && scopeTitle ? { text: scopeText, title: scopeTitle } : null)
-    return () => onScope?.(null)
-  }, [onScope, scopeText, scopeTitle])
 
   return (
     <div className="flex h-full flex-col" data-testid="git-panel">
