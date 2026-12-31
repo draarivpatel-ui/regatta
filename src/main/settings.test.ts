@@ -1,6 +1,6 @@
 // Which folder is the project when the one that was opened is not there.
 
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -76,4 +76,22 @@ it('keeps per-project setup commands when other preferences change', () => {
   expect(settings.prefs().projectSetupCommands?.[project]).toBe('npm install')
   settings.setPrefs({ quietAfterSec: 9 })
   expect(new SettingsStore(dir).prefs().projectSetupCommands?.[project]).toBe('npm install')
+})
+it('finds a setup command for the same project through a link or other capitals, never for another project', () => {
+  const real = join(dir, 'RealProject')
+  const link = join(dir, 'linked-project')
+  const other = join(dir, 'other-project')
+  mkdirSync(real)
+  mkdirSync(other)
+  symlinkSync(real, link, 'dir')
+  const settings = new SettingsStore(dir)
+  settings.setPrefs({ projectSetupCommands: { [real]: 'npm install' } })
+
+  const probe = settings as SettingsStore & { projectSetup?: (project: string) => string }
+  expect(probe.projectSetup?.(real) ?? '').toBe('npm install')
+  expect(probe.projectSetup?.(link) ?? '').toBe('npm install')
+  const capitals = join(dir, 'realproject')
+  if (existsSync(capitals)) expect(probe.projectSetup?.(capitals) ?? '').toBe('npm install')
+  expect(probe.projectSetup?.(other) ?? '').toBe('')
+  expect(probe.projectSetup?.(join(other, 'inside')) ?? '').toBe('')
 })

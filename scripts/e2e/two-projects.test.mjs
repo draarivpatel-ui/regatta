@@ -1,7 +1,7 @@
 // Two projects side by side: pane identity, checkpoints, isolation, setup, trash and missing folders.
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -216,6 +216,25 @@ export default async function twoProjects() {
       if (leftover?.removable) {
         const removed = await invoke(win, 'storage:removeWorktrees', [leftover.path])
         t.check('the worktree moves to Regatta trash', (removed.moved ?? []).includes(leftover.path) && !existsSync(leftover.path), JSON.stringify(removed.moved))
+      }
+    })
+
+    await t.step('setup commands follow the same project through links and capitals', async () => {
+      const linked = join(fixture, 'outer-through-a-link')
+      symlinkSync(outer, linked, 'dir')
+      const linkedPane = await invoke(win, 'session:create', { agent: 'fake', cols: 80, rows: 24, cwd: linked, isolate: true })
+      t.check('a linked spelling of the open project opens as that project', linkedPane.project === outer, `${linkedPane.project} != ${outer}`)
+      const linkedProof = join(linkedPane.cwd, 'setup-proof.txt')
+      t.check('its setup command runs through the link', await waitForText(linkedProof, 'open setup\n'), read(linkedProof))
+      await invoke(win, 'session:remove', linkedPane.id)
+
+      const capitals = join(fixture, 'OUTER')
+      if (existsSync(capitals)) {
+        const capitalPane = await invoke(win, 'session:create', { agent: 'fake', cols: 80, rows: 24, cwd: capitals, isolate: true })
+        t.check('another capitalization of the open project opens as that project', capitalPane.project === outer, `${capitalPane.project} != ${outer}`)
+        const capitalProof = join(capitalPane.cwd, 'setup-proof.txt')
+        t.check('its setup command runs through the capitalization', await waitForText(capitalProof, 'open setup\n'), read(capitalProof))
+        await invoke(win, 'session:remove', capitalPane.id)
       }
     })
 

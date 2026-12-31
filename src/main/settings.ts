@@ -6,6 +6,7 @@ import { basename, dirname, join } from 'node:path'
 import { isCustomAgentKind } from '../shared/agents'
 import type { CustomAgentConfig, CustomAgentDraft, Prefs, WorkspaceInfo } from '../shared/types'
 import { writeFileAtomic } from './atomic'
+import { canonical } from './paths'
 
 interface StoredSettings {
   workspaceRoot: string | null
@@ -112,6 +113,15 @@ export class SettingsStore {
     return this.data.prefs
   }
 
+  /** The setup command typed for this project, found by the folder itself rather than its spelling. */
+  projectSetup(project: string): string {
+    const commands = this.data.prefs.projectSetupCommands ?? {}
+    const wanted = canonical(project)
+    for (const [root, command] of Object.entries(commands)) {
+      if (typeof command === 'string' && canonical(root) === wanted) return command
+    }
+    return ''
+  }
 
   customAgents(): CustomAgentConfig[] {
     return this.data.customAgents.map((agent) => ({ ...agent, args: [...agent.args] }))

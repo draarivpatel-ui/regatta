@@ -326,10 +326,7 @@ else if (!isFirst) {
     quietAfterSec: () => settings.prefs().quietAfterSec,
     createWorktree: (name, project) => createWorktree(project, name),
     projectOf,
-    projectSetup: (project) => {
-      const command: unknown = settings.prefs().projectSetupCommands?.[project]
-      return typeof command === 'string' ? command : ''
-    },
+    projectSetup: (project) => settings.projectSetup(project),
     steps: {
       prepare: (id, cwd) => void checkpoints.prepare(id, cwd),
       release: (id) => checkpoints.release(id),
