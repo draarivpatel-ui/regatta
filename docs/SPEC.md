@@ -62,7 +62,9 @@ accounts and subscriptions.
   chat is known from the first finished turn until the first key that may lead to another one, such
   as a slash that can begin a command, Arrow Up in an empty input, or a click that Codex gets. From
   then on, until its agent is started again, the pane offers "Choose the chat in Codex", which opens
-  Codex's own list of the chats of that folder. While the setting is on, a plain left click that
+  Codex's own list of the chats of that folder. If two panes saved one chat, one offers to continue
+  it and the other offers a new chat; when the first cannot start, the second can continue instead.
+  While the setting is on, a plain left click that
   only gives a Codex pane the keys is not sent to Codex, so it leaves the chat known. A pane that
   was just opened or continued has the keys already, so a click there does go to Codex. When a held
   press becomes a drag, Codex gets all of it and selects text as before. Known limit: `f` in Codex's
