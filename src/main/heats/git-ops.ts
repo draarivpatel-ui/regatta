@@ -3311,7 +3311,8 @@ function recordEmptyError(entryPath: string, meta: TrashEntryMeta | null, msg: s
 export async function emptyTrash(
   worktreesDir: string,
   runWithLock?: <T>(root: string, fn: () => Promise<T>) => Promise<T>,
-  confirmed: Pick<ListedTrashEntry, 'entryPath' | 'confirmation'>[] = []
+  confirmed: Pick<ListedTrashEntry, 'entryPath' | 'confirmation'>[] = [],
+  entryInUse?: (trashPath: string, originalPath: string) => Promise<string[]>
 ): Promise<{ outcomes: EmptyTrashOutcome[]; errors: Map<string, string> }> {
   // The button authorizes only the folders in its delete list. Rechecking use below
   // may narrow that list but must never add a newly idle or newly arrived folder.
@@ -3469,6 +3470,35 @@ export async function emptyTrash(
       continue
     }
 
+    if (entryInUse) {
+      try {
+        const users = await entryInUse(trashPath, originalPath)
+        if (users.length > 0) {
+          outcomes.push({
+            entryId: name,
+            entryPath,
+            trashPath,
+            originalPath,
+            branch: meta?.branch ?? null,
+            status: 'skipped',
+            reason: `Skipped: in use by ${users.join(', ')}.`
+          })
+          continue
+        }
+      } catch (err) {
+        outcomes.push({
+          entryId: name,
+          entryPath,
+          trashPath,
+          originalPath,
+          branch: meta?.branch ?? null,
+          status: 'skipped',
+          reason: `Skipped: Regatta could not tell whether a pane or run is using it (${errorText(err)}).`
+        })
+        continue
+      }
+    }
+
     const idGit = meta ? resolveIdentityGitFolder(meta.identity) : null
     const recovered = meta ? null : recoverLostTrashEntry(trashPath, realDir)
     const entryRoot = idGit?.root ?? recovered?.root ?? ''
@@ -3526,6 +3556,19 @@ export async function emptyTrash(
       } catch (err) {
         report('skipped', `Skipped: Regatta could not tell whether a program is using it (${errorText(err)}).`)
         return
+      }
+
+      if (entryInUse) {
+        try {
+          const users = await entryInUse(trashPath, originalPath)
+          if (users.length > 0) {
+            report('skipped', `Skipped: in use by ${users.join(', ')}.`)
+            return
+          }
+        } catch (err) {
+          report('skipped', `Skipped: Regatta could not tell whether a pane or run is using it (${errorText(err)}).`)
+          return
+        }
       }
 
       let realEntry: string
