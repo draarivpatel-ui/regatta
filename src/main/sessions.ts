@@ -1052,6 +1052,12 @@ export class SessionManager {
       s.preparation.abort.abort()
       await s.preparation.ended
       if (this.sessions.get(id) !== s) throw new Error(`No session ${id}`)
+      const now = this.deps.agents().find((a) => a.kind === s.info.agent)
+      if (!now) {
+        const name = this.knownAgentNames.get(s.info.agent) ?? 'This agent'
+        throw new Error(`${name} is not in Settings anymore. The pane stays open as text.`)
+      }
+      if (!now.installed || !now.path) throw new Error(`${now.name} is not installed (could not find "${now.command}" on PATH)`)
     }
     const opts = { ...s.opts, cwd: s.info.cwd, title: s.info.title, isolate: false, account: s.info.account }
     const preparation = s.preparation && { ...s.preparation }

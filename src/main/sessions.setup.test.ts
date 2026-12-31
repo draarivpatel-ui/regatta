@@ -363,6 +363,21 @@ describe('preparing an isolated pane', () => {
     expect(spawned).toHaveLength(0)
   })
 
+  it('checks the agent again after the old setup stops before replacing the pane', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    let agents = [testAgent()]
+    const { manager, output } = setupManager(repo, 'echo begun; sleep 30', undefined, 60, () => agents)
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    await waitFor(() => output().includes('begun'))
+
+    const restarting = manager.restart(info.id)
+    agents = []
+    await expect(restarting).rejects.toThrow('is not in Settings anymore')
+    expect(manager.get(info.id)).toBeDefined()
+    expect(spawned).toHaveLength(0)
+  }, 20_000)
+
   it('leaves a running setup alone when its agent is gone and cannot be restarted', async () => {
     const repo = makeRepo()
     vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
