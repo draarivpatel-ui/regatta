@@ -571,7 +571,7 @@ describe('rows of a narrow pane', () => {
 
   it('aider: puts a broken question together, with the cursor on it', async () => {
     const term = await terminal(40, AIDER_SHELL.replaceAll('\n', '\r\n'))
-    const { rows, cursorRow } = readRows(term.buffer.active, term.rows, true)
+    const { rows, cursorRow } = readRows(term.buffer.active, term.rows, true, term.cols)
     expect(rows[1]!.trimEnd()).toBe("Run shell command? (Y)es/(N)o/(S)kip all/(D)on't ask again [Yes]:")
     expect(cursorRow).toBe(1)
     expect(read('aider', rows.join('\n'))).toBe('waiting')
@@ -580,14 +580,50 @@ describe('rows of a narrow pane', () => {
   it('aider: keeps the blank at the edge', async () => {
     const line = `${'x'.repeat(39)} next word`
     const term = await terminal(40, line)
-    expect(readRows(term.buffer.active, term.rows, true).rows[0]!.trimEnd()).toBe(line)
+    expect(readRows(term.buffer.active, term.rows, true, term.cols).rows[0]!.trimEnd()).toBe(line)
+  })
+
+  it('reads only up to the width of the pane after it got narrower', () => {
+    const full = 'abcdefghij-old-cells-beyond-the-edge'
+    const line = {
+      isWrapped: false,
+      translateToString: (_trimRight: boolean, startColumn = 0, endColumn = full.length) => full.slice(startColumn, endColumn)
+    }
+    const buf = {
+      viewportY: 0,
+      baseY: 0,
+      cursorY: 0,
+      getLine: (y: number) => (y === 0 ? line : undefined)
+    }
+    expect(readRows(buf, 1, false, 10).rows).toEqual(['abcdefghij'])
+  })
+
+  it('drops old cells beyond the edge in the alternate screen after a resize', async () => {
+    const term = await terminal(
+      100,
+      '\x1b[?1049h',
+      `\x1b[1;1H${'A'.repeat(96)} tail-after-edge`,
+      `\x1b[2;1H${'宽'.repeat(48)} widetail`
+    )
+    term.resize(40, 10)
+    const { rows } = readRows(term.buffer.active, term.rows, false, term.cols)
+    expect(rows[0]!.trimEnd()).toBe('A'.repeat(40))
+    expect(rows[1]!.trimEnd()).toBe('宽'.repeat(20))
+    expect(rows[2]!.trimEnd()).toBe('etail')
+  })
+
+  it('keeps wide characters and wrapped rows inside the width of the pane', async () => {
+    const term = await terminal(41, `${'宽'.repeat(21)}end`)
+    const { rows } = readRows(term.buffer.active, term.rows, false, term.cols)
+    expect(rows[0]!.trimEnd()).toBe('宽'.repeat(20))
+    expect(rows[1]!.trimEnd()).toBe('宽end')
   })
 
   it('the others: a mark left from an earlier drawing joins nothing', async () => {
     // 26 letters break at 20 columns. Then both rows are written over, and the mark on the second one stays.
     const term = await terminal(20, 'abcdefghijklmnopqrstuvwxyz', '\x1b[1;1Hthe answer          \x1b[2;1H>     ')
     expect(term.buffer.active.getLine(1)?.isWrapped).toBe(true)
-    const { rows, cursorRow } = readRows(term.buffer.active, term.rows, false)
+    const { rows, cursorRow } = readRows(term.buffer.active, term.rows, false, term.cols)
     expect(rows.slice(0, 2).map((row) => row.trimEnd())).toEqual(['the answer', '>'])
     expect(cursorRow).toBe(1)
     expect(read('gemini', rows.join('\n'))).toBe('idle')
