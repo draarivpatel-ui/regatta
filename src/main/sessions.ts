@@ -1014,6 +1014,13 @@ export class SessionManager {
   async restart(id: string): Promise<SessionInfo> {
     const s = this.sessions.get(id)
     if (!s) throw new Error(`No session ${id}`)
+    // Asked before anything is stopped: a pane that cannot start again keeps its setup, and the pane stays as it is.
+    const agent = this.deps.agents().find((a) => a.kind === s.info.agent)
+    if (!agent) {
+      const name = this.knownAgentNames.get(s.info.agent) ?? 'This agent'
+      throw new Error(`${name} is not in Settings anymore. The pane stays open as text.`)
+    }
+    if (!agent.installed || !agent.path) throw new Error(`${agent.name} is not installed (could not find "${agent.command}" on PATH)`)
     // Two setups must not work in one folder. The pane stays until the old one has ended.
     if (s.preparation && !s.preparation.done) {
       s.preparation.abort.abort()
@@ -1023,12 +1030,6 @@ export class SessionManager {
     const opts = { ...s.opts, cwd: s.info.cwd, title: s.info.title, isolate: false, account: s.info.account }
     const preparation = s.preparation && { ...s.preparation }
     const brief = s.info.notice?.brief
-    const agent = this.deps.agents().find((a) => a.kind === s.info.agent)
-    if (!agent) {
-      const name = this.knownAgentNames.get(s.info.agent) ?? 'This agent'
-      throw new Error(`${name} is not in Settings anymore. The pane stays open as text.`)
-    }
-    if (!agent.installed || !agent.path) throw new Error(`${agent.name} is not installed (could not find "${agent.command}" on PATH)`)
     this.remove(id)
     const info = await this.create(opts, undefined, preparation)
     // The note stood right above the Restart button and holds text the person may still need.

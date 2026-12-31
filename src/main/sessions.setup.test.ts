@@ -77,7 +77,7 @@ function testAgent(): DetectedAgent {
   }
 }
 
-function setupManager(repo: string, setupCommand = '', prepare?: (id: string, cwd: string) => void, quietAfterSec = 60) {
+function setupManager(repo: string, setupCommand = '', prepare?: (id: string, cwd: string) => void, quietAfterSec = 60, agents: () => DetectedAgent[] = () => [testAgent()]) {
   const data: string[] = []
   const states: string[] = []
   const steps = {
@@ -88,7 +88,7 @@ function setupManager(repo: string, setupCommand = '', prepare?: (id: string, cw
   }
   const manager = new SessionManager({
     env: () => ({ PATH: process.env['PATH'] ?? '/usr/bin:/bin' }),
-    agents: () => [testAgent()],
+    agents,
     hooks: {} as never,
     workspaceRoot: () => repo,
     emit: (channel: string, payload: unknown) => {
@@ -340,6 +340,22 @@ describe('preparing an isolated pane', () => {
     expect(alive(pids[1]!)).toBe(true)
     expect(spawned).toHaveLength(0)
   })
+
+  it('leaves a running setup alone when its agent is gone and cannot be restarted', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    let agents = [testAgent()]
+    const { manager, output } = setupManager(repo, 'echo begun; sleep 30', undefined, 60, () => agents)
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    await waitFor(() => output().includes('begun'))
+
+    agents = []
+    await expect(manager.restart(info.id)).rejects.toThrow('is not in Settings anymore')
+    // The pane is still at its setup, so Stop has something to stop and the pane says how it ended.
+    manager.kill(info.id)
+    await waitFor(() => manager.get(info.id)!.status.state === 'failed', 12_000)
+    expect(spawned).toHaveLength(0)
+  }, 20_000)
 
   it('Stop process ends a running setup as stopped and stops its children', async () => {
     const repo = makeRepo()
