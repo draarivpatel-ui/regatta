@@ -463,13 +463,13 @@ describe('the chat of a Codex pane', () => {
     expect(await looked()).toBe('unsure')
   })
 
-  it('is known once a turn ends, though no Enter was seen in the list, and the next command makes it unsure', async () => {
+  it('is unsure when a turn ends though no Enter was seen in the list, as half a command may be typed by then', async () => {
     const { type, ends, looked } = await codex(true, null, true)
-    type('many boats')
+    type('/', 'n')
     ends(second)
-    expect(await looked()).toBe(second)
-    // Neither taken for the pick, nor for a slash after the words of the search.
-    type('/', 'n', 'e', 'w', '\r')
+    expect(await looked()).toBe('unsure')
+    type('e', 'w', '\r')
+    ends(second)
     expect(await looked()).toBe('unsure')
   })
 
