@@ -60,14 +60,18 @@ accounts and subscriptions.
   nothing is sent before the press, and the press sends no prompt. Continuing a chat warns that a
   saved goal or timed task may start again. Codex does not say when a person leaves a chat, so its
   chat is known from the first finished turn until the first key that may lead to another one, such
-  as a slash that can begin a command, Arrow Up in an empty input, or a click in the pane. From then
-  on, until its agent is started again, the pane offers "Choose the chat in Codex", which opens
-  Codex's own list of the chats of that folder. When the folder, the agent or the sign-in is gone, or
-  the disk gives no answer, the line says so. The Fleet sidebar shows these panes in grey. The saved
-  file holds no text of a chat and no key. After two starts in a row where Regatta closed before the
-  panes were in the window, or the window stopped working, it opens empty, says why and offers "Try
-  again". The folders of those panes count as in use in Storage until the note is closed. Closing it
-  keeps the newest file with such panes and removes older ones, which its button then says.
+  as a slash that can begin a command, Arrow Up in an empty input, or a click that Codex gets. From
+  then on, until its agent is started again, the pane offers "Choose the chat in Codex", which opens
+  Codex's own list of the chats of that folder. While the setting is on, a plain left click that
+  only gives a Codex pane the keys is not sent to Codex, so it leaves the chat known. A pane that
+  was just opened or continued has the keys already, so a click there does go to Codex. When a held
+  press becomes a drag, Codex gets all of it and selects text as before. When the folder, the agent
+  or the sign-in is gone, or the disk gives no answer, the line says so. The Fleet sidebar shows
+  these panes in grey. The saved file holds no text of a chat and no key. After two starts in a row
+  where Regatta closed before the panes were in the window, or the window stopped working, it opens
+  empty, says why and offers "Try again". The folders of those panes count as in use in Storage
+  until the note is closed. Closing it keeps the newest file with such panes and removes older ones,
+  which its button then says.
 - **Settings:** sections General, Appearance, Agents, Skills, Services, MCP, Agent tools, Usage,
   Notifications, Dictation, Servers, Storage, Labs, About.
 - **Notifications:** when an agent starts needing you, or finishes, while Regatta is in the

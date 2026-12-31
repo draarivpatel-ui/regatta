@@ -30,6 +30,7 @@ if (name === 'codex' && !chat) {
   writeFileSync(day + '/rollout-x-' + chat + '.jsonl', JSON.stringify({ type: 'session_meta', payload: { id: chat, source: 'cli' } }) + '\\n')
 }
 process.stdin.setRawMode?.(true)
+if (require('node:fs').existsSync(log + '/mouse')) process.stdout.write('\\x1b[?1000h\\x1b[?1002h\\x1b[?1003h\\x1b[?1006h\\x1b]8;;https://example.com/boats\\x07boats\\x1b]8;;\\x07\\r\\n')
 let line = ''
 process.stdout.write(choosing ? 'Resume a previous session\\r\\n' : name + (resumed && chat === resumed ? ' continues ' + chat : ' is new') + '\\r\\n> ')
 process.stdin.on('data', (data) => {
@@ -272,6 +273,70 @@ export default async function panesReturn() {
       await until(t, async () => (await t.textOf(0)).includes('the chat that was picked'))
       await t.typeInto(0, 'words of a prompt')
       t.check('the chat that was picked is known after its next turn', await until(t, () => saved()[last].chat !== null) && saved()[last].unsure === false)
+    })
+    await quit(t)
+
+    // The real Codex takes clicks. The one that only gives its pane the keys must not cost it its chat.
+    writeFileSync(join(log, 'mouse'), '')
+    mkdirSync(at('click'))
+    const chat = () => saved().find((p) => p.cwd === at('click') && p.agent === 'codex')
+    const pane = (t, agent) => t.win.locator('[data-testid=pane]', { has: t.win.locator('header .font-mono', { hasText: agent }) }).locator('.xterm-screen')
+    /** The clicks and drags an agent got since the last time, each by its button and whether it went down. */
+    let read = 0
+    const clicks = async (t, name) => {
+      await t.win.waitForTimeout(500)
+      const all = lines('bytes').slice(read)
+      read += all.length
+      return all.filter(([who]) => who === name).flatMap(([, data]) => [...data.matchAll(/\x1b\[<(\d+);\d+;\d+([Mm])/g)].map(([, button, end]) => button + end)).filter((click) => !/^(35|6\d)/.test(click)).join()
+    }
+    /** Gives the keys to the terminal pane, and then presses in the pane of the agent, at a place without a text. */
+    const press = async (t, agent, { away = true, drag = false, button = 'left', x = 90, y = 60 } = {}) => {
+      if (away) await pane(t, 'shell').click()
+      await clicks(t, agent)
+      const box = await pane(t, agent).boundingBox()
+      await t.win.mouse.move(box.x + x, box.y + y)
+      await t.win.mouse.down({ button })
+      if (drag) await t.win.mouse.move(box.x + x + 60, box.y + y, { steps: 3 })
+      await t.win.mouse.up({ button })
+      return clicks(t, agent)
+    }
+    t = await open('click')
+    await t.step('the first click', async () => {
+      for (const id of saved().map((_, i) => i).reverse()) await returned(t, id).locator('[aria-label="Close pane"]').click()
+      for (const agent of ['codex', 'claude', 'shell']) await create(t, { agent, cwd: at('click') })
+      await until(t, async () => (await t.textOf(0)).includes('codex is new') && (await t.textOf(1)).includes('claude is new'))
+      t.check('a click that gives Claude Code the keys goes on to it', (await press(t, 'claude')) === '0M,0m')
+      t.check('one that gives them to Codex does not', (await press(t, 'codex')) === '')
+      await t.win.keyboard.type('words of a prompt')
+      await t.win.keyboard.press('Enter')
+      t.check('and it did give them', await until(t, () => chat()?.chat))
+      t.check('nor does it after the keys were somewhere else', (await press(t, 'codex')) === '')
+      await t.win.waitForTimeout(700)
+    })
+    await quit(t)
+    t = await open('second-click')
+    await t.step('the second click', async () => {
+      const button = returned(t, 0).locator('[data-testid=returned-start]')
+      t.check('after a restart its chat can go on', (await button.innerText()) === 'Continue chat')
+      await button.click()
+      await returned(t, 1).locator('[data-testid=returned-start]').click()
+      await until(t, async () => (await t.textOf(0)).includes('codex continues ' + chat().chat))
+      t.check('a click that gives it the keys is still kept', (await press(t, 'codex')) === '' && chat().chat !== null)
+      t.check('the next one in the pane goes on to it', (await press(t, 'codex', { away: false })) === '0M,0m')
+      t.check('and after that nobody knows its chat', await until(t, () => chat().unsure === true))
+    })
+    await quit(t)
+    t = await open('drag')
+    await t.step('a drag, the right button and the setting off', async () => {
+      t.check('so it offers the list', (await returned(t, 0).locator('[data-testid=returned-start]').innerText()) === 'Choose the chat in Codex')
+      await create(t, { agent: 'codex', cwd: at('click') })
+      await returned(t, 0).locator('[aria-label="Close pane"]').click()
+      await returned(t, 1).locator('[data-testid=returned-start]').click()
+      await until(t, async () => (await t.pane(1).count()) === 1 && (await t.textOf(1)).includes('codex is new'))
+      t.check('the right button goes on as before', (await press(t, 'codex', { button: 'right' })) === '2M,2m')
+      t.check('a drag goes on in full', /^0M(,32M)+,0m$/.test(await press(t, 'codex', { drag: true })))
+      await t.win.evaluate(() => window.regatta.invoke('prefs:set', { returnPanes: false }))
+      t.check('with the setting off every click goes on', (await press(t, 'codex')) === '0M,0m')
     })
     await quit(t)
   } finally {

@@ -5,7 +5,7 @@ import type { AgentKind, DetectedAgent, ReturnedPane, ReturnedPanes, SessionInfo
 import { bridge } from '../lib/bridge'
 import { useAccounts } from './accounts'
 import { useUi } from './ui'
-import { disposeTerminal, ensureTerminal, terminalSize, writeToTerminal } from '../terminal/registry'
+import { disposeTerminal, ensureTerminal, setKeepsFirstClick, terminalSize, writeToTerminal } from '../terminal/registry'
 
 interface SessionsState {
   sessions: Record<string, SessionInfo>
@@ -120,6 +120,8 @@ export const useSessions = create<SessionsState>((set, get) => ({
   init: async () => {
     if (!subscribed) {
       subscribed = true
+      // Only Codex does not say when a click opened another chat.
+      setKeepsFirstClick((id) => returnPanes && get().sessions[id]?.agent === 'codex')
       void useAccounts.getState().load()
       // Cache the close confirmation preference and track changes.
       void bridge
