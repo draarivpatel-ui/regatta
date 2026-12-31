@@ -223,6 +223,8 @@ export function GitPanel(): React.JSX.Element {
       : (overview.branch ?? 'No branch')
   const upstreamInfo = overview?.upstream ? `${overview.ahead} ahead, ${overview.behind} behind` : null
   const isPaneView = view === 'pane' && paneCwd !== null
+  // With one project open the name says nothing, and the branch needs the room.
+  const severalProjects = new Set([projectCwd, ...Object.values(sessions).map((session) => session.project ?? session.cwd)]).size > 1
   const paneProjectName = focusedProject ? projectLabel(focusedProject, Object.values(sessions).map((session) => session.project ?? session.cwd)) : null
   const paneScopeTitle = focusedProject && focusedProject !== folder ? `Pane project: ${focusedProject}\nRuns in ${folder}` : `Pane folder: ${folder}`
 
@@ -233,13 +235,15 @@ export function GitPanel(): React.JSX.Element {
         <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] font-medium" data-testid="git-branch">
           {branchDisplay}
         </span>
-        <span
-          data-testid="git-scope"
-          className="max-w-[92px] shrink-0 truncate text-[10.5px] text-faint"
-          title={isPaneView ? paneScopeTitle : `Open project: ${folder}`}
-        >
-          {isPaneView ? 'Pane' : 'Project'}: {isPaneView ? paneProjectName : basename(folder)}
-        </span>
+        {severalProjects && (
+          <span
+            data-testid="git-scope"
+            className="max-w-[92px] shrink-0 truncate text-[10.5px] text-faint"
+            title={isPaneView ? paneScopeTitle : `Open project: ${folder}`}
+          >
+            {isPaneView ? 'Pane' : 'Project'}: {isPaneView ? paneProjectName : basename(folder)}
+          </span>
+        )}
         {upstreamInfo && <span className="shrink-0 text-[11px] text-faint">{upstreamInfo}</span>}
         <div className="flex items-center gap-1">
           {paneCwd && (

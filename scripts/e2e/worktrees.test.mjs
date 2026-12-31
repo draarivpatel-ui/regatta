@@ -134,6 +134,14 @@ export default async function worktrees() {
       await win.keyboard.press('Escape')
       await win.waitForSelector('[data-testid=broadcast-dialog]', { state: 'detached', timeout: 5000 })
     })
+
+    await t.step('with one project the Git panel leaves the room to the branch', async () => {
+      await win.click('[data-testid=panel-git]')
+      await win.click('[data-testid=git-view-pane]')
+      await win.waitForFunction(() => document.querySelector('[data-testid=git-branch]')?.textContent?.startsWith('regatta/'), undefined, { timeout: 10000 })
+      const width = await win.locator('[data-testid=git-branch]').evaluate((node) => node.clientWidth)
+      t.check('the branch of the pane can be read', width > 100, `${width} px`)
+    })
   } finally {
     results = await t.close()
     rmSync(repo, { recursive: true, force: true })
