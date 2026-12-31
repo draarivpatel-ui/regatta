@@ -51,7 +51,14 @@ async function worktreeBelongs(path: string): Promise<boolean> {
   const realTarget = await realpath(resolve(path, target))
   const worktrees = dirname(realTarget)
   const projectGit = dirname(worktrees)
-  if (basename(worktrees) !== 'worktrees' || basename(projectGit) !== '.git') return false
+  if (basename(worktrees) !== 'worktrees') return false
+  const common = join(realTarget, 'commondir')
+  const commonMeta = await lstat(common)
+  if (!commonMeta.isFile() || commonMeta.size > GIT_LINK_BYTES) return false
+  const commonLine = gitPathLine(await readFile(common, 'utf8'))
+  if (!commonLine) return false
+  const [commonReal, projectReal] = await Promise.all([realpath(resolve(realTarget, commonLine)), realpath(projectGit)])
+  if (commonReal !== projectReal) return false
 
   const back = join(realTarget, 'gitdir')
   const backMeta = await lstat(back)

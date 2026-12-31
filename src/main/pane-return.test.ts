@@ -2,7 +2,7 @@
 // close at every start are left out.
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -742,6 +742,34 @@ describe('release return faults', () => {
     if (b.kinds()[0] === 'chat') await b.press()
     expect(git(lane, 'branch', '--show-current')).toBe('unrelated')
     expect(spawned).toHaveLength(0)
+  })
+
+  it('still knows a worktree whose project moved and was repaired, also after its branch changed', async () => {
+    initGit(work)
+    const lane = join(dir, 'lane')
+    addWorktree(work, lane, 'saved-branch')
+    git(lane, 'switch', '-q', '-c', 'inside-the-worktree')
+    const movedProject = join(dir, 'project-moved')
+    renameSync(work, movedProject)
+    git(movedProject, 'worktree', 'repair', lane)
+    plant(pane({ cwd: lane, worktree: lane, branch: 'saved-branch' }))
+    const a = app()
+    await wait(10)
+    expect(a.kinds()).toEqual(['chat'])
+  })
+
+  it('knows a worktree made through a linked project path', async () => {
+    const real = join(dir, 'real-project')
+    mkdirSync(real)
+    const linked = join(dir, 'linked-project')
+    symlinkSync(real, linked)
+    initGit(linked)
+    const lane = join(dir, 'lane')
+    addWorktree(linked, lane, 'saved-branch')
+    plant(pane({ cwd: lane, worktree: lane, branch: 'saved-branch' }))
+    const a = app()
+    await wait(10)
+    expect(a.kinds()).toEqual(['chat'])
   })
 
   it('warns about timed work on the retry of a failed continuation', async () => {
