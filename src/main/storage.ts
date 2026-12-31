@@ -795,25 +795,22 @@ async function leftoverState(real: string, repo: string, branch: string | null):
 
 // What is in use.
 
-/** The folders panes and runs use, or null when that cannot be told. */
-function pathsInUse(deps: StorageDeps): string[] | null {
-  try {
-    return deps.inUse()
-  } catch {
-    return null
-  }
-}
-
 /** Whether a folder a pane or run uses is the original or trashed folder of this entry, or sits inside one. */
-function entryUse(paths: string[] | null, trashPath: string, originalPath: string): string[] {
-  if (paths === null) return ['a pane or run']
-  const bases = [...new Set([trashPath, originalPath].filter((path) => isAbsolute(path)).map((path) => resolve(path)))]
-  const used = paths.some((path) => {
-    if (!isAbsolute(path)) return false
-    const real = resolve(path)
-    return bases.some((base) => real === base || inside(base, real))
-  })
-  return used ? ['a pane or run'] : []
+async function entryUse(deps: StorageDeps, trashPath: string, originalPath: string): Promise<string[]> {
+  let paths: string[]
+  try {
+    paths = deps.inUse()
+  } catch {
+    return ['a pane or run']
+  }
+  const bases: string[] = []
+  for (const base of [trashPath, originalPath]) if (isAbsolute(base)) bases.push(await realOrNearest(base))
+  for (const path of paths) {
+    if (!isAbsolute(path)) continue
+    const real = await realOrNearest(path)
+    if (bases.some((base) => real === base || inside(base, real))) return ['a pane or run']
+  }
+  return []
 }
 
 /** Real paths of everything an open pane, heat, night run or flow run uses. Null when that cannot be told. */
@@ -998,11 +995,12 @@ async function report(deps: StorageDeps, kept: Map<string, string>, emptyErrors:
     findLeftovers(deps, kept, deferred),
     listTrash(deps.worktreesDir, emptyErrors)
   ])
-  const inUseNow = pathsInUse(deps)
-  const trash = listedTrash.map((entry) => {
-    const extra = entryUse(inUseNow, entry.trashPath, entry.originalPath)
-    return extra.length > 0 ? { ...entry, inUse: [...new Set([...entry.inUse, ...extra])] } : entry
-  })
+  const trash = await Promise.all(
+    listedTrash.map(async (entry) => {
+      const extra = await entryUse(deps, entry.trashPath, entry.originalPath)
+      return extra.length > 0 ? { ...entry, inUse: [...new Set([...entry.inUse, ...extra])] } : entry
+    })
+  )
   const scanId = ++scanSequence
   const next = { scanId, items, leftovers, trash, scannedAt: Date.now() }
   listedStates = Object.fromEntries(leftovers.map(({ path, state, repo, identity }) => [path, { state, repo, identity }]))
@@ -1126,7 +1124,7 @@ export async function removeWorktrees(deps: StorageDeps, paths: string[], option
 export async function emptyStorageTrash(deps: StorageDeps, options: StorageScanOptions = {}, confirmed: TrashSelection[] = []): Promise<EmptyTrashResult> {
   cancelStorageMeasurements()
   const closedBefore = timesClosed
-  const { outcomes, errors } = await emptyTrash(deps.worktreesDir, withRepoLock, confirmed, async (trashPath, originalPath) => entryUse(pathsInUse(deps), trashPath, originalPath))
+  const { outcomes, errors } = await emptyTrash(deps.worktreesDir, withRepoLock, confirmed, (trashPath, originalPath) => entryUse(deps, trashPath, originalPath))
   const nextReport = await report(deps, new Map(), errors, options, closedBefore)
   return { report: nextReport, outcomes }
 }

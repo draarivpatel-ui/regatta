@@ -1355,7 +1355,9 @@ describe('removeWorktrees', () => {
     const freeDeps = deps({ worktreesDir })
     const moved = await removeWorktrees(freeDeps, [lane])
     const entry = moved.trash[0]!
-    const d = deps({ worktreesDir, inUse: () => [join(lane, 'app')] })
+    const linkedProject = join(temp('regatta-waiting-link-'), 'proj')
+    symlinkSync(join(worktreesDir, 'proj'), linkedProject)
+    const d = deps({ worktreesDir, inUse: () => [join(linkedProject, 'waited', 'app')] })
     const shown = await scanStorage(d)
     expect(shown.trash[0]?.inUse).toContain('a pane or run')
     const result = await emptyStorageTrash(d, {}, [entry])
