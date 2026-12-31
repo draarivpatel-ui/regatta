@@ -2,7 +2,7 @@
 
 import { execFile as execFileCb } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { lstatSync } from 'node:fs'
+import { lstatSync, statSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { spawn, type IPty } from '@lydell/node-pty'
@@ -44,6 +44,14 @@ const STEP_START_CEILING_MS = 30_000
 const SAVING_SHOWN_MS = 1000
 /** The hook answer must come before the agent's own 30 second wait for it ends. */
 const HOOK_START_CEILING_MS = 25_000
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
 
 /** The hooks that end a turn of Claude Code: one of the first three for each turn, and the last when it closes. */
 const TURN_ENDS = ['Stop', 'StopFailure', 'Interrupt', 'SessionEnd']
@@ -218,6 +226,8 @@ export interface SessionDeps {
   stepCeilingMs?: number
   /** Creates an isolated worktree for a new session. */
   createWorktree: (name: string, root: string) => Promise<WorktreeInfo>
+  /** The project a pane in `folder` belongs to, when `open` is the open one. The folder itself when absent. */
+  projectOf?: (folder: string, open: string) => Promise<string>
   /** The setup command typed for this project on this machine, or an empty string. */
   projectSetup?: (root: string) => string
   /** Sign-ins: the effective account for a new pane and the environment that selects it. */
@@ -295,9 +305,14 @@ export class SessionManager {
     if (!agent.installed || !agent.path) throw new Error(`${agent.name} is not installed (could not find "${agent.command}" on PATH)`)
 
     const id = randomUUID().slice(0, 8)
+    const explicit = opts.cwd ? resolve(opts.cwd) : null
+    if (explicit && !isDirectory(explicit)) throw new Error(`The folder ${explicit} is not there.`)
     // A pane with a folder of its own does not need the project, which may be gone.
-    const root = opts.cwd && !opts.isolate ? opts.cwd : (project ?? this.deps.workspaceRoot())
-    let cwd = opts.cwd || root
+    const root = restartPreparation?.root ?? (project ? resolve(project) : null) ?? explicit ?? this.deps.workspaceRoot()
+    if ((opts.isolate || !explicit) && !isDirectory(root)) throw new Error(`The project folder ${root} is not there.`)
+    const belongsTo = explicit && !project ? await this.projectFor(explicit) : project ? resolve(project) : root
+    if (this.disposed) throw new Error('Regatta is quitting, so no new pane was started.')
+    let cwd = explicit && !opts.isolate ? explicit : root
     let worktree: WorktreeInfo | null = null
     let preparation = restartPreparation
     if (opts.isolate) {
@@ -311,6 +326,7 @@ export class SessionManager {
       agent: agent.kind,
       title: opts.title || agent.short,
       cwd,
+      project: belongsTo,
       command: agent.path,
       args: [],
       createdAt: Date.now(),
@@ -378,6 +394,14 @@ export class SessionManager {
     this.deps.emit('session:created', info)
     if (info.agent !== 'shell') this.deps.steps?.prepare?.(info.id, info.cwd)
     return info
+  }
+
+  private async projectFor(folder: string): Promise<string> {
+    try {
+      return (await this.deps.projectOf?.(folder, this.deps.workspaceRoot())) ?? folder
+    } catch {
+      return folder // the open project is not there
+    }
   }
 
   private async prepareAndLaunch(session: Session, agent: DetectedAgent): Promise<void> {
@@ -1068,11 +1092,17 @@ export class SessionManager {
         throw new Error(message)
       }
     }
+    // The disk of the folder can come back. Until then the pane keeps its text, which is nowhere else.
+    if (!isDirectory(s.info.cwd)) {
+      const message = `The folder ${s.info.cwd} is not there.`
+      if (s.preparation && !s.preparation.done) this.failBeforeAgent(s, null, message)
+      throw new Error(message)
+    }
     const opts = { ...s.opts, cwd: s.info.cwd, title: s.info.title, isolate: false, account: s.info.account }
     const preparation = s.preparation && { ...s.preparation }
     const brief = s.info.notice?.brief
     this.remove(id)
-    const info = await this.create(opts, undefined, preparation)
+    const info = await this.create(opts, s.info.project ?? s.info.cwd, preparation)
     // The note stood right above the Restart button and holds text the person may still need.
     if (brief !== undefined) this.notify(info.id, { text: 'The handover brief from before the restart.', brief })
     return info

@@ -3,10 +3,15 @@
 import { Notification } from 'electron'
 import type { SessionInfo, SessionState, SessionStatus } from '../shared/types'
 import { agentDefinition } from '../shared/agents'
+import { projectLabel } from '../shared/projects'
 
 export interface NotifierDeps {
   prefs: () => { notifications: boolean }
   session: (id: string) => SessionInfo | undefined
+  /** Every live pane, so a project is named only when several are open. */
+  sessions?: () => SessionInfo[]
+  /** The project the window has open, even when no pane in it is running. */
+  openProject?: () => string | null
   windowFocused: () => boolean
   focusSession: (id: string) => void
   now?: () => number
@@ -48,6 +53,14 @@ export class Notifier {
     const agentDef = agentDefinition(session.agent)
     const agentName = agentDef?.name ?? session.agent
     const folderName = session.cwd.split('/').pop() ?? session.cwd
+    const panes = this.deps.sessions?.() ?? [session]
+    const openProject = this.deps.openProject?.() ?? null
+    const projects = [...new Set([...(openProject ? [openProject] : []), ...panes.map((pane) => pane.project ?? pane.cwd)])]
+    const severalProjects = new Set(projects).size > 1
+    const project = session.project ?? session.cwd
+    const namedProject = projectLabel(project, projects)
+    const projectName = severalProjects ? (session.cwd === project ? namedProject : `${namedProject} · ${folderName}`) : folderName
+    const inProject = severalProjects ? ` in ${projectName}` : ''
 
     let title = ''
     let body = ''
@@ -60,7 +73,7 @@ export class Notifier {
           const t = this.now()
           if (last && t - last.at < RATE_LIMIT_MS) break
         }
-        title = `${agentName} needs you`
+        title = `${agentName} needs you${inProject}`
         body = status.reason
         shouldNotify = true
         break
@@ -71,13 +84,13 @@ export class Notifier {
         if (!started) break
         const duration = this.now() - started
         if (duration < LONG_TURN_MS) break
-        title = `${agentName} is ready`
-        body = `Finished its turn in ${folderName}.`
+        title = `${agentName} is ready${inProject}`
+        body = `Finished its turn in ${projectName}.`
         shouldNotify = true
         break
       }
       case 'failed': {
-        title = `${agentName} stopped`
+        title = `${agentName} stopped${inProject}`
         body = status.reason
         shouldNotify = true
         break

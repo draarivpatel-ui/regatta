@@ -611,6 +611,33 @@ function related(a: string, b: string): boolean {
   return isInside(a, b) || isInside(b, a)
 }
 
+/**
+ * Whether `inner` is in a repository of its own below `outer`. No roll back of `outer` writes there while that lasts. A snapshot
+ * of `outer` leaves its files out as well, except those it held before, or when git takes the `.git` for a broken one.
+ */
+function repositoryBetween(outer: string, inner: string): boolean {
+  if (outer === inner || !isInside(outer, inner)) return false
+  for (let at = inner; at !== outer;) {
+    let marker: Stats | undefined
+    try {
+      marker = lstatSync(join(at, '.git'), { throwIfNoEntry: false })
+    } catch {
+      return false
+    }
+    if (marker) return true
+    const parent = dirname(at)
+    if (parent === at) return false
+    at = parent
+  }
+  return false
+}
+
+function separateRepositories(a: string, b: string): boolean {
+  if (isInside(a, b)) return repositoryBetween(a, b)
+  if (isInside(b, a)) return repositoryBetween(b, a)
+  return false
+}
+
 /** The name in folder `to` of the file `path` of folder `from`, or null when it is not in there. */
 function nameIn(to: string, from: string, path: string): string | null {
   if (to === from) return path
@@ -1274,6 +1301,10 @@ interface Registration extends OpenStep {
   unanswered?: boolean
   /** The steps of other sessions it would share the folder with, or that would share it with them. */
   met: Set<Registration>
+  /** Repositories inside its folder in which another session had a step at the same time. */
+  apart?: Set<string>
+  /** Steps on the other side of such a border that began when this turn was over, while its last snapshot was still to come. */
+  followed?: Set<Registration>
 }
 
 /** A line in op.applied: a rollback is about to write this path or, with `refused`, did not write it after all. */
@@ -2498,9 +2529,11 @@ export class Checkpoints {
     label: string,
     ref: string,
     opening?: Registration,
-    noticeIgnored = false
+    noticeIgnored = false,
+    filesRead?: () => void
   ): Promise<{ sha: string; files: number; skipped: LeftOut[]; ignoredComplete?: boolean }> {
     return this.writeFolder(ctx, undefined, async (locked, { tree, files, skipped }) => {
+      filesRead?.()
       const sha = (await this.gitText(locked, ['commit-tree', tree, '-m', label])).trim()
       if (!HEX.test(sha)) throw new Error('git did not return a commit id')
       await this.git(locked, ['update-ref', ref, sha])
@@ -2929,7 +2962,10 @@ export class Checkpoints {
     const track = (reg: Registration): Registration => {
       if (!reg.root) return reg
       for (const other of this.regs) {
-        if (other.sessionId !== sessionId && related(other.root, reg.root)) this.overlap(other, reg)
+        if (other.sessionId === sessionId || !related(other.root, reg.root)) continue
+        // Its agent is done, and only its last snapshot is still to come.
+        if (other.over && !other.maybe && separateRepositories(other.root, reg.root)) (other.followed ??= new Set()).add(reg)
+        else this.overlap(other, reg)
       }
       this.regs.add(reg)
       return reg
@@ -2974,17 +3010,31 @@ export class Checkpoints {
     return track(make(root, shadowDir, rootId))
   }
 
-  /** Two steps ran in related folders at the same time. Once both are known to be steps, nobody can tell whose changes are whose. */
+  /**
+   * Two steps ran in related folders at the same time. Once both are known to be steps, nobody can tell whose changes are whose.
+   * With a repository of its own between them that is so for the inner one only: the agent of the outer folder can write in
+   * there too, but the step of the outer folder has none of those files.
+   */
   private overlap(a: Registration, b: Registration): void {
     if (a.maybe || b.maybe) {
       a.met.add(b)
       b.met.add(a)
       return
     }
-    for (const reg of [a, b]) {
-      reg.shared = true
+    for (const [reg, other] of [[a, b], [b, a]] as const) {
       // One that ended while the other was not known to be a step yet.
       const step = this.allSteps.get(reg.id)
+      if (repositoryBetween(reg.root, other.root)) {
+        ;(reg.apart ??= new Set()).add(other.root)
+        if (!step || !this.holdsApart(reg, step.files)) {
+          if (step?.unsettled && reg.met.size === 0) {
+            delete step.unsettled
+            if (!this.saveSteps(step.shadowDir)) this.unsaved.add(step.id)
+          }
+          continue
+        }
+      }
+      reg.shared = true
       if (!step || step.shared) continue
       delete step.unsettled
       step.shared = true
@@ -2992,6 +3042,11 @@ export class Checkpoints {
       if (!this.saveSteps(step.shadowDir)) this.unsaved.add(step.id)
       this.deps.emitChanged(step.sessionId)
     }
+  }
+
+  /** Whether a step has files of a repository inside its folder after all, in which another agent worked meanwhile. */
+  private holdsApart(reg: Registration, files: StepFile[]): boolean {
+    return [...(reg.apart ?? [])].some((root) => files.some((f) => nameIn(root, reg.root, f.path) !== null))
   }
 
   /** It is known now whether this was a step. If so, it shared its folder all along. */
@@ -3445,10 +3500,13 @@ export class Checkpoints {
       let after: LeftOut[]
       let endIgnoredComplete = false
       let replaced = 0
+      let begun: Registration[] = []
+      // An agent waits for its first snapshot, so before that it wrote nothing this one can hold.
+      const filesRead = (): void => void (begun = [...(open.followed ?? [])].filter((next) => next.start !== null || next.unprotected))
       try {
         const done = await this.withRetries(
           async () => {
-            const snap = await this.snapshot(ctx, 'step end', refOf(open.id, 'end'), undefined, true)
+            const snap = await this.snapshot(ctx, 'step end', refOf(open.id, 'end'), undefined, true, filesRead)
             const diff = await this.gitText(ctx, ['diff', '--numstat', '--no-renames', '-z', open.start!, snap.sha])
             return { snap, files: mergeFiles(parseNumstat(diff)) }
           },
@@ -3466,6 +3524,10 @@ export class Checkpoints {
         this.recordBroken(open, 'failed', errText(err))
         await this.addGarbage(ctx, replaced)
         throw err
+      }
+      for (const next of open.followed ?? []) {
+        if (repositoryBetween(open.root, next.root)) (open.apart ??= new Set()).add(next.root)
+        else if (begun.includes(next)) open.shared = true
       }
       close()
       await this.addGarbage(ctx, replaced)
@@ -3514,7 +3576,7 @@ export class Checkpoints {
         ...(open.rootMade ? { rootMade: open.rootMade } : {}),
         ...leftOut
       }
-      if (open.shared) {
+      if (open.shared || this.holdsApart(open, files)) {
         step.shared = true
         step.blockedReason = SHARED_REASON
       } else if (open.met.size > 0) step.unsettled = true
@@ -3704,7 +3766,7 @@ export class Checkpoints {
 
   /** Whether an agent works in `root`, or in a folder around or inside it. */
   private anyActive(root: string): boolean {
-    for (const reg of this.regs) if (related(reg.root, root)) return true
+    for (const reg of this.regs) if (related(reg.root, root) && !separateRepositories(reg.root, root)) return true
     return false
   }
 

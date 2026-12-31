@@ -18,6 +18,7 @@ const FIELD =
 export function NightForm(): React.JSX.Element {
   const now = useNow()
   const allAgents = useSessions((s) => s.agents)
+  const projectName = useSessions((s) => s.workspace?.name ?? 'the open project')
   const state = useNight((s) => s.state)
   const error = useNight((s) => s.error)
   const addTask = useNight((s) => s.addTask)
@@ -94,7 +95,7 @@ export function NightForm(): React.JSX.Element {
       <div className="mx-auto w-full max-w-[680px] px-6 py-6">
         <h2 className="text-[16px] font-semibold tracking-[-0.01em]">Tonight</h2>
         <p className="mt-1 text-[12.5px] text-muted">
-          Tasks run one after another, each in its own copy of your project. Nothing is merged until you say so.
+          Tasks run one after another in {projectName}. Each gets its own copy of the project, and nothing is merged until you say so.
         </p>
 
         {error && (

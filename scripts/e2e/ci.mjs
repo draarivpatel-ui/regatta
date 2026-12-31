@@ -58,6 +58,7 @@ export const SECONDS = {
   tasks: 19,
   themes: 19,
   thread: 8,
+  'two-projects': 55,
   video: 63,
   'video-render': 17,
   worktrees: 9,

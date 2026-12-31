@@ -98,6 +98,8 @@ export interface SessionInfo {
   agent: AgentKind
   title: string
   cwd: string
+  /** The project folder this pane belongs to. In a worktree this differs from cwd. */
+  project?: string
   command: string
   args: string[]
   createdAt: number
@@ -158,11 +160,12 @@ export interface CreateSessionOptions {
   agent: AgentKind
   cols: number
   rows: number
+  /** The folder the pane runs in. With `isolate`, the project folder the worktree is made from. */
   cwd?: string
   title?: string
   /** Extra arguments appended after the agent's defaults. */
   args?: string[]
-  /** Run in a new git worktree of the workspace, on its own branch. */
+  /** Run in a new git worktree of the pane's project, on its own branch. */
   isolate?: boolean
   /** An AccountInfo id; absent means the default sign-in for that CLI. */
   account?: string | null
@@ -319,6 +322,8 @@ export interface WorkspaceInfo {
   root: string
   name: string
   recent: string[]
+  /** The same folder with links and capitalization resolved, for per-project settings keys. */
+  canonicalRoot?: string
 }
 
 export interface AppInfo {

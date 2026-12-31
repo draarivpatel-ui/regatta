@@ -2,12 +2,12 @@
 // copied the way heats copy them, or the project's typed setup command runs first, visibly and stoppably.
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DetectedAgent } from '../shared/types'
-import { createWorktree } from './git'
+import { createWorktree, projectOf } from './git'
 
 interface FakePty {
   pid: number
@@ -61,10 +61,10 @@ function git(args: string[], cwd: string): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 15000 })
 }
 
-function makeRepo(): string {
+function makeRepo(readme = '# made up project\n'): string {
   const repo = temp('regatta-pane-repo-')
   git(['init', '-q', '-b', 'main'], repo)
-  writeFileSync(join(repo, 'README.md'), '# made up project\n')
+  writeFileSync(join(repo, 'README.md'), readme)
   git(['add', '.'], repo)
   git(['-c', 'user.name=Regatta Test', '-c', 'user.email=test@example.org', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'first'], repo)
   return repo
@@ -86,7 +86,7 @@ function testAgent(): DetectedAgent {
   }
 }
 
-function setupManager(repo: string, setupCommand = '', prepare?: (id: string, cwd: string) => void, quietAfterSec = 60, agents: () => DetectedAgent[] = () => [testAgent()]) {
+function setupManager(repo: string, setupCommand: string | ((root: string) => string) = '', prepare?: (id: string, cwd: string) => void, quietAfterSec = 60, agents: () => DetectedAgent[] = () => [testAgent()]) {
   const data: string[] = []
   const states: string[] = []
   const steps = {
@@ -106,7 +106,8 @@ function setupManager(repo: string, setupCommand = '', prepare?: (id: string, cw
     },
     quietAfterSec: () => quietAfterSec,
     createWorktree: (name, root) => createWorktree(root, name),
-    projectSetup: () => setupCommand,
+    projectOf,
+    projectSetup: (root) => (typeof setupCommand === 'function' ? setupCommand(root) : setupCommand),
     steps
   })
   managers.push(manager)
@@ -481,5 +482,97 @@ describe('preparing an isolated pane', () => {
     manager.remove(info.id)
     await waitFor(() => !alive(pid), 12_000)
     expect(spawned).toHaveLength(0)
+  })
+})
+
+
+describe('a pane in a second project', () => {
+  it('isolates and prepares the project named by cwd, not the open project', async () => {
+    const open = makeRepo('# open project\n')
+    const other = makeRepo('# other project\n')
+    for (const repo of [open, other]) git(['checkout', '-qb', 'shared-branch'], repo)
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const setupFor = (root: string): string =>
+      root === other ? "printf 'other setup\n' > setup-proof.txt" : "printf 'open setup\n' > setup-proof.txt"
+    const { manager } = setupManager(open, setupFor)
+
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, cwd: other, isolate: true })
+    await waitFor(() => spawned.length === 1)
+
+    expect(info.project).toBe(other)
+    expect(info.cwd).not.toBe(other)
+    expect(readFileSync(join(info.cwd, 'README.md'), 'utf8')).toBe('# other project\n')
+    expect(readFileSync(join(info.cwd, 'setup-proof.txt'), 'utf8')).toBe('other setup\n')
+    expect(existsSync(join(other, 'setup-proof.txt'))).toBe(false)
+    expect(info.branch).toMatch(/^regatta\/madeup-/)
+    expect(git(['branch', '--show-current'], open).trim()).toBe('shared-branch')
+    expect(git(['branch', '--show-current'], other).trim()).toBe('shared-branch')
+  }, 20_000)
+
+  it('keeps the original project of an isolated pane across restart', async () => {
+    const open = makeRepo('# open project\n')
+    const other = makeRepo('# other project\n')
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const { manager } = setupManager(open)
+
+    const first = await manager.create({ agent: 'gemini', cols: 80, rows: 24, cwd: other, isolate: true })
+    await waitFor(() => spawned.length === 1)
+    const restarted = await manager.restart(first.id)
+    await waitFor(() => spawned.length === 2)
+
+    expect(restarted.project).toBe(other)
+    expect(restarted.cwd).toBe(first.cwd)
+    expect(readFileSync(join(restarted.cwd, 'README.md'), 'utf8')).toBe('# other project\n')
+  }, 20_000)
+
+  it('keeps a plain folder as its own project across restart', async () => {
+    const open = makeRepo()
+    const plain = temp('regatta-pane-plain-')
+    const { manager } = setupManager(open)
+
+    const first = await manager.create({ agent: 'gemini', cols: 80, rows: 24, cwd: plain })
+    expect(first.project).toBe(plain)
+    const restarted = await manager.restart(first.id)
+
+    expect(restarted.project).toBe(plain)
+    expect(restarted.cwd).toBe(plain)
+  })
+
+  it('refuses a pane folder that is not there before anything starts', async () => {
+    const open = makeRepo()
+    const missing = join(temp('regatta-pane-gone-'), 'gone')
+    const { manager } = setupManager(open)
+
+    await expect(manager.create({ agent: 'gemini', cols: 80, rows: 24, cwd: missing })).rejects.toThrow(/not there|does not exist/)
+    await expect(manager.create({ agent: 'gemini', cols: 80, rows: 24, cwd: missing, isolate: true })).rejects.toThrow(/not there|does not exist/)
+    expect(spawned).toHaveLength(0)
+  })
+
+  it('keeps the pane and its brief when Restart finds the folder gone, and starts once it is back', async () => {
+    const open = makeRepo()
+    const folder = temp('regatta-pane-away-')
+    const { manager } = setupManager(open)
+    const pane = await manager.create({ agent: 'gemini', cols: 80, rows: 24, cwd: folder })
+    manager.notify(pane.id, { text: 'Not sent.', brief: 'the only copy' })
+    renameSync(folder, `${folder}-away`)
+
+    await expect(manager.restart(pane.id)).rejects.toThrow('is not there')
+    expect(manager.list().map((s) => [s.id, s.notice?.brief])).toEqual([[pane.id, 'the only copy']])
+
+    renameSync(`${folder}-away`, folder)
+    const back = await manager.restart(pane.id)
+    expect(back.cwd).toBe(folder)
+    expect(back.notice?.brief).toBe('the only copy')
+  })
+
+  it('counts a pane in a worktree of the open project as the open project, also after a restart', async () => {
+    const open = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const tree = await createWorktree(open, 'lane')
+    const { manager } = setupManager(open)
+    const pane = await manager.create({ agent: 'gemini', cols: 80, rows: 24, cwd: tree.path })
+    expect([pane.project, pane.cwd]).toEqual([open, tree.path])
+    const again = await manager.restart(pane.id)
+    expect([again.project, again.cwd]).toEqual([open, tree.path])
   })
 })
