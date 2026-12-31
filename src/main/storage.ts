@@ -3,7 +3,7 @@
 // into Regatta's trash through trashOwnedWorktree; only emptying the trash deletes the trashed folder,
 // its worktree git folder, and its owned branch after parking its commits.
 
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import type { Dir } from 'node:fs'
 import { lstat, opendir, readdir, readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
@@ -241,8 +241,9 @@ interface GitResult {
   exitCode: number | null
 }
 
-/** Runs git with an argument list (never a shell string) in `cwd`, with replace refs, hooks and filters switched off. */
-async function runGit(args: string[], cwd: string, input = '', timeout = GIT_TIMEOUT_MS): Promise<GitResult> {
+type GitCommandParts = { settings: string[]; env: NodeJS.ProcessEnv }
+
+async function gitCommandParts(cwd: string): Promise<GitCommandParts> {
   // No inherited GIT_WORK_TREE and friends: they would aim git at another folder than `cwd`.
   const env = {
     ...withoutRepoRouting({ ...process.env }),
@@ -250,20 +251,87 @@ async function runGit(args: string[], cwd: string, input = '', timeout = GIT_TIM
     GIT_NO_LAZY_FETCH: '1',
     GIT_ALLOW_PROTOCOL: ''
   }
-  let settings: string[]
+  return { settings: await sandboxGitArgs(cwd, env), env }
+}
+
+/** Runs git with an argument list (never a shell string) in `cwd`, with replace refs, hooks and filters switched off. */
+async function runGit(args: string[], cwd: string, input = '', timeout = GIT_TIMEOUT_MS): Promise<GitResult> {
+  let parts: GitCommandParts
   try {
-    settings = await sandboxGitArgs(cwd, env)
+    parts = await gitCommandParts(cwd)
   } catch (err) {
     return { stdout: '', stderr: err instanceof Error ? err.message : String(err), failed: true, exitCode: null }
   }
   return new Promise((done) => {
-    const child = execFile('git', [...settings, ...args], { cwd, env, timeout, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const child = execFile('git', [...parts.settings, ...args], { cwd, env: parts.env, timeout, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
       const code = (err as { code?: unknown } | null)?.code
       done({ stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), failed: Boolean(err), exitCode: err === null ? 0 : typeof code === 'number' ? code : null })
     })
     // A command that never reads standard input may already be gone; its own exit answer is what counts.
     child.stdin?.on('error', () => undefined)
     child.stdin?.end(input)
+  })
+}
+
+/**
+ * Runs git like runGit, but answers one NUL-terminated row at a time instead of holding all output.
+ * This is for whole-index listings: a big project stays readable because only the rows the caller
+ * keeps use memory. The same sandbox, timeout and no-shell rules apply.
+ */
+async function streamGitZ(args: string[], cwd: string, timeout: number, onRow: (row: string) => void): Promise<void> {
+  const parts = await gitCommandParts(cwd)
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', [...parts.settings, ...args], { cwd, env: parts.env, stdio: ['ignore', 'pipe', 'pipe'] })
+    let rest = ''
+    let stderr = ''
+    let failure: Error | null = null
+    const stop = (err: Error): void => {
+      if (failure === null) failure = err
+      child.kill('SIGTERM')
+    }
+    const timer = setTimeout(() => stop(new Error('git did not answer in time')), timeout)
+
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', (chunk: string) => {
+      if (failure !== null) return
+      rest += chunk
+      let at = rest.indexOf('\0')
+      while (at !== -1) {
+        const row = rest.slice(0, at)
+        rest = rest.slice(at + 1)
+        try {
+          onRow(row)
+        } catch (err) {
+          stop(err instanceof Error ? err : new Error(String(err)))
+          return
+        }
+        at = rest.indexOf('\0')
+      }
+    })
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', (chunk: string) => {
+      stderr = (stderr + chunk).slice(-8192)
+    })
+    child.on('error', (err) => {
+      clearTimeout(timer)
+      reject(err)
+    })
+    child.on('close', (code, signal) => {
+      clearTimeout(timer)
+      if (failure !== null) {
+        reject(failure)
+        return
+      }
+      if (code !== 0) {
+        reject(new Error(`git exited with ${code === null ? `signal ${signal}` : `status ${code}`}${firstLine(stderr) ? ` (${firstLine(stderr)})` : ''}`))
+        return
+      }
+      if (rest.length > 0) {
+        reject(new Error('git gave an unterminated row'))
+        return
+      }
+      resolve()
+    })
   })
 }
 
@@ -444,15 +512,20 @@ function ignoredBudgetLeft(deadline: number): number {
 }
 
 /**
- * Paths the index holds as submodules (mode 160000). Only the index is read here: no submodule
- * configuration, hook or command is run.
+ * Paths the index holds as submodules (mode 160000), streamed so a huge index never fills runGit's
+ * output buffer. Only the index is read here: no submodule configuration, hook or command is run.
  */
-function submodulePaths(out: string): string[] {
+async function submoduleIndexPaths(real: string): Promise<string[]> {
   const paths: string[] = []
-  for (const row of splitZ(out)) {
-    const tab = row.indexOf('\t')
-    if (tab === -1) throw new Error('git gave an index line Regatta could not read')
-    if (row.slice(0, tab).split(' ')[0] === '160000') paths.push(row.slice(tab + 1))
+  try {
+    await streamGitZ(['ls-files', '-z', '--stage'], real, GIT_TIMEOUT_MS, (row) => {
+      const tab = row.indexOf('\t')
+      if (tab === -1) throw new Error('git gave an index line Regatta could not read')
+      if (row.slice(0, tab).split(' ')[0] === '160000') paths.push(row.slice(tab + 1))
+    })
+  } catch (err) {
+    const said = err instanceof Error ? firstLine(err.message) : ''
+    throw new Error(`git could not list the index${said ? ` (${said})` : ''}`)
   }
   return paths
 }
@@ -478,25 +551,24 @@ async function submoduleCheckoutPresent(real: string, path: string): Promise<boo
 
 /** True when the lane's index holds a submodule with a checkout whose inside git status cannot see. */
 async function hasCheckedOutSubmodule(real: string): Promise<boolean> {
-  const index = await runGit(['ls-files', '-z', '--stage'], real)
-  if (index.failed) throw new Error(`git could not list the index${firstLine(index.stderr) ? ` (${firstLine(index.stderr)})` : ''}`)
-  for (const path of submodulePaths(index.stdout)) {
+  for (const path of await submoduleIndexPaths(real)) {
     if (await submoduleCheckoutPresent(real, path)) return true
   }
   return false
 }
 
-/** All folders that hold a tracked file, so a candidate can be checked without one git process per folder. */
-function trackedFolderSet(trackedOut: string): Set<string> {
-  const folders = new Set<string>()
-  for (const file of splitZ(trackedOut)) {
-    let at = file.indexOf('/')
-    while (at !== -1) {
-      folders.add(file.slice(0, at))
-      at = file.indexOf('/', at + 1)
-    }
+/** True when the index holds a file in this folder, so it is not only a derived dependency copy. */
+async function hasTrackedFiles(real: string, path: string, deadline: number): Promise<boolean> {
+  let found = false
+  try {
+    await streamGitZ(['ls-files', '-z', '--cached', '--', `:(literal)${path}`], real, ignoredBudgetLeft(deadline), () => {
+      found = true
+    })
+  } catch (err) {
+    const said = err instanceof Error ? firstLine(err.message) : ''
+    throw new Error(`git could not list tracked files${said ? ` (${said})` : ''}`)
   }
-  return folders
+  return found
 }
 
 /**
@@ -513,33 +585,22 @@ async function ignoredWorkFiles(real: string): Promise<string[]> {
   const entries = splitZ(ignored.stdout).map(withoutDirectorySlash).filter((path) => path.length > 0)
   if (entries.length === 0) return []
 
-  type CandidateInfo = { ignored: boolean | null; derived: boolean | null }
+  type CandidateInfo = { derived: boolean | null }
   const candidates = new Map<string, CandidateInfo>()
   const candidateFor = (path: string): string | null => {
     const candidate = nodeModulesCandidate(path)
-    if (candidate !== null && !candidates.has(candidate)) candidates.set(candidate, { ignored: null, derived: null })
+    if (candidate !== null && !candidates.has(candidate)) candidates.set(candidate, { derived: null })
     return candidate
-  }
-
-  let tracked: Set<string> | null = null
-  const trackedFolders = async (): Promise<Set<string>> => {
-    if (tracked === null) {
-      const trackedOut = await runGit(['ls-files', '-z', '--cached'], real, '', ignoredBudgetLeft(deadline))
-      if (trackedOut.failed) throw new Error(`git could not list tracked files${firstLine(trackedOut.stderr) ? ` (${firstLine(trackedOut.stderr)})` : ''}`)
-      tracked = trackedFolderSet(trackedOut.stdout)
-    }
-    return tracked!
   }
 
   const isDerived = async (candidate: string, ignoredPaths: Set<string>): Promise<boolean> => {
     const info = candidates.get(candidate)
     if (!info) return false
     if (info.derived !== null) return info.derived
-    if (info.ignored === null) info.ignored = ignoredPaths.has(candidate)
     info.derived = false
-    if (!info.ignored) return false
+    if (!ignoredPaths.has(candidate)) return false
     if (!(await isRealFolder(join(real, candidate)))) return false
-    info.derived = !(await trackedFolders()).has(candidate)
+    info.derived = !(await hasTrackedFiles(real, candidate, deadline))
     return info.derived
   }
 
@@ -555,14 +616,9 @@ async function ignoredWorkFiles(real: string): Promise<string[]> {
       if (info?.derived !== true) toAsk.add(path)
     }
     for (const candidate of chunkCandidates) {
-      if (candidates.get(candidate)?.ignored === null) toAsk.add(candidate)
+      if (candidates.get(candidate)?.derived === null) toAsk.add(candidate)
     }
     const ignoredPaths = toAsk.size === 0 ? new Set<string>() : await reallyIgnoredSet(real, [...toAsk], deadline)
-    for (const candidate of chunkCandidates) {
-      const info = candidates.get(candidate)
-      if (info !== undefined && info.ignored === null) info.ignored = ignoredPaths.has(candidate)
-    }
-
     for (let index = 0; index < chunk.length; index++) {
       if ((index & 127) === 0) ignoredBudgetLeft(deadline)
       const path = chunk[index]!
@@ -752,7 +808,7 @@ async function describeLeftover(candidate: Candidate, unknownUse: boolean, defer
     return { ...shown, repo, branch, state, ignoredFiles, removable: true, reason: null }
   } catch (err) {
     const said = err instanceof Error ? firstLine(err.message) : ''
-    return { ...shown, repo, branch, state: 'unknown', ignoredFiles: [], removable: false, reason: `Regatta could not check it${said ? ` (${said})` : ''}, so it was kept.` }
+    return { ...shown, repo, branch, state: 'unknown', ignoredFiles: [], removable: false, reason: `Regatta could not check it${said ? ` (${said})` : ''}, so it was kept. Refresh to try again.` }
   }
 }
 

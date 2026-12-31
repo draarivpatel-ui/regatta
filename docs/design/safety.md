@@ -80,9 +80,9 @@ what the user chose after being shown it; that is the user's own action, like em
      `lstat` only, never follows a symlink, measures one folder at a time after the scan answers, and a newer
      scan cancels the older measurement. Git's work state is shown in plain words (merged or nothing new,
      unsaved changes, commits no other branch, remote-tracking branch or tag has, files git ignores, or a
-     combination). A lane whose index holds a checked-out submodule is unknown: git does not look inside it, so Regatta never guesses that it is merged. An ignored real folder named node_modules at any depth counts as derived dependency content
+     combination). A lane whose index holds a checked-out submodule is unknown: git does not look inside it, so Regatta never guesses that it is merged. The index is read one entry at a time, so even a very large project does not fill a fixed output buffer. An ignored real folder named node_modules at any depth counts as derived dependency content
      only when git tracks nothing in it and it is not a link; other ignored files keep their own state and up to
-     two names are shown. The ignored scan stops as soon as two such names are known; if it cannot finish inside the scan's two-second budget, the state is unknown, never merged. If git cannot answer, the state is unknown and the row counts as in use. A lane with
+     two names are shown. The ignored scan stops as soon as two such names are known; if it cannot finish inside the scan's two-second budget, the state is unknown, never merged. If git cannot answer, the state is unknown and the row counts as in use; the row says Refresh can try again. A lane with
      unsaved or unpublished work or ignored files is never chosen by the age control. That control only selects
      removable merged rows untouched for the number of
      days the person chose, and the move still waits for the same confirmation as any other selection. Moving

@@ -17,8 +17,8 @@ vi.setConfig({ hookTimeout: 120_000 })
 const IDENTITY = ['-c', 'user.name=Regatta Test', '-c', 'user.email=test@regatta.local', '-c', 'commit.gpgsign=false']
 const REPOSITORY_GONE = 'Its repository is gone, so git cannot check it. Delete it in Finder if you are sure.'
 
-function sh(args: string[], cwd: string): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 15000 })
+function sh(args: string[], cwd: string, input?: string): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 15000, input, maxBuffer: 64 * 1024 * 1024 })
 }
 
 const dirs: string[] = []
@@ -58,6 +58,53 @@ function addWorktree(repo: string, worktreesDir: string, repoFolder: string, nam
   const path = join(parent, name)
   sh(['worktree', 'add', '-b', branch, path, 'HEAD'], repo)
   return path
+}
+
+/**
+ * A lane whose HEAD and index hold 120,000 made-up empty files with long names, without doing a real checkout.
+ * worktree add --no-checkout makes the lane, the same index-info input fills its index, and skip-worktree
+ * marks the missing empty files before status looks at them. The test therefore measures index reading,
+ * not the time or disk cost of writing 120,000 files.
+ */
+function addHugeIndexLane(withSubmodule: boolean): { worktreesDir: string; lane: string; name: string } {
+  const repo = temp('regatta-storage-huge-index-repo-')
+  sh(['init', '-b', 'main'], repo)
+  sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'root'], repo)
+  const empty = sh(['hash-object', '-w', '--stdin'], repo, '').trim()
+  const rootTip = sh(['rev-parse', 'HEAD'], repo).trim()
+  const count = 120_000
+  const stem = 'very-long-file-name-0123456789-0123456789'
+  const submodulePath = 'zzzz/submodule-with-a-long-name-at-the-end-of-the-index'
+  const rows: string[] = []
+  const skip: string[] = []
+  for (let index = 0; index < count; index++) {
+    const path = `aa/${String(index % 1000).padStart(4, '0')}/file-${String(index).padStart(7, '0')}-${stem}.txt`
+    rows.push(`100644 ${empty} 0\t${path}`)
+    skip.push(`${path}\0`)
+  }
+  if (withSubmodule) rows.push(`160000 ${rootTip} 0\t${submodulePath}`)
+  const indexInput = `${rows.join('\n')}\n`
+  sh(['update-index', '--index-info'], repo, indexInput)
+  sh([...IDENTITY, 'commit', '-m', 'made-up large index'], repo)
+
+  const name = withSubmodule ? 'huge-submodule' : 'huge-clean'
+  const worktreesDir = temp('regatta-storage-huge-index-wt-')
+  const parent = join(worktreesDir, 'proj')
+  mkdirSync(parent, { recursive: true })
+  const lane = join(parent, name)
+  sh(['worktree', 'add', '--no-checkout', '-b', `regatta/${name}`, lane, 'HEAD'], repo)
+  sh(['update-index', '--index-info'], lane, indexInput)
+  sh(['update-index', '--skip-worktree', '-z', '--stdin'], lane, skip.join(''))
+
+  if (withSubmodule) {
+    const checkedOut = join(lane, submodulePath)
+    mkdirSync(checkedOut, { recursive: true })
+    sh(['init', '-b', 'main'], checkedOut)
+    writeFileSync(join(checkedOut, 'inside.txt'), 'work inside the huge-index submodule\n')
+    sh(['add', 'inside.txt'], checkedOut)
+    sh([...IDENTITY, 'commit', '-m', 'inside huge-index submodule'], checkedOut)
+  }
+  return { worktreesDir, lane, name }
 }
 
 function deps(partial: Partial<StorageDeps> & Pick<StorageDeps, 'worktreesDir'>): StorageDeps {
@@ -411,6 +458,25 @@ describe('scanStorage worktree state', () => {
     expect(row.reason).toContain('kept')
   }, 30000)
 
+  it('reads a checked-out submodule at the end of a very large index', async () => {
+    const huge = addHugeIndexLane(true)
+
+    const row = rowOf(await scanStorage(deps({ worktreesDir: huge.worktreesDir })), huge.name)
+    expect(row.state).toBe('unknown')
+    expect(row.removable).toBe(false)
+    expect(row.reason).not.toContain('could not list the index')
+  }, 60000)
+
+  it('still reads a very large index without a submodule as merged', async () => {
+    const huge = addHugeIndexLane(false)
+
+    expect(rowOf(await scanStorage(deps({ worktreesDir: huge.worktreesDir })), huge.name)).toMatchObject({
+      state: 'merged',
+      removable: true,
+      ignoredFiles: []
+    })
+  }, 60000)
+
   it('says when a lane has unsaved changes, commits nobody else has, or both', async () => {
     const repo = makeRepo()
     const worktreesDir = temp('regatta-storage-state-kinds-')
@@ -603,6 +669,7 @@ describe('scanStorage worktree state', () => {
       expect(row.state).toBe('unknown')
       expect(row.removable).toBe(false)
       expect(row.reason).toContain('kept')
+      expect(row.reason).toContain('Refresh to try again.')
     } finally {
       shim.stop()
     }
