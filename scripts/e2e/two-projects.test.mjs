@@ -256,12 +256,14 @@ export default async function twoProjects() {
       writeFileSync(join(plain, 'index.html'), '<h1>Plain project</h1>\n')
       const shellPane = await invoke(win, 'session:create', { agent: 'shell', cols: 80, rows: 24, cwd: plain })
       await win.waitForSelector(`[data-session="${shellPane.id}"] .xterm`, { timeout: 5000 })
-      await win.waitForTimeout(500)
+      await win.waitForFunction((id) => window.__regattaText(id).trim().length > 0, shellPane.id, { timeout: 10000 })
       const paneIds = await win.locator('[data-testid=pane]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-session')))
       const shellIndex = paneIds.indexOf(shellPane.id)
       t.check('the shell pane is visible', shellIndex !== -1, paneIds.join('|'))
       const port = await freePort()
       await t.typeInto(shellIndex, `python3 -m http.server ${port} --bind 127.0.0.1`)
+      const typed = await win.evaluate((id) => window.__regattaText(id), shellPane.id)
+      t.check('the server command reached the shell', typed.includes(`python3 -m http.server ${port}`), typed.slice(-300))
       const url = `http://127.0.0.1:${port}/`
       t.check('the plain project server is up', await waitForUrl(url), url)
       const refused = await invokeCatch(win, 'spotfix:start', {
