@@ -141,8 +141,9 @@ export const useSessions = create<SessionsState>((set, get) => ({
       // The main process keeps the order of all panes, so that one that is started again stays in its place.
       bridge.on('panes:changed', ({ panes, order, layout, notice, attempt }) => {
         const ui = useUi.getState()
+        const attemptBefore = get().returnAttempt
         // Try again is the one time the main process brings a layout back. A pinned one here is the person's choice and wins.
-        if (layout && !ui.layoutPinned && (ui.layoutId !== layout.id || ui.layoutPinned !== layout.pinned)) {
+        if (layout && attempt > attemptBefore && !ui.layoutPinned && (ui.layoutId !== layout.id || ui.layoutPinned !== layout.pinned)) {
           ui.setLayout(layout.id, layout.pinned)
           if (getLayout(layout.id).sidebarPreview) ui.restoreSidebarTab('preview')
         }
