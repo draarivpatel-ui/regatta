@@ -561,11 +561,6 @@ export function sameWorktree(path: string, recorded: string | null): boolean {
   return old !== null && current !== null && old[1] === current[1] && old[2] === current[2] && old[3] === current[3]
 }
 
-/** True when some worktree of the repository has this branch checked out. */
-export async function branchCheckedOut(cwd: string, branch: string): Promise<boolean> {
-  return (await registeredWorktrees(cwd)).some((entry) => entry.branch === branch)
-}
-
 /**
  * How a branch is in use, or null. `git worktree list` alone does not tell: during a rebase or a bisect the worktree is
  * detached, a bare repository shows no branch, and on a disk that folds capitals another spelling is the same ref.
@@ -661,8 +656,6 @@ export interface BranchDeletion {
    * whose parents are every commit the branch could have been the last holder of (`ref^1` is the tip).
    */
   parked?: string
-  /** Not used any more: the keep commit holds the reflog commits too. */
-  parkedMore?: string[]
   /**
    * How many commits the tip reaches that no other branch, remote-tracking branch or tag reaches,
    * counted just before the delete. Undefined when the count could not be made or no delete was tried.
@@ -673,13 +666,6 @@ export interface BranchDeletion {
 export interface DeleteBranchOptions {
   /** The name to keep under, below `refs/regatta/discarded/`. Defaults to the branch name without a leading `regatta/`. */
   parkAs?: string
-  /**
-   * True when the branch may be deleted only while another branch or tag (a remote-tracking branch
-   * counts) contains its latest commit, even when a commit was recorded for it. Empty trash sets
-   * this: a recorded commit can be one no other ref holds, and then the branch is that commit's only
-   * branch, so it is kept with the reason instead of deleted.
-   */
-  requireOtherRef?: boolean
 }
 
 /** Where kept commits are parked. */
@@ -988,18 +974,14 @@ export async function deleteOwnedBranch(
   }
 
   let other = null
-  if (expectedSha === null || opts.requireOtherRef === true) {
+  if (expectedSha === null) {
     try {
       other = await otherRefContaining(root, ref, tip)
     } catch (err) {
       return keep(`Branch ${name} was kept: Git could not check other branches and tags (${errorText(err)}).`)
     }
     if (!other) {
-      return keep(
-        expectedSha === null
-          ? `Branch ${name} was kept: Regatta could not confirm that another branch or tag contains its latest commit.`
-          : `Branch ${name} was kept: no other branch or tag contains its latest commit, so the branch stays.`
-      )
+      return keep(`Branch ${name} was kept: Regatta could not confirm that another branch or tag contains its latest commit.`)
     }
   }
 
