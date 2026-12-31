@@ -97,7 +97,9 @@ interface Asked {
 }
 
 /** Shown when an Enter typed during the setup was left out. */
-const NOT_SENT = 'Your text is in the pane but not sent. Press Enter when the agent is ready.'
+const NOT_SENT_START = 'Your text is in the pane but not sent.'
+const notSentText = (agent: AgentKind): string => `${NOT_SENT_START} Press Enter when the ${agent === 'shell' ? 'command' : 'agent'} is ready.`
+const isNotSent = (text: string | undefined): boolean => text?.startsWith(NOT_SENT_START) === true
 
 interface PanePreparation {
   root: string
@@ -462,8 +464,9 @@ export class SessionManager {
       if (text) break
     }
     const texts = held.filter(([text]) => text)
+    const uncertain = texts.some(([text]) => editsLine(text))
     for (const [text, ...how] of texts) this.write(session.info.id, text, how[0], how[1], true)
-    if (left && texts.length > 0) this.notify(session.info.id, { text: NOT_SENT })
+    if (left && session.typed !== '' && !uncertain) this.notify(session.info.id, { text: notSentText(session.info.agent) })
   }
 
   private failBeforeAgent(session: Session, code: number | null, message: string | null): void {
@@ -504,6 +507,7 @@ export class SessionManager {
       const code = signal ? null : exitCode
       info.exitCode = code
       this.applyStatus(session, session.tracker.onExit(code))
+      if (isNotSent(info.notice?.text)) this.notify(info.id, null)
       this.deps.emit('session:exit', { id: info.id, exitCode: code })
       this.onSessionExit?.(info.id)
     })
@@ -831,7 +835,7 @@ export class SessionManager {
     if (job.fromUser && !isTerminalReport(job.data)) s.awaitingEcho = true
     s.pty.write(job.data)
     if (s.asked && job.answers) s.asked.sent = true
-    if (job.submit && s.info.notice?.text === NOT_SENT) this.notify(s.info.id, null)
+    if (job.submit && isNotSent(s.info.notice?.text)) this.notify(s.info.id, null)
     if (job.fromUser && job.submit) this.onUserSubmit?.(s.info.id, job.submitted, job.edited)
     this.applyStatus(s, s.tracker.onInput(job.data, job.submit))
     job.control?.delivered?.()

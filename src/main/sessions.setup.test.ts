@@ -16,6 +16,9 @@ interface FakePty {
   kill: ReturnType<typeof vi.fn>
   onData: (cb: (d: string) => void) => void
   onExit: (cb: (e: { exitCode: number; signal: number }) => void) => void
+  /** Prints something, as the program in the pane would. */
+  data: (text: string) => void
+  exit: () => void
 }
 
 const ptys: FakePty[] = []
@@ -29,8 +32,14 @@ vi.mock('@lydell/node-pty', () => ({
       write: vi.fn(),
       resize: vi.fn(),
       kill: vi.fn(),
-      onData: () => undefined,
-      onExit: () => undefined
+      onData: (cb) => {
+        pty.data = cb
+      },
+      onExit: (cb) => {
+        pty.exit = () => cb({ exitCode: 0, signal: 0 })
+      },
+      data: () => {},
+      exit: () => {}
     }
     ptys.push(pty)
     return pty
@@ -215,6 +224,44 @@ describe('preparing an isolated pane', () => {
     await waitFor(() => ptys[0]!.write.mock.calls.length === 2)
     expect(manager.get(info.id)!.notice).toBeUndefined()
     expect(manager.get(info.id)!.status.state).toBe('working')
+  })
+
+  it.each([
+    ['backspaces', ['abc', '\x7f', '\x7f', '\x7f', '\r']],
+    ['Ctrl-U', ['abc', '\x15', '\r']]
+  ])('does not say there is unsent text after it was deleted during setup: %s', async (_name, keys) => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const { manager } = setupManager(repo, 'sleep 1')
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    for (const data of keys) manager.write(info.id, data)
+    await waitFor(() => (ptys[0]?.write.mock.calls.length ?? 0) > 0)
+
+    expect(manager.get(info.id)!.notice).toBeUndefined()
+  })
+
+  it('clears the unsent-text note when the agent ends', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const { manager } = setupManager(repo, 'sleep 1')
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    manager.write(info.id, 'abc\r')
+    await waitFor(() => manager.get(info.id)?.notice !== undefined)
+
+    ptys[0]!.exit()
+    expect(manager.get(info.id)!.notice).toBeUndefined()
+  })
+
+  it('does not call a plain Terminal an agent in the unsent-text note', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const terminal: DetectedAgent = { ...testAgent(), kind: 'shell', name: 'Terminal', short: 'terminal', command: 'sh', path: '/bin/sh' }
+    const { manager } = setupManager(repo, 'sleep 1', undefined, 60, () => [terminal])
+    const info = await manager.create({ agent: 'shell', cols: 80, rows: 24, isolate: true })
+    manager.write(info.id, 'abc\r')
+    await waitFor(() => manager.get(info.id)?.notice !== undefined)
+
+    expect(manager.get(info.id)!.notice!.text).toBe('Your text is in the pane but not sent. Press Enter when the command is ready.')
   })
 
   it('keeps what was typed when the setup fails and the pane is restarted', async () => {
