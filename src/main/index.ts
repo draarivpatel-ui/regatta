@@ -265,6 +265,8 @@ else if (!isFirst) {
   const notifier = new Notifier({
     prefs: () => settings.prefs(),
     session: (id) => sessions?.get(id),
+    sessions: () => sessions?.list() ?? [],
+    openProject: () => settings.workspace(defaultRoot).root,
     windowFocused: () => Boolean(win && !win.isDestroyed() && win.isFocused()),
     focusSession: (id) => {
       if (win && !win.isDestroyed()) {

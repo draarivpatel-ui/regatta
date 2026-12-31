@@ -5,7 +5,7 @@ import { ChevronRight, RotateCcw, Undo2 } from 'lucide-react'
 import { agentDefinition } from '@shared/agents'
 import type { CheckpointStep, RollbackFile, RollbackResult } from '@shared/checkpoints'
 import { bridge } from '../lib/bridge'
-import { basename, cleanError } from '../lib/format'
+import { basename, cleanError, paneFolder, projectLabel } from '../lib/format'
 import { useSessions } from '../store/sessions'
 import { useUi } from '../store/ui'
 import { SlideOver } from '../components/overlay'
@@ -325,6 +325,7 @@ export function CheckpointsPanel({ onClose }: { onClose: () => void }): React.JS
   const sessionId = useUi((s) => s.checkpointsFor)
   const session = useSessions((s) => (sessionId ? s.sessions[sessionId] : undefined))
   const workspace = useSessions((s) => s.workspace?.root)
+  const panes = useSessions((s) => s.sessions)
   const cwd = session?.cwd ?? workspace
 
   // Null until the first answer: a pane without steps of its own begins with those of the project.
@@ -405,7 +406,11 @@ export function CheckpointsPanel({ onClose }: { onClose: () => void }): React.JS
   }
 
   const undone = result && result.direction !== 'redo' ? steps.find((s) => s.id === result.stepId) : undefined
-  const subtitle = session ? `${agentDefinition(session.agent).name} in ${basename(session.cwd)}` : cwd && basename(cwd)
+  const projects = [...new Set([...(workspace ? [workspace] : []), ...Object.values(panes).map((pane) => pane.project ?? pane.cwd)])]
+  const severalProjects = projects.length > 1
+  const place = session ? (session.project ?? session.cwd) : cwd
+  const placeName = session ? paneFolder(session, projects) : place ? (severalProjects ? projectLabel(place, projects) : basename(place)) : undefined
+  const subtitle = session && placeName ? `${agentDefinition(session.agent).name} in ${placeName}` : placeName
 
   return (
     <SlideOver title="Checkpoints" subtitle={subtitle} onClose={onClose} testId="checkpoints-panel">

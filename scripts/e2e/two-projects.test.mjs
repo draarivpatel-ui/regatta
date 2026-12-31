@@ -153,6 +153,8 @@ export default async function twoProjects() {
       await t.pane(1).locator('button[aria-label="Pane actions"]').click()
       await t.pane(1).locator('button', { hasText: 'Checkpoints' }).click()
       await win.waitForSelector('[data-testid=checkpoints-panel]', { timeout: 8000 })
+      const checkpointText = await win.locator('[data-testid=checkpoints-panel]').innerText()
+      t.check('Checkpoints names the project while several are open', checkpointText.includes('Claude Code in inner-project'), checkpointText.split('\n').slice(0, 5).join(' | '))
       const step = win.locator('[data-testid=checkpoint-step]', { hasText: 'change inner shared file' }).first()
       await step.waitFor({ timeout: 8000 })
       await step.locator('[data-testid=checkpoint-rollback]').click()
