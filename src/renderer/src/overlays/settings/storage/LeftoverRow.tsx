@@ -7,7 +7,7 @@ import { Check, Copy, FolderOpen, Lock } from 'lucide-react'
 import type { LeftoverWorktree } from '@shared/types'
 import { basename } from '../../../lib/format'
 import { Button, cx } from '../../../components/ui'
-import { changedLabel, removeCommand, upToBytesLabel, worktreeStateLabel } from './labels'
+import { filesChangedLabel, removeCommand, upToBytesLabel, worktreeStateLabel } from './labels'
 
 export function LeftoverRow({
   leftover,
@@ -84,7 +84,7 @@ export function LeftoverRow({
           {worktreeStateLabel(leftover.state, leftover.ignoredFiles)}
         </p>
         <p className="mt-0.5 text-[11.5px] text-faint">
-          {leftover.sizeState === 'measuring' ? 'measuring size and age' : `${upToBytesLabel(leftover.bytes)} · ${changedLabel(leftover.changedAt, now)}`}
+          {leftover.sizeState === 'measuring' ? 'measuring size and age' : `${upToBytesLabel(leftover.bytes)} · ${filesChangedLabel(leftover.changedAt, now)}`}
         </p>
         {!leftover.removable && (
           <>

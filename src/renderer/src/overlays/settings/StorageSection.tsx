@@ -84,6 +84,7 @@ export function StorageSection(): React.JSX.Element {
 
   useEffect(() => {
     load()
+    return () => void bridge.invoke('storage:close').catch(() => undefined)
   }, [load])
 
   useEffect(
@@ -244,13 +245,13 @@ export function StorageSection(): React.JSX.Element {
                 {allSelected ? 'Clear' : 'Select all'}
               </Button>
               <Button variant="ghost" size="sm" data-testid="storage-select-old" onClick={selectMergedOlder} disabled={leftovers.length === 0 || removing}>
-                Select merged untouched for
+                Select unchanged for
               </Button>
               <input
                 type="number"
                 min="0"
                 inputMode="numeric"
-                aria-label="Days untouched"
+                aria-label="Days since the last file change"
                 data-testid="storage-age-days"
                 value={olderDays}
                 onChange={(event) => setOlderDays(event.target.value)}
@@ -269,7 +270,7 @@ export function StorageSection(): React.JSX.Element {
             </div>
 
             <p className="mt-2 text-[11.5px] leading-relaxed text-faint" data-testid="storage-hint">
-              Age selection only chooses merged rows. Selected worktrees move into Regatta&apos;s trash with their files and commits kept. When you empty the trash, Regatta checks which branches it can delete.
+              Select unchanged picks only worktrees with no work that is only here, by the dates of the files in them. Selected worktrees move into Regatta&apos;s trash with their files and commits kept. When you empty the trash, Regatta checks which branches it can delete.
             </p>
 
             {showConfirm && (

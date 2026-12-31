@@ -21,7 +21,7 @@ import { AgentToolStore } from './agent-tools'
 import { BudgetGuard } from './budgets'
 import { SpotFixEngine } from './spotfix'
 import { related } from './paths'
-import { emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, type StorageDeps } from './storage'
+import { closeStorage, emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, type StorageDeps } from './storage'
 import { countCommitsOnlyOnBranch } from './heats/git-ops'
 import type { StorageReport } from '../shared/types'
 import type { RunOptions } from './heats/runner'
@@ -190,6 +190,8 @@ function createWindow(): void {
     }
   })
   if (!hidden) win.once('ready-to-show', () => win?.show())
+  // A closed window takes its Storage section with it and never says so.
+  win.once('closed', closeStorage)
   if (process.env['ELECTRON_RENDERER_URL']) win.loadURL(process.env['ELECTRON_RENDERER_URL'])
   else win.loadFile(join(__dirname, '../renderer/index.html'))
 }
@@ -630,7 +632,7 @@ else if (!isFirst) {
   let lastScan: StorageReport | null = null
   const scanOptions = { background: true, onMeasured: (measurement: EventChannels['storage:measured']) => send('storage:measured', measurement) }
   handle('storage:scan', async () => (lastScan = await scanStorage(storageDeps, scanOptions)))
-  handle('storage:removeWorktrees', async (paths, shown) => (lastScan = await removeWorktrees(storageDeps, paths, scanOptions, shown)))
+  handle('storage:removeWorktrees', async (paths, shown) => (lastScan = await removeWorktrees(storageDeps, paths, scanOptions, shown ?? {})))
   handle('storage:countTrashBranches', async () => {
     // Counted only when the person opens the Empty trash confirmation, never on a scan, and one git
     // process at a time: a big repository pays nothing for a panel it only looks at.
@@ -650,6 +652,7 @@ else if (!isFirst) {
     lastScan = res.report
     return res
   })
+  handle('storage:close', () => closeStorage())
   handle('storage:reveal', (path) => {
     const known =
       lastScan &&

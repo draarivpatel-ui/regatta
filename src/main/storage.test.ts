@@ -8,9 +8,9 @@ import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, r
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import type { LeftoverWorktree, StorageReport } from '../shared/types'
+import type { LeftoverWorktree, StorageMeasurement, StorageReport } from '../shared/types'
 import { provideModules, setGitOpsHooksSandbox } from './heats/git-ops'
-import { cancelStorageMeasurements, emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, waitForStorageMeasurements, type StorageDeps } from './storage'
+import { cancelStorageMeasurements, closeStorage, emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, waitForStorageMeasurements, type StorageDeps } from './storage'
 
 vi.setConfig({ hookTimeout: 120_000 })
 
@@ -758,7 +758,7 @@ describe('scanStorage worktree state', () => {
       expect(row.state).toBe('unknown')
       expect(row.removable).toBe(false)
       expect(row.reason).toContain('kept')
-      expect(row.reason).toContain('Refresh to try again.')
+      expect(row.reason).toContain('Scan again to try once more.')
     } finally {
       shim.stop()
     }
@@ -820,6 +820,113 @@ describe('background size measurement', () => {
     await new Promise((resolve) => setTimeout(resolve, 100))
     expect(events).toHaveLength(seen)
     expect(events).not.toContain(chats)
+  }, 30000)
+
+  it('adds up what it measured in a lane instead of walking the lane again, and the total stays the same number', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-once-wt-')
+    const lanes = ['a', 'b'].map((name) => addWorktree(repo, worktreesDir, 'proj', name))
+    lanes.push(addWorktree(repo, worktreesDir, '', 'heat-1-a'))
+    const used = addWorktree(repo, worktreesDir, 'proj', 'used')
+    lanes.forEach((lane, index) => fileWithBytes(join(lane, 'some.bin'), 10_000 * (index + 1)))
+    fileWithBytes(join(used, 'used.bin'), 7)
+    fileWithBytes(join(worktreesDir, 'loose.bin'), 3)
+    // The trailing slash is another spelling of the same folder.
+    const d = deps({ worktreesDir: `${worktreesDir}/`, inUse: () => [used] })
+    const direct = await scanStorage(d)
+    const total = direct.items.find((item) => item.id === 'worktrees')!
+
+    const events: StorageMeasurement[] = []
+    await scanStorage(d, {
+      background: true,
+      onMeasured: (event) => {
+        events.push(event)
+        // Only a second walk through a lane could see this file, whichever of the two comes first.
+        for (const lane of lanes) if (event.path === lane || event.path === d.worktreesDir) fileWithBytes(join(lane, 'later.bin'), 1_000_000)
+      }
+    })
+    await waitForStorageMeasurements()
+    for (const leftover of direct.leftovers) expect(events.find((event) => event.path === leftover.path)?.bytes).toBe(leftover.bytes)
+    expect(direct.leftovers).toHaveLength(3)
+    expect(events.find((event) => event.path === d.worktreesDir)).toMatchObject({ bytes: total.bytes, changedAt: total.changedAt, sizeState: 'measured' })
+  }, 30000)
+
+  it('does not call the total measured when a lane in it could not be read', async () => {
+    if (process.getuid?.() === 0) return
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-once-closed-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'closed')
+    const closed = join(lane, 'private')
+    mkdirSync(closed)
+    chmodSync(closed, 0o000)
+    const d = deps({ worktreesDir })
+    const events: StorageMeasurement[] = []
+    try {
+      await scanStorage(d, { background: true, onMeasured: (event) => events.push(event) })
+      await waitForStorageMeasurements()
+      expect(events.find((event) => event.path === lane)).toMatchObject({ bytes: null, sizeState: 'unreadable' })
+      expect(events.find((event) => event.path === worktreesDir)).toMatchObject({ bytes: null, sizeState: 'unreadable' })
+    } finally {
+      chmodSync(closed, 0o755)
+    }
+  }, 30000)
+
+  it('does not call a folder measured when it can see names in it but not look at them', async () => {
+    if (process.getuid?.() === 0) return
+    const checkpointsDir = temp('regatta-storage-names-only-')
+    const names = join(checkpointsDir, 'names')
+    mkdirSync(names)
+    fileWithBytes(join(names, 'big.bin'), 5000)
+    chmodSync(names, 0o444)
+    try {
+      const report = await scanStorage(deps({ worktreesDir: temp('regatta-storage-names-only-wt-'), checkpointsDir }))
+      expect(report.items.find((item) => item.id === 'checkpoints')).toMatchObject({ bytes: null, sizeState: 'unreadable' })
+    } finally {
+      chmodSync(names, 0o755)
+    }
+  }, 30000)
+
+  it('does not say 0 bytes for a lane and a worktrees folder that went away after the list', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-away-wt-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'away')
+    const d = deps({ worktreesDir })
+    const events: StorageMeasurement[] = []
+    await scanStorage(d, { background: true, onMeasured: (event) => events.push(event) })
+    renameSync(worktreesDir, `${worktreesDir}-away`)
+    dirs.push(`${worktreesDir}-away`)
+    await waitForStorageMeasurements()
+    for (const path of [lane, worktreesDir]) expect(events.find((event) => event.path === path)).toMatchObject({ bytes: null, sizeState: 'unreadable' })
+    // Videos never existed, so that one is still an empty folder.
+    expect(events.find((event) => event.path === join(d.dataDir, 'videos'))).toMatchObject({ bytes: 0, sizeState: 'measured' })
+  }, 30000)
+
+  it('does not measure for a section that closed, not even when the list or the move ends after that', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-closed-wt-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'lane')
+    const d = deps({ worktreesDir })
+    const events: StorageMeasurement[] = []
+    const options = { background: true, onMeasured: (event: StorageMeasurement) => void events.push(event) }
+
+    const listing = scanStorage(d, options)
+    closeStorage()
+    await listing
+    await waitForStorageMeasurements()
+    expect(events).toEqual([])
+
+    const moving = removeWorktrees(d, [lane], options)
+    closeStorage()
+    expect((await moving).moved).toEqual([lane])
+    await waitForStorageMeasurements()
+    expect(events).toEqual([])
+
+    // Opened again, it measures again.
+    await scanStorage(d, options)
+    await waitForStorageMeasurements()
+    expect(events.map((event) => event.path)).toContain(worktreesDir)
+    expect((await emptyStorageTrash(d, options)).outcomes).toMatchObject([{ status: 'deleted' }])
+    await waitForStorageMeasurements()
   }, 30000)
 })
 
@@ -1184,7 +1291,7 @@ describe('removeWorktrees', () => {
 
     const report = await removeWorktrees(d, [path], {}, { [path]: shown.state })
     expect(report.moved).toEqual([])
-    expect(rowOf(report, 'relisted').reason).toContain('New work appeared')
+    expect(rowOf(report, 'relisted').reason).toContain('It holds work the list did not show')
     // The list shows that work now, so choosing it again moves it.
     expect((await removeWorktrees(d, [path])).moved).toEqual([path])
   }, 30000)
@@ -1212,6 +1319,18 @@ describe('removeWorktrees', () => {
     expect(rowOf(await scanStorage(d), 'ignored').state).toBe('ignored')
     sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'new'], path)
     expect((await removeWorktrees(d, [path])).moved).toEqual([])
+  }, 30000)
+
+  it('keeps a lane with work in it that the window did not say it showed', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-rm-unsaid-')
+    const d = deps({ worktreesDir })
+    const [clean, work] = ['clean', 'work'].map((name) => addWorktree(repo, worktreesDir, 'proj', name)) as [string, string]
+    writeFileSync(join(work, 'mine.txt'), 'work\n')
+    await scanStorage(d)
+    const report = await removeWorktrees(d, [clean, work], {}, {})
+    expect(report.moved).toEqual([clean])
+    expect(rowOf(report, 'work').reason).toContain('did not show')
   }, 30000)
 
   it('does not call the only branch of a lane merged when it is checked out in other capitals', async () => {
@@ -1483,7 +1602,7 @@ describe('removeWorktrees', () => {
     expect(readFileSync(join(clean, 'late.txt'), 'utf8')).toBe('made after the scan\n')
     expect(first.moved).toEqual([])
     expect(first.trash).toHaveLength(0)
-    expect(rowOf(first, 'clean')).toMatchObject({ state: 'unsaved', removable: false, reason: 'New work appeared in it after the list was made, so it was kept.' })
+    expect(rowOf(first, 'clean')).toMatchObject({ state: 'unsaved', removable: false, reason: 'It holds work the list did not show when it was chosen, so it was kept.' })
 
     expect(rowOf(await scanStorage(d), 'clean')).toMatchObject({ state: 'unsaved', removable: true })
     const report = await removeWorktrees(d, [clean])

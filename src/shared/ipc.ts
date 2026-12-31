@@ -164,9 +164,11 @@ export interface InvokeChannels {
   'services:check': () => ServiceStatus[]
   'storage:scan': () => StorageReport
   /** Moves the chosen leftover worktrees to Regatta's trash while nothing is running inside them; any other is kept with its reason. */
-  'storage:removeWorktrees': (paths: string[], shown?: Record<string, LeftoverWorktreeState>) => StorageReport & { moved: string[] }
+  'storage:removeWorktrees': (paths: string[], shown: Record<string, LeftoverWorktreeState>) => StorageReport & { moved: string[] }
   /** Permanently deletes entries in Regatta's trash and their branches, skipping any in use. */
   'storage:emptyTrash': () => EmptyTrashResult
+  /** The Storage section closed: stop measuring. A move or an emptying goes on. */
+  'storage:close': () => void
   /** Counts the commits only each trash branch holds, asked only when the Empty trash confirmation opens, keyed by trash path. */
   'storage:countTrashBranches': () => Record<string, number>
   /** Shows a folder from the last scan in Finder. */
@@ -437,6 +439,7 @@ export const INVOKE_CHANNELS = [
   'storage:scan',
   'storage:removeWorktrees',
   'storage:emptyTrash',
+  'storage:close',
   'storage:countTrashBranches',
   'storage:reveal',
   'about:licenses',

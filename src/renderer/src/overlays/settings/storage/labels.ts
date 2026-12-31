@@ -36,6 +36,11 @@ export function changedLabel(at: number | null, now: number): string {
   return `changed ${months} month${months === 1 ? '' : 's'} ago`
 }
 
+/** The same for a worktree row: what counts there is the newest date of a file, not a commit or a merge. */
+export function filesChangedLabel(at: number | null, now: number): string {
+  return changedLabel(at, now).replace(/^changed /, 'files changed ')
+}
+
 /**
  * The command a user can run themselves to remove one worktree. Regatta never runs it.
  * Inside double quotes the shell still interprets backslash, double quote, dollar and backtick,
@@ -98,10 +103,10 @@ export function worktreeStateLabel(state: LeftoverWorktreeState, ignoredFiles: s
     const names = ignoredFiles.slice(0, 2).map(visibleFileName)
     facts.push(names.length > 0 ? `files git ignores (${names.join(', ')})` : 'files git ignores')
   }
-  return facts.length === 0 ? 'Merged or nothing new' : `Has ${joinFacts(facts)}`
+  return facts.length === 0 ? 'No work that is only here' : `Has ${joinFacts(facts)}`
 }
 
-/** Paths of rows the age picker may choose: removable, merged, measured, and untouched for the chosen days. */
+/** Paths of rows the age picker may choose: removable, merged, measured, and with no file date in the chosen days. */
 export function mergedOlderPaths(leftovers: LeftoverWorktree[], now: number, days: number): string[] {
   if (!Number.isFinite(days) || days < 0) return []
   const cutoff = now - days * 24 * 60 * 60 * 1000

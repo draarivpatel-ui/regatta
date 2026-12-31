@@ -77,8 +77,10 @@ what the user chose after being shown it; that is the user's own action, like em
    - **Storage shows before anyone chooses.** Settings > Storage lists worktrees under Regatta's
      worktrees folder that no pane, heat, flow or night run claims. When it cannot tell which worktrees are
      claimed, it still lists them as kept instead of dropping them. It reads their size and newest change with
-     `lstat` only, never follows a symlink, measures one folder at a time after the scan answers, and a newer
-     scan cancels the older measurement. Git's work state is shown in plain words (merged or nothing new,
+     `lstat` only, never follows a symlink and measures one folder at a time after the scan answers. It walks no
+     lane twice: the lanes come first and their sizes are added to the total of the worktrees folder. A newer scan or closing the section stops the
+     measurement; a move or an emptying that runs goes on. A folder that goes away meanwhile is not measured,
+     never 0 bytes. Git's work state is shown in plain words (no work that is only here,
      unsaved changes, commits no other branch, remote-tracking branch or tag has, files git ignores, or a
      combination). A lane whose index holds a checked-out submodule is unknown: git does not look inside it,
      so Regatta never guesses that it is merged. New files count whatever `status.showUntrackedFiles`
@@ -86,15 +88,19 @@ what the user chose after being shown it; that is the user's own action, like em
      merge, rebase, cherry-pick, revert or bisect counts as unsaved, and a folder git cannot open makes the lane
      unknown. The index is read one entry at a time, so the listing of a very
      large project does not fill a fixed output buffer. An ignored real folder named node_modules at any depth
-     counts as derived dependency content only when git tracks nothing in it, no package in it is a git
-     repository and it is not a link; a file written by hand into an installed package is not noticed; other ignored
+     counts as derived dependency content only when git tracks nothing in it, it is not a link, and neither the folder
+     itself nor a package directly in it (or in one of its @scope folders) is a git repository. A repository deeper
+     inside, or a file written there by hand, is not noticed. Other ignored
      files keep their own state and up to two names are shown. The ignored scan stops as soon as two such names
      are known; if it cannot finish inside its two-second budget, the state is unknown, never merged. If git
-     cannot answer, the state is unknown, the row counts as in use and says that Refresh can try again. A lane
+     cannot answer, the state is unknown, the row counts as in use and says that Scan again can try once more. A lane
      with unsaved or unpublished work or ignored files is never chosen by the age control. That control only
-     selects removable merged rows untouched for the number of days the person chose, and the move still waits
-     for the same confirmation as any other selection. A lane the list called merged is looked at once more
-     directly before its move, and new work keeps it in place. Moving to trash frees no space; the confirmations say
+     selects removable rows with no work that is only here and no file date in the number of days the person chose (a
+     commit or a merge alone changes no file date), and the move still waits
+     for the same confirmation as any other selection. Every chosen lane is looked at once more before its move and
+     compared with what the person was shown: a kind of work that was not shown keeps it in place. Between that
+     look and the move Regatta copies refs and asks for running programs, about a second and more under load; a
+     file written in that time moves along into the trash. Moving to trash frees no space; the confirmations say
      that only Empty trash can free the measured upper bound.
    - **No lane moves while a program is using it.** Before anything is kept or moved, and once more directly
      before the move, `trashOwnedWorktree` asks `processesInside` (as in Empty trash) about the lane folder,

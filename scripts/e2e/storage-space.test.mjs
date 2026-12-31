@@ -89,10 +89,10 @@ export default async function storageSpace() {
       const unpublishedText = await text(rowFor('unpublished'))
       const modulesText = await text(rowFor('modules-old'))
       const envText = await text(rowFor('env-old'))
-      t.check('the merged row says so and shows size and age', mergedText.includes('Merged or nothing new') && mergedText.includes('changed'), mergedText)
+      t.check('the merged row says so and shows size and age', mergedText.includes('No work that is only here') && mergedText.includes('changed'), mergedText)
       t.check('the dirty row uses the short unsaved words', dirtyText.includes('Has unsaved changes') && !dirtyText.includes('so age selection'), dirtyText)
       t.check('the unpublished row uses the short commit words', unpublishedText.includes('Has commits nobody else has') && !unpublishedText.includes('so age selection'), unpublishedText)
-      t.check('the ignored node_modules row still reads as merged', modulesText.includes('Merged or nothing new'), modulesText)
+      t.check('the ignored node_modules row still reads as merged', modulesText.includes('No work that is only here'), modulesText)
       t.check('the ignored env row has its own words', envText.includes('Has files git ignores (.env)') && !envText.includes('Has unsaved changes'), envText)
     })
 

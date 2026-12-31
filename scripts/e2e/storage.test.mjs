@@ -103,7 +103,7 @@ export default async function storage() {
       t.check('the removable row has no reason', (await cleanRow.locator('[data-testid=storage-leftover-reason]').count()) === 0)
       t.check(
         'the hint explains when Regatta checks whether it can delete branches',
-        (await text(win.locator('[data-testid=storage-hint]'))) === "Age selection only chooses merged rows. Selected worktrees move into Regatta's trash with their files and commits kept. When you empty the trash, Regatta checks which branches it can delete."
+        (await text(win.locator('[data-testid=storage-hint]'))) === "Select unchanged picks only worktrees with no work that is only here, by the dates of the files in them. Selected worktrees move into Regatta's trash with their files and commits kept. When you empty the trash, Regatta checks which branches it can delete."
       )
       t.check('Move to trash waits for a pick', await win.locator('[data-testid=storage-remove]').isDisabled())
       await scrollContent(true)

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { clock } from '../../../lib/format'
 import type { LeftoverWorktree } from '@shared/types'
-import { bytesLabel, changedLabel, mergedOlderPaths, movedLabel, removalResult, removeCommand, storageBytesLabel, upToBytesLabel, upToTotalLabel, worktreeStateLabel } from './labels'
+import { bytesLabel, changedLabel, filesChangedLabel, mergedOlderPaths, movedLabel, removalResult, removeCommand, storageBytesLabel, upToBytesLabel, upToTotalLabel, worktreeStateLabel } from './labels'
 
 describe('removeCommand', () => {
   it('builds the plain command', () => {
@@ -136,9 +136,16 @@ describe('removalResult', () => {
 })
 
 
+describe('filesChangedLabel', () => {
+  it('says that the date is one of a file', () => {
+    expect(filesChangedLabel(0, 3 * 24 * 60 * 60 * 1000)).toBe('files changed 3 days ago')
+    expect(filesChangedLabel(null, 0)).toBe('no change recorded')
+  })
+})
+
 describe('worktreeStateLabel', () => {
   it('uses plain short words for every lane state', () => {
-    expect(worktreeStateLabel('merged')).toBe('Merged or nothing new')
+    expect(worktreeStateLabel('merged')).toBe('No work that is only here')
     expect(worktreeStateLabel('unsaved')).toBe('Has unsaved changes')
     expect(worktreeStateLabel('unpublished')).toBe('Has commits nobody else has')
     expect(worktreeStateLabel('unsaved-unpublished')).toBe('Has commits nobody else has and unsaved changes')
