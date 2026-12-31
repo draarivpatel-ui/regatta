@@ -465,7 +465,7 @@ export class SessionManager {
     }
     const texts = held.filter(([text]) => text)
     for (const [text, ...how] of texts) this.write(session.info.id, text, how[0], how[1], true)
-    if (left && session.typed !== '') this.notify(session.info.id, { text: notSentText(session.info.agent) })
+    if (left && texts.length > 0) this.notify(session.info.id, { text: notSentText(session.info.agent) })
   }
 
   private failBeforeAgent(session: Session, code: number | null, message: string | null): void {
@@ -913,8 +913,7 @@ export class SessionManager {
       if (ch === '\r') {
         if (s.typed.trim()) submitted = s.typed.trim().slice(0, MAX_PROMPT)
         s.typed = ''
-      } else if (ch === '\x15') s.typed = ''
-      else if (ch === '\x7f' || ch === '\b') s.typed = s.typed.slice(0, -1)
+      } else if (ch === '\x7f' || ch === '\b') s.typed = s.typed.slice(0, -1)
       else if (ch >= ' ' || ch === '\n') {
         s.typed += ch
         if (s.state !== 'waiting') s.drafted = true
