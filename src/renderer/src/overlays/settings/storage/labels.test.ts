@@ -149,7 +149,7 @@ describe('worktreeStateLabel', () => {
 describe('mergedOlderPaths', () => {
   const now = 1_700_000_000_000
   const day = 24 * 60 * 60 * 1000
-  const row = (path: string, patch: Partial<LeftoverWorktree>): LeftoverWorktree => ({
+  const row = (path: string, patch: Partial<LeftoverWorktree> = {}): LeftoverWorktree => ({
     path,
     repo: '/repo',
     branch: `regatta/${path}`,

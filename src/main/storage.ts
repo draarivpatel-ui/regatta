@@ -363,17 +363,18 @@ async function branchOf(real: string): Promise<string | null> {
   return name || null
 }
 
+function insideProvidedModules(path: string, worktree: string): boolean {
+  return (path === 'node_modules' || path.startsWith('node_modules/')) && isMarkedCopy(worktree)
+}
+
 /** True for status output that shows work, apart from the node_modules copy Regatta itself provided. */
 function statusShowsWork(out: string, worktree: string): boolean {
-  return out.split('\0').filter(Boolean).some((record) => {
-    const path = record.slice(3)
-    return !(record.startsWith('?? ') && (path === 'node_modules' || path === 'node_modules/') && isMarkedCopy(worktree))
-  })
+  return out.split('\0').filter(Boolean).some((record) => !(record.startsWith('?? ') && insideProvidedModules(record.slice(3), worktree)))
 }
 
 /** True for ignored untracked output that shows work, apart from the node_modules copy Regatta itself provided. */
 function ignoredShowsWork(out: string, worktree: string): boolean {
-  return out.split('\0').filter(Boolean).some((path) => !(path.replace(/\/+$/, '') === 'node_modules' && isMarkedCopy(worktree)))
+  return out.split('\0').filter(Boolean).some((path) => !insideProvidedModules(path, worktree))
 }
 
 /**
