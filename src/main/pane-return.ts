@@ -36,7 +36,7 @@ function gitPathLine(text: string): string | null {
 }
 
 /**
- * Whether the worktree at `path` is still the worktree its .git file names. This starts no git process:
+ * Whether the folder at `path` is a healthy linked worktree of some project. This starts no git process:
  * the file points at the worktree's own folder in the project's git folder, and that folder points back here.
  * Links, including the one from /tmp to /private/tmp, are resolved on both sides. Errors are for the caller:
  * a missing file means not there, while a disk that cannot be read means unknown.
@@ -48,7 +48,7 @@ async function worktreeBelongs(path: string): Promise<boolean> {
   const line = gitPathLine(await readFile(file, 'utf8'))
   const target = line?.startsWith('gitdir: ') ? line.slice('gitdir: '.length) : null
   if (!target) return false
-  const realTarget = await realpath(resolve(path, target))
+  const realTarget = await realpath(resolve(await realpath(path), target))
   const worktrees = dirname(realTarget)
   const projectGit = dirname(worktrees)
   if (basename(worktrees) !== 'worktrees') return false
