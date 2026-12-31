@@ -2,7 +2,7 @@
 
 Regatta is a free, open-source desktop app (macOS first, then Windows and Linux) for people who run
 several AI coding agents at once. It runs the agent CLIs the user already has (Claude Code, Codex,
-Gemini CLI, Grok, Cursor Agent, OpenCode, Copilot CLI, Kimi CLI, Qwen Code, Amp, Aider, or a plain
+Gemini CLI, Grok, Cursor Agent, OpenCode, Qwen Code, Amp, Aider, or a plain
 shell) in real terminals, side by side, and makes three things easy: seeing which agent needs you,
 sending work to many agents, and keeping only the work that passes your checks.
 
@@ -68,7 +68,7 @@ accounts and subscriptions.
   the project's checks on the untouched code (the baseline). Each lane shows agent, phase, time,
   live diff size, tokens where reported, and check results. Gates decide the winner: finished,
   changed something, required checks pass, no regressions against the baseline, and integrity (a
-  lane that deletes or weakens tests is disqualified). Ties go to the faster lane. One click merges
+  lane that deletes or weakens tests is disqualified). Lanes within 20% of the fastest are a tie, and you pick. One click merges
   the winner and moves the worktrees to Regatta's trash. One that a program still uses stays, and so does a branch that
   alone holds its last commit.
 - **Checkpoints:** before every agent step Regatta records the files the step will touch. Rolling
