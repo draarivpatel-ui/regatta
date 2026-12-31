@@ -1,7 +1,7 @@
 import type { EventChannels } from '@shared/ipc'
 import { create } from 'zustand'
 import { registerAgentDefinitions } from '@shared/agents'
-import type { AgentKind, DetectedAgent, SessionInfo, WorkspaceInfo } from '@shared/types'
+import type { AgentKind, DetectedAgent, ReturnedPane, ReturnedPanes, SessionInfo, WorkspaceInfo } from '@shared/types'
 import { bridge } from '../lib/bridge'
 import { useAccounts } from './accounts'
 import { useUi } from './ui'
@@ -9,6 +9,10 @@ import { disposeTerminal, ensureTerminal, terminalSize, writeToTerminal } from '
 
 interface SessionsState {
   sessions: Record<string, SessionInfo>
+  /** Panes from before a restart that nobody pressed yet. They have their place in `order` and can be focused like the others. */
+  returned: Record<string, ReturnedPane>
+  returnNotice: ReturnedPanes['notice']
+  returnAttempt: number
   order: string[]
   focusedId: string | null
   agents: DetectedAgent[]
@@ -21,6 +25,8 @@ interface SessionsState {
   createSession: (agent: AgentKind, cwd?: string) => Promise<SessionInfo | null>
   removeSession: (id: string, opts?: { force?: boolean }) => Promise<void>
   restartSession: (id: string) => Promise<void>
+  /** The button of a pane from before a restart. */
+  startReturned: (id: string) => Promise<void>
   focus: (id: string | null) => void
   pickWorkspace: () => Promise<void>
   setWorkspace: (root: string) => Promise<void>
@@ -28,6 +34,8 @@ interface SessionsState {
 }
 
 let subscribed = false
+/** The setting to bring panes back. While it is off the main process is asked and told nothing about them. */
+let returnPanes = false
 let pending: EventChannels['session:data'][] | null = []
 const earlyUpdates = new Map<string, Partial<SessionInfo>>()
 const removed = new Set<string>()
@@ -36,6 +44,11 @@ const removed = new Set<string>()
 function revealPane(id: string): void {
   const ui = useUi.getState()
   if (ui.maximizedId && ui.maximizedId !== id) ui.toggleMaximize(id)
+}
+
+function sendLayout(): void {
+  const { layoutId, layoutPinned } = useUi.getState()
+  if (returnPanes) bridge.send('panes:layout', { id: layoutId, pinned: layoutPinned })
 }
 
 /**
@@ -93,6 +106,9 @@ const closing = new Set<string>()
 
 export const useSessions = create<SessionsState>((set, get) => ({
   sessions: {},
+  returned: {},
+  returnNotice: null,
+  returnAttempt: 0,
   order: [],
   focusedId: null,
   agents: [],
@@ -110,7 +126,27 @@ export const useSessions = create<SessionsState>((set, get) => ({
         .invoke('prefs:get')
         .then((prefs) => set({ confirmClosePane: prefs.confirmClosePane }))
         .catch(() => undefined)
-      bridge.on('prefs:changed', (prefs) => set({ confirmClosePane: prefs.confirmClosePane }))
+      bridge.on('prefs:changed', (prefs) => {
+        set({ confirmClosePane: prefs.confirmClosePane })
+        const before = returnPanes
+        returnPanes = prefs.returnPanes === true
+        if (!before) sendLayout()
+      })
+      useUi.subscribe((ui, before) => {
+        if (ui.layoutId !== before.layoutId || ui.layoutPinned !== before.layoutPinned) sendLayout()
+      })
+      // The main process keeps the order of all panes, so that one that is started again stays in its place.
+      bridge.on('panes:changed', ({ panes, order, notice, attempt }) => {
+        const { maximizedId } = useUi.getState()
+        if (maximizedId && !order.includes(maximizedId)) useUi.setState({ maximizedId: null })
+        set((s) => ({
+          returned: Object.fromEntries(panes.map((pane) => [pane.id, pane])),
+          returnNotice: notice,
+          returnAttempt: attempt,
+          order,
+          focusedId: s.focusedId && order.includes(s.focusedId) ? s.focusedId : (order[order.length - 1] ?? null)
+        }))
+      })
       // Hold live output until every pane has its history, including panes created during reload.
       bridge.on('session:data', (batch) => {
         if (pending) pending.push(batch)
@@ -159,19 +195,30 @@ export const useSessions = create<SessionsState>((set, get) => ({
       })
     }
     try {
-      const [agents, workspace, existing] = await Promise.all([
+      const [agents, workspace, existing, back] = await Promise.all([
         bridge.invoke('agents:list'),
         bridge.invoke('workspace:get'),
-        bridge.invoke('session:list')
+        bridge.invoke('session:list'),
+        bridge
+          .invoke('prefs:get')
+          .then((prefs) => {
+            returnPanes = prefs.returnPanes === true
+            return returnPanes ? bridge.invoke('panes:returned') : null
+          })
+          .catch(() => null)
       ])
+      if (back?.layout) useUi.getState().setLayout(back.layout.id, back.layout.pinned)
       registerAgentDefinitions(agents)
       // Panes can come and go while the list is on its way, and what the events say is newer.
       set((s) => {
         const listed = existing.filter((info) => !removed.has(info.id))
-        const order = [...new Set([...listed.map((info) => info.id), ...s.order])]
+        const order = [...new Set([...(back?.order ?? []), ...listed.map((info) => info.id), ...s.order])]
         return {
           agents,
           workspace,
+          returned: Object.fromEntries((back?.panes ?? []).map((pane) => [pane.id, pane])),
+          returnNotice: back?.notice ?? null,
+          returnAttempt: back?.attempt ?? 0,
           sessions: { ...Object.fromEntries(listed.map((info) => [info.id, { ...info, ...earlyUpdates.get(info.id) }])), ...s.sessions },
           order,
           focusedId: s.focusedId ?? order[order.length - 1] ?? null
@@ -211,8 +258,9 @@ export const useSessions = create<SessionsState>((set, get) => ({
       let answered = ''
       for (;;) {
         const session = get().sessions[id]
-        if (!session) break
-        const { ask, message } = await shouldAskBeforeClose(session, get().confirmClosePane)
+        if (!session && !get().returned[id]) break
+        // Nothing runs in a pane from before a restart, so only the preference asks.
+        const { ask, message } = session ? await shouldAskBeforeClose(session, get().confirmClosePane) : { ask: get().confirmClosePane, message: 'Close this pane?' }
         // A yes counts for what the question said. If the pane has more to lose by now, ask about that.
         if (!ask || message === answered) break
         // Only one question at a time: a new one answers the old one with no.
@@ -236,6 +284,13 @@ export const useSessions = create<SessionsState>((set, get) => ({
     } catch (err) {
       set({ error: err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err) })
     }
+  },
+
+  startReturned: async (id) => {
+    const pane = get().returned[id]
+    if (!pane) return
+    const { cols, rows } = terminalSize(id)
+    await bridge.invoke('panes:start', id, pane.kind, cols, rows)
   },
 
   focus: (id) => {

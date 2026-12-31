@@ -10,7 +10,7 @@ import { Button } from '../components/ui'
 export function CloseConfirmDialog(): React.JSX.Element | null {
   const closeConfirm = useUi((s) => s.closeConfirm)
   const open = closeConfirm !== null
-  const gone = useSessions((s) => closeConfirm !== null && !s.sessions[closeConfirm.sessionId])
+  const gone = useSessions((s) => closeConfirm !== null && !s.sessions[closeConfirm.sessionId] && !s.returned[closeConfirm.sessionId])
   const ref = useRef<HTMLDialogElement>(null)
 
   // A modal dialog of the browser: nothing behind it takes a key, and the focus goes back when it closes.

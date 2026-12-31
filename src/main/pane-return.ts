@@ -156,13 +156,15 @@ export class PaneReturn {
     }
   }
 
-  /** Looks for the folder again. Starts nothing. */
+  /** Looks for the folder again, and for those of the other panes, which may be on the same disk. Starts nothing. */
   async lookAgain(id: string): Promise<void> {
-    const pane = this.find(id)
-    if (!pane) return
     this.errors.delete(id)
-    await this.look(id, pane)
-    this.changed()
+    for (const other of [id, ...[...this.missing].filter((x) => x !== id)]) {
+      const pane = this.find(other)
+      if (!pane) continue
+      await this.look(other, pane)
+      this.changed()
+    }
   }
 
   /** The person closed a pane that was not started. */
@@ -291,8 +293,8 @@ export class PaneReturn {
 
   private kindOf(id: string, pane: SavedPane): ReturnedKind {
     const agent = this.deps.agents().find((a) => a.kind === pane.agent)
-    if (this.missing.has(id)) return 'no-folder'
     if (!agent) return 'no-agent'
+    if (this.missing.has(id)) return 'no-folder'
     if (!agent.installed) return 'not-installed'
     if (!pane.setupDone) return 'setup'
     if (pane.agent === 'shell') return 'terminal'

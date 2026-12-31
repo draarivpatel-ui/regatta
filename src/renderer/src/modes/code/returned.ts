@@ -1,0 +1,46 @@
+// What a pane from before a restart says, and what its button does.
+
+import { agentDefinition } from '@shared/agents'
+import type { ReturnedPane } from '@shared/types'
+import { stepTime } from '../../overlays/checkpoints/state'
+
+export interface ReturnedText {
+  line: string
+  /** Null when there is nothing to press. */
+  button: string | null
+  /** The button only looks again. It starts nothing. */
+  looks: boolean
+}
+
+function lastUsed(ms: number | null, now: number): string {
+  if (ms === null) return ''
+  const today = new Date(ms).toDateString() === new Date(now).toDateString()
+  return `Last used ${today ? 'today, ' : ''}${stepTime(ms, now).replace(/^Yesterday/, 'yesterday')}.`
+}
+
+export function returnedText(pane: ReturnedPane, now: number): ReturnedText {
+  const { name } = agentDefinition(pane.agent)
+  const start = pane.agent === 'shell' ? 'Open a new terminal' : `Start ${name}`
+  const say = (line: string, button: string | null, looks = false): ReturnedText => ({ line: pane.error ?? line, button, looks })
+  switch (pane.kind) {
+    case 'chat':
+      return say(`${lastUsed(pane.lastUsed, now)} A saved goal or timed task may start again and use your plan.`.trim(), 'Continue chat')
+    case 'new':
+      return say('Regatta cannot reopen this chat. This starts a new one.', start)
+    case 'open':
+      return say('This chat is open in another pane.', 'Start a new chat')
+    case 'terminal':
+      return say(lastUsed(pane.lastUsed, now), start)
+    case 'sign-in':
+      return say('The sign-in for this chat was removed. A new chat uses your default sign-in.', 'Start a new chat')
+    case 'setup':
+      return say('Setup did not finish. Starting now skips it.', start)
+    case 'no-folder':
+      return say('Regatta cannot find this folder. It may be moved or deleted, or its disk is unplugged.', 'Look again', true)
+    case 'not-installed':
+      return say(`${name} is not installed.`, 'Look again', true)
+    case 'no-agent':
+      // An agent that is added again is another one, so looking again could never find it.
+      return say('This agent was removed from Settings.', null)
+  }
+}

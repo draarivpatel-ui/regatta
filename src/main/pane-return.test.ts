@@ -2,7 +2,7 @@
 // close at every start are left out.
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -26,7 +26,12 @@ vi.mock('node:fs', async (original) => {
 })
 vi.mock('node:fs/promises', async (original) => {
   const real = await original<typeof import('node:fs/promises')>()
-  return { ...real, stat: (path: string) => (disk.hang && path.startsWith(disk.hang) ? new Promise(() => undefined) : real.stat(path)) }
+  // At once, because the clock of these tests is set by hand and would run ahead of the disk.
+  return {
+    ...real,
+    stat: async (path: string) => (disk.hang && path.startsWith(disk.hang) ? new Promise(() => undefined) : statSync(path)),
+    lstat: async (path: string) => lstatSync(path)
+  }
 })
 
 const spawned: { file: string; args: string[]; cwd: string }[] = []
@@ -70,7 +75,6 @@ afterEach(() => {
 })
 
 const wait = async (ms: number): Promise<void> => void (await vi.advanceTimersByTimeAsync(ms))
-/** Real files are looked at, so this waits for the answer and not for a time. */
 const until = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: 5000 })
 const agent = (kind: 'claude' | 'codex' | 'gemini' | 'shell', installed = true): DetectedAgent => ({ ...AGENTS[kind], installed, path: installed ? `/bin/${kind}` : null, version: null })
 const pane = (patch: object = {}): object => ({ agent: 'claude', cwd: work, worktree: null, branch: null, account: 'claude:system', chat: CHAT, lastUsed: 5, setupDone: true, ...patch })
@@ -182,17 +186,18 @@ describe('panes that came back', () => {
   })
 
   it('do nothing when they are not what the button said any more', async () => {
-    plant(pane())
-    const { back } = app()
-    const { id } = back.state().panes[0]!
+    plant(pane(), pane({ agent: 'shell', chat: null, account: null }))
+    const { back, kinds } = app()
+    const [first, second] = back.state().panes
     renameSync(work, `${work}-moved`)
-    await back.start(id, 'chat', 80, 24)
+    await back.start(first!.id, 'chat', 80, 24)
+    await back.start(second!.id, 'terminal', 80, 24)
     expect(spawned).toEqual([])
-    expect(back.state().panes[0]!.kind).toBe('no-folder')
-    // Not in another folder instead, and looking again starts nothing.
+    expect(kinds()).toEqual(['no-folder', 'no-folder'])
+    // Not in another folder instead, and looking again starts nothing. The other pane of the folder hears of it too.
     renameSync(`${work}-moved`, work)
-    await back.lookAgain(id)
-    expect(back.state().panes[0]!.kind).toBe('chat')
+    await back.lookAgain(second!.id)
+    expect(kinds()).toEqual(['chat', 'terminal'])
     expect(spawned).toEqual([])
   })
 
