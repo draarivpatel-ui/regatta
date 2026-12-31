@@ -85,6 +85,14 @@ const wait = async (ms: number): Promise<void> => void (await vi.advanceTimersBy
 const until = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: 5000 })
 const agent = (kind: 'claude' | 'codex' | 'gemini' | 'shell', installed = true): DetectedAgent => ({ ...AGENTS[kind], installed, path: installed ? `/bin/${kind}` : null, version: null })
 const pane = (patch: object = {}): object => ({ agent: 'claude', cwd: work, worktree: null, branch: null, account: 'claude:system', chat: CHAT, unsure: false, begun: true, lastUsed: 5, setupDone: true, ...patch })
+const git = (cwd: string, ...args: string[]): string => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 3000 }).trim()
+const initGit = (root: string): void => {
+  git(root, 'init', '-q')
+  git(root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture', '--allow-empty')
+}
+const addWorktree = (root: string, path: string, branch: string): void => {
+  git(root, 'worktree', 'add', '-q', '-b', branch, path)
+}
 const plant = (...panes: object[]): void => writeFileSync(join(dir, PANES_FILE), JSON.stringify({ version: 1, layout: { id: 'six', pinned: true }, panes }), { mode: 0o600 })
 const files = (): string[] => readdirSync(dir).filter((name) => name.startsWith('regatta-panes')).sort()
 const saved = (name = PANES_FILE): Record<string, unknown>[] => JSON.parse(readFileSync(join(dir, name), 'utf8')).panes
@@ -244,9 +252,10 @@ describe('panes that came back', () => {
   })
 
   it('keep their worktree and branch at the press, and its setup does not run again', async () => {
+    initGit(work)
     const lane = join(dir, 'lane')
+    addWorktree(work, lane, 'regatta/lane')
     mkdirSync(join(lane, 'app'), { recursive: true })
-    writeFileSync(join(lane, '.git'), 'gitdir: elsewhere')
     plant(pane({ cwd: join(lane, 'app'), worktree: lane, branch: 'regatta/lane', setupDone: false, chat: null }))
     const { press, manager, quit, kinds } = app()
     expect(kinds()).toEqual(['setup'])
@@ -651,5 +660,137 @@ describe('the setting', () => {
     expect(spawned).toHaveLength(1)
     await wait(30_000)
     expect(files()).toEqual([])
+  })
+})
+
+describe('release return faults', () => {
+  it('keeps an independent manual backup when turning off', () => {
+    plant(pane())
+    const a = app()
+    const manual = join(dir, 'regatta-panes.json.bak')
+    writeFileSync(manual, 'my own backup')
+    writeFileSync(join(dir, 'regatta-panes.json.tmp-123'), 'half written panes')
+    writeFileSync(join(dir, 'regatta-panes-start.json.tmp-456'), 'half written count')
+    writeFileSync(join(dir, ASIDE), '{}')
+    writeFileSync(join(dir, SECOND), '{}')
+    writeFileSync(join(dir, COUNT), '{}')
+    a.back.set(false)
+    expect(existsSync(join(dir, PANES_FILE))).toBe(false)
+    expect(existsSync(join(dir, 'regatta-panes.json.tmp-123'))).toBe(false)
+    expect(existsSync(join(dir, 'regatta-panes-start.json.tmp-456'))).toBe(false)
+    expect(existsSync(join(dir, ASIDE))).toBe(false)
+    expect(existsSync(join(dir, SECOND))).toBe(false)
+    expect(existsSync(join(dir, COUNT))).toBe(false)
+    expect(readFileSync(manual, 'utf8')).toBe('my own backup')
+  })
+
+  it('restores the pinned layout when recovering into a completely empty window', () => {
+    plant(pane(), pane({ agent: 'shell', chat: null }))
+    app().kill()
+    app().kill()
+    const a = app()
+    expect(a.back.state().notice?.again).toBe(true)
+    expect(a.back.state().order).toEqual([])
+    a.back.tryAgain()
+    expect(a.kinds()).toEqual(['chat', 'terminal'])
+    a.back.drawn()
+    a.quit()
+    const b = app()
+    expect(b.kinds()).toEqual(['chat', 'terminal'])
+    expect(b.back.state().layout).toEqual({ id: 'six', pinned: true })
+  })
+
+  it('does not bind the old chat to a different saved sign-in with a recycled id', async () => {
+    const { AccountStore } = await import('./accounts')
+    const fresh = () => new AccountStore({ dataDir: dir, home: dir, emit: () => {} })
+    const accounts = fresh()
+    const old = await accounts.add('claude', 'Team A')
+    plant(pane({ account: old.id }))
+    await accounts.remove(old.id)
+    expect(accounts.has('claude', old.id)).toBe(false)
+    const replacement = await accounts.add('claude', 'Team-A')
+    expect(replacement.name).not.toBe(old.name)
+    const store = fresh()
+    const list = new PaneList({ dir, codexHome: () => dir })
+    const requests: unknown[] = []
+    const back = new PaneReturn({ dir, list, locked: () => true, agents: () => [agent('claude')],
+      hasAccount: (kind, account) => store.has(kind, account),
+      create: async (opts, _project, _folder, returned) => {
+        requests.push([store.resolve(opts.agent, opts.account ?? null), returned?.chat])
+        throw new Error('record only')
+      }, emit: () => {} })
+    back.open()
+    const p = back.state().panes[0]!
+    await back.start(p.id, p.kind, 80, 24)
+    expect([p.kind, requests]).toEqual(['sign-in', [['claude:system', null]]])
+  })
+
+  it('does not continue a chat in the unrelated checkout now at the old worktree path', async () => {
+    initGit(work)
+    const lane = join(dir, 'lane')
+    addWorktree(work, lane, 'saved-branch')
+    plant(pane({ cwd: lane, worktree: lane, branch: 'saved-branch' }))
+    const first = app()
+    first.back.drawn()
+    first.quit()
+    git(work, 'worktree', 'move', lane, join(dir, 'moved'))
+    mkdirSync(lane)
+    initGit(lane)
+    git(lane, 'branch', '-M', 'unrelated')
+    const b = app()
+    await wait(10)
+    if (b.kinds()[0] === 'chat') await b.press()
+    expect(git(lane, 'branch', '--show-current')).toBe('unrelated')
+    expect(spawned).toHaveLength(0)
+  })
+
+  it('warns about timed work on the retry of a failed continuation', async () => {
+    const { returnedText } = await import('../renderer/src/modes/code/returned')
+    plant(pane())
+    const a = app()
+    terminal.broken = true
+    await a.press()
+    const retry = returnedText(a.back.state().panes[0]!, Date.now())
+    expect(retry.button).toBe('Continue chat')
+    terminal.broken = false
+    await a.press()
+    expect(spawned[0]?.args).toContain(CHAT)
+    expect(retry.line).toContain('timed task')
+    expect(retry.line).toContain('no terminal left')
+  })
+
+  it('discloses a missing sign-in before skipping interrupted setup under the default', async () => {
+    initGit(work)
+    const lane = join(dir, 'isolated')
+    addWorktree(work, lane, 'isolated-setup')
+    plant(pane({ cwd: lane, worktree: lane, setupDone: false, account: 'claude:removed', chat: null, begun: false }))
+    const { returnedText } = await import('../renderer/src/modes/code/returned')
+    const { AccountStore } = await import('./accounts')
+    const accounts = new AccountStore({ dataDir: dir, home: dir, emit: () => {} })
+    const other = await accounts.add('claude', 'New default')
+    await accounts.setDefault('claude', other.id)
+    const list = new PaneList({ dir, codexHome: () => dir })
+    const requests: unknown[] = []
+    const back = new PaneReturn({ dir, list, locked: () => true, agents: () => [agent('claude')],
+      hasAccount: (kind, account) => accounts.has(kind, account),
+      create: async (opts) => {
+        requests.push(accounts.resolve(opts.agent, opts.account ?? null))
+        throw new Error('record only')
+      }, emit: () => {} })
+    back.open()
+    const p = back.state().panes[0]!
+    const label = returnedText(p, Date.now())
+    await back.start(p.id, p.kind, 80, 24)
+    expect(requests).toEqual([other.id])
+    expect(label.line).toContain('Setup did not finish')
+    expect(label.line).toContain('sign-in')
+  })
+
+  it('lets the accessible folder continue when the other copy of its chat no longer exists', async () => {
+    plant(pane({ cwd: join(dir, 'gone') }), pane())
+    const a = app()
+    await wait(5)
+    expect(a.manager.list()).toEqual([])
+    expect(a.kinds()).toEqual(['no-folder', 'chat'])
   })
 })

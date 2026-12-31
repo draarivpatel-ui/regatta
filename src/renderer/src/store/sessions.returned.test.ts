@@ -109,3 +109,9 @@ it('asks before one is closed only when the person wants to be asked', async () 
   await closing
   expect(calls.some(([c]) => c === 'session:remove')).toBe(false)
 })
+
+it('restores Pair with preview with its preview tab visible', async () => {
+  state = { ...state, panes: [pane('a'), pane('b')], order: ['a', 'b'], layout: { id: 'pair-preview', pinned: true } }
+  const { ui } = await open()
+  expect(ui.getState()).toMatchObject({ layoutId: 'pair-preview', layoutPinned: true, sidebarOpen: true, sidebarTab: 'preview' })
+})

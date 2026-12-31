@@ -282,6 +282,16 @@ describe('AccountStore', () => {
     expect([store.has('codex', work.id), store.has('codex', null)]).toEqual([false, false])
   })
 
+  it('never gives a new sign-in the id of a removed one', async () => {
+    const { store } = createStore()
+    const old = await store.add('claude', 'Team A')
+    await store.remove(old.id)
+    const replacement = await store.add('claude', 'Team-A')
+    expect(replacement.id).not.toBe(old.id)
+    expect(store.has('claude', old.id)).toBe(false)
+    expect(createStore().store.has('claude', replacement.id)).toBe(true)
+  })
+
   it('reload from disk preserves accounts', async () => {
     const { store } = createStore()
     const work = await store.add('claude', 'Work')
