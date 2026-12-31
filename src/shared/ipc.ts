@@ -20,6 +20,7 @@ import type {
   AccountInfo,
   EmptyTrashResult,
   LicenseNotice,
+  StorageMeasurement,
   StorageReport,
   AgentKind,
   AppInfo,
@@ -338,6 +339,8 @@ export interface EventChannels {
   'flows:run-update': FlowRun
   'session:limit': { id: string; limit: LimitInfo | null }
   'night:update': NightState
+  /** One folder size finished while the rest of a Storage scan keeps measuring in the background. */
+  'storage:measured': StorageMeasurement
 }
 
 export const INVOKE_CHANNELS = [
@@ -548,7 +551,8 @@ export const EVENT_CHANNELS = [
   'flows:changed',
   'flows:run-update',
   'session:limit',
-  'night:update'
+  'night:update',
+  'storage:measured'
 ] as const satisfies readonly (keyof EventChannels)[]
 
 /** The API the preload script exposes as window.regatta. */

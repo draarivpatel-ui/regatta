@@ -1,10 +1,11 @@
 // Small formatters for the Storage section.
 
-import type { StorageReport } from '@shared/types'
+import type { LeftoverWorktree, LeftoverWorktreeState, StorageReport, StorageSizeState } from '@shared/types'
 import { formatBytes } from '../../../lib/bytes'
 
-/** "1.2 GB", "84 MB", or "not measured" when a folder could not be read. */
-export function bytesLabel(bytes: number | null): string {
+/** "1.2 GB", "84 MB", "measuring", or "not measured" when a folder could not be read. */
+export function bytesLabel(bytes: number | null, state: StorageSizeState = 'measured'): string {
+  if (state === 'measuring') return 'measuring'
   return bytes === null ? 'not measured' : formatBytes(bytes)
 }
 
@@ -12,7 +13,8 @@ export function bytesLabel(bytes: number | null): string {
  * The size line for a folder Regatta keeps: a folder that does not exist yet (0 bytes) reads
  * "nothing yet", one that exists but could not be read (null) still reads "not measured".
  */
-export function storageBytesLabel(bytes: number | null): string {
+export function storageBytesLabel(bytes: number | null, state: StorageSizeState = 'measured'): string {
+  if (state === 'measuring') return 'measuring'
   if (bytes === null) return 'not measured'
   if (bytes === 0) return 'nothing yet'
   return formatBytes(bytes)
@@ -73,4 +75,29 @@ export function removalSummary(paths: string[], next: StorageReport & { moved: s
   const skipped = paths.length - moved.size - kept
   const result = removalResult(moved.size, kept)
   return skipped ? `${result} ${skipped} ${skipped === 1 ? 'was' : 'were'} skipped.` : result
+}
+
+/** Plain words for what git found in a leftover lane. */
+export function worktreeStateLabel(state: LeftoverWorktreeState): string {
+  if (state === 'merged') return 'Merged or nothing new'
+  if (state === 'unsaved') return 'Has unsaved changes, so age selection skips it'
+  if (state === 'unpublished') return 'Has commits nobody else has, so age selection skips it'
+  if (state === 'unsaved-unpublished') return 'Has unsaved changes and commits nobody else has, so age selection skips it'
+  return 'State unknown, so it is kept'
+}
+
+/** Paths of rows the age picker may choose: removable, merged, measured, and untouched for the chosen days. */
+export function mergedOlderPaths(leftovers: LeftoverWorktree[], now: number, days: number): string[] {
+  if (!Number.isFinite(days) || days < 0) return []
+  const cutoff = now - days * 24 * 60 * 60 * 1000
+  return leftovers.filter((l) => l.removable && l.state === 'merged' && l.changedAt !== null && l.changedAt <= cutoff).map((l) => l.path)
+}
+
+/** Honest upper bound for a group of rows, including when part of the group has no measurement yet. */
+export function upToTotalLabel(rows: { bytes: number | null }[]): string {
+  const measured = rows.reduce((sum, row) => sum + (row.bytes ?? 0), 0)
+  const missing = rows.some((row) => row.bytes === null)
+  if (missing && measured === 0) return 'not measured'
+  const total = `up to ${formatBytes(measured)}`
+  return missing ? `${total}, plus what is not measured` : total
 }

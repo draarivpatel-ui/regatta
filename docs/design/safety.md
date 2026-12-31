@@ -74,6 +74,15 @@ what the user chose after being shown it; that is the user's own action, like em
    - **Ownership.** The folder must be strictly inside `worktreesDir` and still be the worktree Regatta made
      (`sameWorktree` with the identity recorded when git created it). Another folder there is left alone
      (`foreign`); an unknown identity keeps the folder where it is (`kept`).
+   - **Storage shows before anyone chooses.** Settings > Storage lists only worktrees under Regatta's
+     worktrees folder that no pane, heat, flow or night run claims. It reads their size and newest change with
+     `lstat` only, never follows a symlink, measures one folder at a time after the scan answers, and a newer
+     scan cancels the older measurement. Git's work state is shown in plain words (merged or nothing new,
+     unsaved changes (ignored files included, apart from the node_modules copy Regatta provided), commits no other
+     branch, remote-tracking branch or tag has, or both); if git cannot answer, the state is unknown and the row counts as in use. A lane with unsaved or unpublished work is never
+     chosen by the age control. That control only selects removable merged rows untouched for the number of
+     days the person chose, and the move still waits for the same confirmation as any other selection. Moving
+     to trash frees no space; the confirmations say that only Empty trash can free the measured upper bound.
    - **No lane moves while a program is using it.** Before anything is kept or moved, and once more directly
      before the move, `trashOwnedWorktree` asks `processesInside` (as in Empty trash) about the lane folder,
      so a program that starts while the move is prepared still keeps the lane. The inventory covers a working

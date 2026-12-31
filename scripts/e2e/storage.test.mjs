@@ -51,6 +51,13 @@ export default async function storage() {
 
   const rowFor = (name) => win.locator(`[data-testid=storage-leftover][data-path$="/proj/${name}"]`)
   const text = async (locator) => (await locator.innerText()).replace(/\s+/g, ' ').trim()
+  const waitMeasured = async () => {
+    await win.waitForFunction(
+      () => ![...document.querySelectorAll('[data-size-state]')].some((el) => el.getAttribute('data-size-state') === 'measuring'),
+      null,
+      { timeout: 30000 }
+    )
+  }
   /** The Settings content area scrolls; the leftovers sit below the items, so bring them into the picture. */
   const scrollContent = (toEnd) =>
     win.evaluate((end) => {
@@ -66,6 +73,7 @@ export default async function storage() {
       await win.waitForSelector('[data-testid=settings-screen]', { timeout: 8000 })
       await win.click('[data-testid=settings-nav-storage]')
       await win.waitForSelector('[data-testid=storage-item-worktrees]', { timeout: 20000 })
+      await waitMeasured()
       const ids = ['worktrees', 'checkpoints', 'conversations', 'nights', 'videos', 'models', 'accounts']
       for (const id of ids) t.check(`item ${id} is listed with a Show in Finder button`, (await win.locator(`[data-testid=storage-item-${id}]`).count()) === 1 && (await win.locator(`[data-testid=storage-reveal-${id}]`).count()) === 1)
       const worktreesItem = await text(win.locator('[data-testid=storage-item-worktrees]'))
@@ -177,6 +185,7 @@ export default async function storage() {
       const racy = addWorktree(repo, worktreesHome, 'racy')
       await win.click('[data-testid=storage-scan]')
       await win.waitForSelector('[data-testid=storage-leftover][data-path$="/proj/racy"][data-removable=true]', { timeout: 30000 })
+      await waitMeasured()
       writeFileSync(join(racy, 'late.txt'), 'made after the scan\n')
       git(['worktree', 'lock', '--reason', 'locked after the scan', racy], repo)
       await rowFor('racy').locator('input[type=checkbox]').check()
@@ -200,6 +209,7 @@ export default async function storage() {
       const laneRow = win.locator('[data-testid=storage-leftover][data-path$="/heat-7-claude"]')
       await win.click('[data-testid=storage-scan]')
       await win.waitForSelector('[data-testid=storage-leftover][data-path$="/heat-7-claude"][data-removable=true]', { timeout: 30000 })
+      await waitMeasured()
       t.check('the lane is listed with its branch', (await text(laneRow)).includes('on regatta/heat-7-claude'))
       await laneRow.locator('input[type=checkbox]').check()
       await win.click('[data-testid=storage-remove]')
@@ -229,6 +239,7 @@ export default async function storage() {
       }
       await win.click('[data-testid=storage-scan]')
       await win.waitForSelector('[data-testid=storage-empty]', { timeout: 30000 })
+      await waitMeasured()
       t.check('the empty message is shown', (await text(win.locator('[data-testid=storage-empty]'))) === 'No leftover worktrees.')
       t.check('no rows, no buttons to remove, no hint', (await win.locator('[data-testid=storage-leftover]').count()) === 0 && (await win.locator('[data-testid=storage-remove]').count()) === 0 && (await win.locator('[data-testid=storage-hint]').count()) === 0)
       t.check('the branches of the untouched leftovers are still there', ['dirty', 'racy'].every((name) => branchExists(repo, name)))

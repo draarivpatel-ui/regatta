@@ -11,7 +11,7 @@ import {
   REATTACHED_TRASH_ENTRY as REATTACHED_ENTRY_STATE,
   UNFINISHED_TRASH_ENTRY as UNFINISHED_ENTRY_STATE
 } from '@shared/trash'
-import { movedLabel, upToBytesLabel } from './labels'
+import { movedLabel, upToBytesLabel, upToTotalLabel } from './labels'
 
 /** States in which Empty trash leaves the entry alone. */
 function specialEntryState(entry: TrashEntry): string | null {
@@ -170,6 +170,12 @@ export function TrashBlock({
               ) : (
                 <p className="mt-1.5 text-[12px] text-muted" data-testid="storage-empty-trash-will-delete">
                   Nothing will be deleted because every entry is currently in use or left alone.
+                </p>
+              )}
+
+              {toDelete.length > 0 && (
+                <p className="mt-1.5 text-[12px] text-muted" data-testid="storage-empty-trash-space">
+                  {upToTotalLabel(toDelete) === 'not measured' ? 'How much space emptying can free is not measured.' : `Emptying can free ${upToTotalLabel(toDelete)}.`}
                 </p>
               )}
 

@@ -375,16 +375,32 @@ describe('scanStorage worktree state', () => {
     const both = addWorktree(repo, worktreesDir, 'proj', 'both')
     sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here too'], both)
     writeFileSync(join(both, 'notes.txt'), 'not committed either\n')
+    const ignored = addWorktree(repo, worktreesDir, 'proj', 'ignored')
+    writeFileSync(join(ignored, 'notes.log'), 'ignored but not committed\n')
 
     const report = await scanStorage(deps({ worktreesDir }))
     expect(rowOf(report, 'unsaved').state).toBe('unsaved')
     expect(rowOf(report, 'unpublished').state).toBe('unpublished')
     expect(rowOf(report, 'both').state).toBe('unsaved-unpublished')
+    expect(rowOf(report, 'ignored').state).toBe('unsaved')
     // Moving to trash preserves those files and commits, so the rows may still be chosen by hand.
     expect(rowOf(report, 'unsaved').removable).toBe(true)
     expect(rowOf(report, 'unpublished').removable).toBe(true)
     expect(rowOf(report, 'both').removable).toBe(true)
+    expect(rowOf(report, 'ignored').removable).toBe(true)
   }, 30000)
+
+  it.skipIf(process.platform !== 'darwin')('does not call the node_modules copy Regatta provided unsaved work', async () => {
+    const repo = makeRepo('node_modules/\n')
+    mkdirSync(join(repo, 'node_modules', 'pkg'), { recursive: true })
+    writeFileSync(join(repo, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1\n')
+    const worktreesDir = temp('regatta-storage-state-modules-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'with-modules')
+    const provided = await provideModules(repo, lane)
+    expect(provided.clone).not.toBeNull()
+
+    expect(rowOf(await scanStorage(deps({ worktreesDir })), 'with-modules').state).toBe('merged')
+  }, 60000)
 
   it.each(['status', 'rev-list'])('counts an unknown state as in use when git cannot answer %s', async (breaking) => {
     const repo = makeRepo()
@@ -442,7 +458,7 @@ describe('background size measurement', () => {
     mkdirSync(chats, { recursive: true })
     for (let index = 0; index < 2_000; index++) writeFileSync(join(chats, `f${index}`), 'x')
     const events: string[] = []
-    await scanStorage(deps({ dataDir }), { background: true, onMeasured: (event) => events.push(event.path) })
+    await scanStorage(deps({ dataDir, worktreesDir: temp('regatta-storage-cancel-wt-') }), { background: true, onMeasured: (event) => events.push(event.path) })
     cancelStorageMeasurements()
     await waitForStorageMeasurements()
     const seen = events.length

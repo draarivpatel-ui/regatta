@@ -4,10 +4,11 @@
 // its worktree git folder, and its owned branch after parking its commits.
 
 import { execFile } from 'node:child_process'
-import { lstat, readdir, readFile, realpath } from 'node:fs/promises'
+import type { Dir } from 'node:fs'
+import { lstat, opendir, readdir, readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
-import type { EmptyTrashResult, LeftoverWorktree, LicenseNotice, StorageItem, StorageReport } from '../shared/types'
-import { COULD_NOT_CHECK, TRASH_DIR_NAME, TRASH_LOCK_REASON, emptyTrash, inUseInside, listTrash, mapLimit, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity } from './heats/git-ops'
+import type { EmptyTrashResult, LeftoverWorktree, LeftoverWorktreeState, LicenseNotice, StorageItem, StorageMeasurement, StorageReport } from '../shared/types'
+import { COULD_NOT_CHECK, TRASH_DIR_NAME, TRASH_LOCK_REASON, countCommitsOnlyOnBranch, emptyTrash, inUseInside, isMarkedCopy, listTrash, mapLimit, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity } from './heats/git-ops'
 import { withRepoLock } from './heats/repo-lock'
 import { withoutRepoRouting } from './env'
 
@@ -26,8 +27,8 @@ export interface StorageDeps {
 
 /** Git never needs longer than this here; anything slower is a hang, not a slow disk. */
 const GIT_TIMEOUT_MS = 15_000
-/** Stop counting one folder after this many milliseconds and report what was counted. */
-const SCAN_BUDGET_MS = 2_000
+/** Let the app redraw at least this often while a large tree is measured. */
+const MEASURE_YIELD_ENTRIES = 128
 /** At most this many leftovers are inspected with git at once. */
 const CHECKS_AT_ONCE = 2
 
@@ -41,18 +42,25 @@ interface Measure {
   changedAt: number | null
   /** The first folder inside that could not be read (a path inside the measured folder), or null. */
   unreadable: string | null
+  /** True when a newer scan stopped this measurement. */
+  cancelled?: boolean
 }
 
 const NOTHING: Measure = { bytes: null, changedAt: null, unreadable: null }
 
+interface MeasurementControl {
+  cancelled: boolean
+}
+
+const pauseForTheApp = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+
 /**
  * Adds up the size and the newest change time inside `path`, walking with lstat only.
  * Symlinks are never followed (and never counted). A folder that does not exist yet measures 0 bytes;
- * one that exists but could not be read measures null. Stops after `budget` ms and reports what was
- * counted up to then.
+ * one that exists but could not be read measures null. The walk streams folder entries and yields
+ * often, so even a very large tree does not keep the main process busy in one long turn.
  */
-async function measure(path: string, budget: number): Promise<Measure> {
-  const deadline = Date.now() + budget
+async function measure(path: string, control?: MeasurementControl): Promise<Measure> {
   let top
   try {
     top = await lstat(path)
@@ -68,47 +76,106 @@ async function measure(path: string, budget: number): Promise<Measure> {
   if (!top.isDirectory()) return NOTHING
 
   const acc = { bytes: 0, changedAt: top.mtimeMs as number | null, unreadable: null as string | null }
-  const readable = await sumDir(path, deadline, acc)
-  if (!readable) return NOTHING
+  const stack = [path]
+  let entries = 0
+  let firstDirectory = true
+  while (stack.length > 0) {
+    if (control?.cancelled) return { ...NOTHING, cancelled: true }
+    const dir = stack.pop()!
+    let handle: Dir | null = null
+    try {
+      handle = await opendir(dir)
+    } catch (err) {
+      if (firstDirectory) return NOTHING
+      const code = (err as NodeJS.ErrnoException).code
+      if (acc.unreadable === null && (code === 'EACCES' || code === 'EPERM')) acc.unreadable = dir
+    }
+    firstDirectory = false
+    if (!handle) continue
+    try {
+      for (;;) {
+        if (control?.cancelled) return { ...NOTHING, cancelled: true }
+        const entry = await handle.read()
+        if (entry === null) break
+        const child = join(dir, entry.name)
+        let st
+        try {
+          st = await lstat(child)
+        } catch {
+          continue
+        }
+        entries++
+        if (st.isSymbolicLink()) continue
+        if (acc.changedAt === null || st.mtimeMs > acc.changedAt) acc.changedAt = st.mtimeMs
+        if (st.isDirectory()) stack.push(child)
+        else if (st.isFile()) acc.bytes += st.size
+        if (entries % MEASURE_YIELD_ENTRIES === 0) await pauseForTheApp()
+      }
+    } finally {
+      await handle.close()
+    }
+  }
   return acc
 }
 
-/**
- * Sums files under `dir` into `acc`, and notes the first folder it was not allowed to read (git skips
- * such a folder with a warning and still says everything is clean). Returns false only when `dir`
- * itself cannot be read.
- */
-async function sumDir(
-  dir: string,
-  deadline: number,
-  acc: { bytes: number; changedAt: number | null; unreadable: string | null }
-): Promise<boolean> {
-  let names: string[]
-  try {
-    names = await readdir(dir)
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code
-    if (acc.unreadable === null && (code === 'EACCES' || code === 'EPERM')) acc.unreadable = dir
-    return false
-  }
-  for (const name of names) {
-    if (Date.now() > deadline) return true
-    const child = join(dir, name)
-    let st
-    try {
-      st = await lstat(child)
-    } catch {
-      continue
+export interface StorageScanOptions {
+  /** Return the structural scan now and measure sizes afterwards, one folder at a time. */
+  background?: boolean
+  /** Receives one finished measurement. In the app this is forwarded to every window. */
+  onMeasured?: (measurement: StorageMeasurement) => void
+}
+
+function pendingMeasure(): Measure {
+  return { bytes: null, changedAt: null, unreadable: null }
+}
+
+function measuredState(size: Measure): 'measured' | 'unreadable' {
+  return size.bytes === null ? 'unreadable' : 'measured'
+}
+
+interface ActiveMeasurement {
+  control: MeasurementControl
+  done: Promise<void>
+}
+
+let activeMeasurement: ActiveMeasurement | null = null
+let scanSequence = 0
+
+/** Stops the background measurement a previous scan started, if one is still walking. */
+export function cancelStorageMeasurements(): void {
+  if (activeMeasurement) activeMeasurement.control.cancelled = true
+}
+
+/** Waits for the current background measurement loop to notice cancellation or finish. Tests use it. */
+export async function waitForStorageMeasurements(): Promise<void> {
+  const active = activeMeasurement
+  if (active) await active.done
+}
+
+function startMeasurements(scanId: number, paths: string[], onMeasured?: (measurement: StorageMeasurement) => void): void {
+  cancelStorageMeasurements()
+  const control = { cancelled: false }
+  const task = (async () => {
+    // Never send a measurement before the scan report itself has reached the caller.
+    await pauseForTheApp()
+    for (const path of [...new Set(paths)]) {
+      if (control.cancelled) break
+      let size: Measure
+      try {
+        size = await measure(path, control)
+      } catch {
+        size = NOTHING
+      }
+      if (control.cancelled) break
+      onMeasured?.({ scanId, path, bytes: size.bytes, changedAt: size.changedAt, sizeState: measuredState(size) })
+      await pauseForTheApp()
     }
-    if (st.isSymbolicLink()) continue
-    if (acc.changedAt === null || st.mtimeMs > acc.changedAt) acc.changedAt = st.mtimeMs
-    if (st.isDirectory()) {
-      await sumDir(child, deadline, acc)
-    } else if (st.isFile()) {
-      acc.bytes += st.size
-    }
-  }
-  return true
+  })()
+  const active = { control, done: task.catch(() => undefined) }
+  activeMeasurement = active
+  void active.done.finally(() => {
+    if (activeMeasurement === active) activeMeasurement = null
+  })
 }
 
 const ITEM_DEFS: { id: StorageItem['id']; label: string; at: (d: StorageDeps) => string }[] = [
@@ -121,11 +188,12 @@ const ITEM_DEFS: { id: StorageItem['id']; label: string; at: (d: StorageDeps) =>
   { id: 'accounts', label: 'Sign-ins', at: (d) => d.accountsDir }
 ]
 
-async function measureItems(deps: StorageDeps): Promise<StorageItem[]> {
+async function measureItems(deps: StorageDeps, deferred: boolean): Promise<StorageItem[]> {
   const items: StorageItem[] = []
   for (const def of ITEM_DEFS) {
-    const size = await measure(def.at(deps), SCAN_BUDGET_MS)
-    items.push({ id: def.id, label: def.label, path: def.at(deps), bytes: size.bytes })
+    const path = def.at(deps)
+    const size = deferred ? pendingMeasure() : await measure(path)
+    items.push({ id: def.id, label: def.label, path, bytes: size.bytes, changedAt: size.changedAt, sizeState: deferred ? 'measuring' : measuredState(size) })
   }
   return items
 }
@@ -295,6 +363,44 @@ async function branchOf(real: string): Promise<string | null> {
   return name || null
 }
 
+/** True for status output that shows work, apart from the node_modules copy Regatta itself provided. */
+function statusShowsWork(out: string, worktree: string): boolean {
+  return out.split('\0').filter(Boolean).some((record) => {
+    const path = record.slice(3)
+    return !(record.startsWith('?? ') && (path === 'node_modules' || path === 'node_modules/') && isMarkedCopy(worktree))
+  })
+}
+
+/** True for ignored untracked output that shows work, apart from the node_modules copy Regatta itself provided. */
+function ignoredShowsWork(out: string, worktree: string): boolean {
+  return out.split('\0').filter(Boolean).some((path) => !(path.replace(/\/+$/, '') === 'node_modules' && isMarkedCopy(worktree)))
+}
+
+/**
+ * Says whether the lane has unsaved files, commits no other local branch, remote-tracking branch or
+ * tag has, both, or neither. Refs under refs/regatta/discarded are deliberately not counted by
+ * countCommitsOnlyOnBranch: commits parked there when another lane was emptied do not make work new.
+ * Any failed git answer throws, and the caller keeps the worktree as unknown.
+ */
+async function leftoverState(real: string, repo: string, branch: string | null): Promise<LeftoverWorktreeState> {
+  const status = await runGit(['--no-optional-locks', '-c', 'submodule.recurse=false', '-c', 'diff.ignoreSubmodules=all', 'status', '--porcelain=v1', '-z', '--ignore-submodules=all'], real)
+  if (status.failed) throw new Error(`git status could not answer${firstLine(status.stderr) ? ` (${firstLine(status.stderr)})` : ''}`)
+  // An ignored .env or output file is uncommitted work too, so it is never age-selected. `--directory`
+  // keeps this to one entry for a whole ignored folder; the node_modules copy Regatta made is derived
+  // content and does not count as the person's work.
+  const ignored = await runGit(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], real)
+  if (ignored.failed) throw new Error(`git could not list ignored files${firstLine(ignored.stderr) ? ` (${firstLine(ignored.stderr)})` : ''}`)
+  const unsaved = statusShowsWork(status.stdout, real) || ignoredShowsWork(ignored.stdout, real)
+  const tipOut = await runGit(['rev-parse', '--verify', '--quiet', 'HEAD'], real)
+  const tip = tipOut.failed ? '' : stripGitNewline(tipOut.stdout)
+  if (!tip) throw new Error('git could not tell which commit it is on')
+  const unpublished = (await countCommitsOnlyOnBranch(repo, branch ?? '', tip)) > 0
+  if (unsaved && unpublished) return 'unsaved-unpublished'
+  if (unsaved) return 'unsaved'
+  if (unpublished) return 'unpublished'
+  return 'merged'
+}
+
 // What is in use.
 
 /** Real paths of everything an open pane, heat, night run or flow run uses. Null when that cannot be told. */
@@ -404,28 +510,41 @@ function sentence(text: string): string {
   return /[.!?]$/.test(first) ? first : `${first}.`
 }
 
-/** Looks at one leftover: size, repository, branch, and whether it can be moved to Regatta's trash. */
-async function describeLeftover(candidate: Candidate, unknownUse: boolean): Promise<LeftoverWorktree> {
+/** Looks at one leftover: size, repository, branch, work state, and whether it can be moved to Regatta's trash. */
+async function describeLeftover(candidate: Candidate, unknownUse: boolean, deferred: boolean): Promise<LeftoverWorktree> {
   const { path, real } = candidate
-  const size = await measure(path, SCAN_BUDGET_MS)
-  const shown = { path, bytes: size.bytes, changedAt: size.changedAt }
+  const size = deferred ? pendingMeasure() : await measure(path)
+  const shown = { path, bytes: size.bytes, changedAt: size.changedAt, sizeState: (deferred ? 'measuring' : measuredState(size)) as LeftoverWorktree['sizeState'] }
   let repo: string | null = null
   let branch: string | null = null
   try {
     branch = await branchOf(real)
     const found = await findRepository(real)
     repo = found.repo
-    if (found.problem !== null) return { ...shown, repo, branch, removable: false, reason: found.problem }
+    // Even a row already kept for a lock says what work it holds when git can answer. When the state
+    // itself cannot be told, that failure is still thrown below for a row that otherwise would be removable.
+    let state: LeftoverWorktreeState = 'unknown'
+    let stateError: unknown = null
+    if (repo !== null) {
+      try {
+        state = await leftoverState(real, repo, branch)
+      } catch (err) {
+        stateError = err
+      }
+    }
+    if (found.problem !== null) return { ...shown, repo, branch, state, removable: false, reason: found.problem }
     if (unknownUse) {
-      return { ...shown, repo, branch, removable: false, reason: 'Regatta could not tell which worktrees are open, so it was kept.' }
+      return { ...shown, repo, branch, state, removable: false, reason: 'Regatta could not tell which worktrees are open, so it was kept.' }
     }
     if (worktreeIdentity(real) === null) {
-      return { ...shown, repo, branch, removable: false, reason: 'Regatta cannot tell whether it is the worktree it made, so it was kept.' }
+      return { ...shown, repo, branch, state, removable: false, reason: 'Regatta cannot tell whether it is the worktree it made, so it was kept.' }
     }
-    return { ...shown, repo, branch, removable: true, reason: null }
+    if (stateError !== null) throw stateError
+    if (state === 'unknown') throw new Error('git could not tell what work it holds')
+    return { ...shown, repo, branch, state, removable: true, reason: null }
   } catch (err) {
     const said = err instanceof Error ? firstLine(err.message) : ''
-    return { ...shown, repo, branch, removable: false, reason: `Regatta could not check it${said ? ` (${said})` : ''}, so it was kept.` }
+    return { ...shown, repo, branch, state: 'unknown', removable: false, reason: `Regatta could not check it${said ? ` (${said})` : ''}, so it was kept.` }
   }
 }
 
@@ -433,27 +552,33 @@ async function describeLeftover(candidate: Candidate, unknownUse: boolean): Prom
  * Every unused worktree under worktreesDir. `kept` holds the reasons a move to trash just gave for
  * refusing a worktree, so a row that could not be moved shows why.
  */
-async function findLeftovers(deps: StorageDeps, kept: Map<string, string>): Promise<LeftoverWorktree[]> {
+async function findLeftovers(deps: StorageDeps, kept: Map<string, string>, deferred: boolean): Promise<LeftoverWorktree[]> {
   const listing = await listFolders(deps)
   const unused = listing.found.filter((candidate) => listing.used === null || !usedBy(listing.used, candidate.real))
   return mapLimit(unused, CHECKS_AT_ONCE, async (candidate) => {
-    const leftover = await describeLeftover(candidate, listing.used === null)
+    const leftover = await describeLeftover(candidate, listing.used === null, deferred)
     const note = kept.get(candidate.real)
     return note ? { ...leftover, removable: false, reason: note } : leftover
   })
 }
 
-async function report(deps: StorageDeps, kept: Map<string, string>, emptyErrors?: ReadonlyMap<string, string>): Promise<StorageReport> {
+async function report(deps: StorageDeps, kept: Map<string, string>, emptyErrors?: ReadonlyMap<string, string>, options: StorageScanOptions = {}): Promise<StorageReport> {
+  const deferred = options.background === true
   const [items, leftovers, trash] = await Promise.all([
-    measureItems(deps),
-    findLeftovers(deps, kept),
+    measureItems(deps, deferred),
+    findLeftovers(deps, kept, deferred),
     listTrash(deps.worktreesDir, emptyErrors)
   ])
-  return { items, leftovers, trash, scannedAt: Date.now() }
+  const scanId = ++scanSequence
+  const next = { scanId, items, leftovers, trash, scannedAt: Date.now() }
+  if (deferred) startMeasurements(scanId, [...items.map((item) => item.path), ...leftovers.map((leftover) => leftover.path)], options.onMeasured)
+  return next
 }
 
-export async function scanStorage(deps: StorageDeps): Promise<StorageReport> {
-  return report(deps, new Map())
+export async function scanStorage(deps: StorageDeps, options: StorageScanOptions = {}): Promise<StorageReport> {
+  // A newer structural scan always replaces the measurement of the scan before it.
+  cancelStorageMeasurements()
+  return report(deps, new Map(), undefined, options)
 }
 
 // Moving leftovers to trash and emptying trash.
@@ -527,7 +652,8 @@ async function removeOne(deps: StorageDeps, requested: string, base: string | nu
   }
 }
 
-export async function removeWorktrees(deps: StorageDeps, paths: string[]): Promise<StorageReport & { moved: string[] }> {
+export async function removeWorktrees(deps: StorageDeps, paths: string[], options: StorageScanOptions = {}): Promise<StorageReport & { moved: string[] }> {
+  cancelStorageMeasurements()
   const moved: string[] = []
   const kept = new Map<string, string>()
   const base = await safeRealpath(deps.worktreesDir)
@@ -541,12 +667,13 @@ export async function removeWorktrees(deps: StorageDeps, paths: string[]): Promi
       skipped(requested, err instanceof Error ? firstLine(err.message) : String(err))
     }
   }
-  return { ...await report(deps, kept), moved }
+  return { ...await report(deps, kept, undefined, options), moved }
 }
 
-export async function emptyStorageTrash(deps: StorageDeps): Promise<EmptyTrashResult> {
+export async function emptyStorageTrash(deps: StorageDeps, options: StorageScanOptions = {}): Promise<EmptyTrashResult> {
+  cancelStorageMeasurements()
   const { outcomes, errors } = await emptyTrash(deps.worktreesDir, withRepoLock)
-  const nextReport = await report(deps, new Map(), errors)
+  const nextReport = await report(deps, new Map(), errors, options)
   return { report: nextReport, outcomes }
 }
 

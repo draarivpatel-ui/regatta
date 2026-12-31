@@ -371,14 +371,32 @@ export interface ServiceStatus {
   checkedAt: number
 }
 
+/** Where a size measurement stands. */
+export type StorageSizeState = 'measuring' | 'measured' | 'unreadable'
+
+/** One finished size measurement, sent while a scan's remaining folders are still being measured. */
+export interface StorageMeasurement {
+  /** The scan this measurement belongs to. Events from an older scan never update a newer report. */
+  scanId: number
+  path: string
+  bytes: number | null
+  changedAt: number | null
+  sizeState: Exclude<StorageSizeState, 'measuring'>
+}
+
 /** One kind of data Regatta keeps, for Settings > Storage. */
 export interface StorageItem {
   id: 'worktrees' | 'checkpoints' | 'conversations' | 'nights' | 'videos' | 'models' | 'accounts'
   label: string
   path: string
-  /** Total size, or null when it could not be measured. */
+  /** Total size, or null while it is being measured or when it could not be measured. */
   bytes: number | null
+  changedAt: number | null
+  sizeState: StorageSizeState
 }
+
+/** What git can say about the work in a leftover worktree. */
+export type LeftoverWorktreeState = 'merged' | 'unsaved' | 'unpublished' | 'unsaved-unpublished' | 'unknown'
 
 /** A worktree Regatta made that nothing uses anymore. */
 export interface LeftoverWorktree {
@@ -389,6 +407,9 @@ export interface LeftoverWorktree {
   bytes: number | null
   /** Newest change inside it, epoch ms. */
   changedAt: number | null
+  sizeState: StorageSizeState
+  /** Work state: merged or nothing new, unsaved changes, commits no other ref has, both, or unknown. */
+  state: LeftoverWorktreeState
   /** True when nothing is running inside it and its identity is intact, so it can move to Regatta's trash. */
   removable: boolean
   /** Why it is kept, in a sentence for the user. Null when it is removable. */
@@ -440,6 +461,8 @@ export interface EmptyTrashResult {
 }
 
 export interface StorageReport {
+  /** Increases for every scan, including the scan returned after moving or emptying. */
+  scanId: number
   items: StorageItem[]
   leftovers: LeftoverWorktree[]
   trash: TrashEntry[]

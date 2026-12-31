@@ -7,7 +7,7 @@ import { Check, Copy, FolderOpen, Lock } from 'lucide-react'
 import type { LeftoverWorktree } from '@shared/types'
 import { basename } from '../../../lib/format'
 import { Button, cx } from '../../../components/ui'
-import { bytesLabel, changedLabel, removeCommand } from './labels'
+import { changedLabel, removeCommand, upToBytesLabel, worktreeStateLabel } from './labels'
 
 export function LeftoverRow({
   leftover,
@@ -52,6 +52,8 @@ export function LeftoverRow({
       data-testid="storage-leftover"
       data-path={leftover.path}
       data-removable={String(leftover.removable)}
+      data-size-state={leftover.sizeState}
+      data-work-state={leftover.state}
       className={cx(
         'flex items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors',
         leftover.removable && checked ? 'border-accent/50 bg-press' : 'border-line bg-panel'
@@ -78,8 +80,11 @@ export function LeftoverRow({
           {repo ? basename(repo) : 'unknown repository'}
           {leftover.branch ? ` on ${leftover.branch}` : repo ? ' (no branch checked out)' : ''}
         </p>
+        <p data-testid="storage-leftover-state" className="mt-0.5 text-[11.5px] text-muted">
+          {worktreeStateLabel(leftover.state)}
+        </p>
         <p className="mt-0.5 text-[11.5px] text-faint">
-          {bytesLabel(leftover.bytes)} · {changedLabel(leftover.changedAt, now)}
+          {leftover.sizeState === 'measuring' ? 'measuring size and age' : `${upToBytesLabel(leftover.bytes)} · ${changedLabel(leftover.changedAt, now)}`}
         </p>
         {!leftover.removable && (
           <>

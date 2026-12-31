@@ -1,8 +1,8 @@
 // Settings > Storage: what Regatta keeps on disk, leftover worktrees nothing uses, and Regatta's trash.
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { FolderOpen, RefreshCw } from 'lucide-react'
-import type { EmptyTrashEntryReport, StorageReport } from '@shared/types'
+import type { EmptyTrashEntryReport, StorageMeasurement, StorageReport } from '@shared/types'
 import { bridge } from '../../lib/bridge'
 import { cleanError, clock } from '../../lib/format'
 import { useNow } from '../../lib/useNow'
@@ -11,7 +11,16 @@ import { SectionTitle } from './common'
 import { LeftoverRow } from './storage/LeftoverRow'
 import { RemoveConfirm } from './storage/RemoveConfirm'
 import { TrashBlock } from './storage/TrashBlock'
-import { removalSummary, storageBytesLabel } from './storage/labels'
+import { mergedOlderPaths, removalSummary, storageBytesLabel, upToTotalLabel } from './storage/labels'
+
+function withMeasurement(report: StorageReport, measurement: StorageMeasurement): StorageReport {
+  const patch = { bytes: measurement.bytes, changedAt: measurement.changedAt, sizeState: measurement.sizeState }
+  return {
+    ...report,
+    items: report.items.map((item) => (item.path === measurement.path ? { ...item, ...patch } : item)),
+    leftovers: report.leftovers.map((leftover) => (leftover.path === measurement.path ? { ...leftover, ...patch } : leftover))
+  }
+}
 
 export function StorageSection(): React.JSX.Element {
   const now = useNow()
@@ -29,6 +38,8 @@ export function StorageSection(): React.JSX.Element {
   const [emptying, setEmptying] = useState(false)
   const [emptyError, setEmptyError] = useState<string | null>(null)
   const [emptyOutcomes, setEmptyOutcomes] = useState<EmptyTrashEntryReport[] | null>(null)
+  const [olderDays, setOlderDays] = useState('30')
+  const earlyMeasurements = useRef(new Map<number, StorageMeasurement[]>())
 
   // Keep only selections that are still listed and still safe to move to trash.
   const pruneSelection = useCallback((next: StorageReport) => {
@@ -40,6 +51,19 @@ export function StorageSection(): React.JSX.Element {
     })
   }, [])
 
+  const acceptReport = useCallback(
+    (next: StorageReport) => {
+      setReport(() => {
+        let merged = next
+        for (const measurement of earlyMeasurements.current.get(next.scanId) ?? []) merged = withMeasurement(merged, measurement)
+        earlyMeasurements.current.delete(next.scanId)
+        return merged
+      })
+      pruneSelection(next)
+    },
+    [pruneSelection]
+  )
+
   const load = useCallback(() => {
     setScanning(true)
     setResult(null)
@@ -47,17 +71,31 @@ export function StorageSection(): React.JSX.Element {
     void bridge
       .invoke('storage:scan')
       .then((next) => {
-        setReport(next)
+        acceptReport(next)
         setScanError(null)
-        pruneSelection(next)
       })
       .catch((err) => setScanError(cleanError(err)))
       .finally(() => setScanning(false))
-  }, [pruneSelection])
+  }, [acceptReport])
 
   useEffect(() => {
     load()
   }, [load])
+
+  useEffect(
+    () =>
+      bridge.on('storage:measured', (measurement) => {
+        setReport((current) => {
+          if (current?.scanId === measurement.scanId) return withMeasurement(current, measurement)
+          const pending = earlyMeasurements.current.get(measurement.scanId) ?? []
+          pending.push(measurement)
+          earlyMeasurements.current.set(measurement.scanId, pending)
+          if (earlyMeasurements.current.size > 8) earlyMeasurements.current.delete(earlyMeasurements.current.keys().next().value!)
+          return current
+        })
+      }),
+    []
+  )
 
   const leftovers = report?.leftovers ?? []
   const trash = report?.trash ?? []
@@ -83,6 +121,12 @@ export function StorageSection(): React.JSX.Element {
     setSelected(allSelected ? new Set() : new Set(removable.map((l) => l.path)))
   }
 
+  const selectMergedOlder = (): void => {
+    setResult(null)
+    const paths = mergedOlderPaths(leftovers, Date.now(), Number(olderDays))
+    setSelected((prev) => new Set([...prev, ...paths]))
+  }
+
   const openConfirm = (): void => {
     setRemoveError(null)
     setShowConfirm(true)
@@ -96,7 +140,7 @@ export function StorageSection(): React.JSX.Element {
     void bridge
       .invoke('storage:removeWorktrees', paths)
       .then((next) => {
-        setReport(next)
+        acceptReport(next)
         setSelected(new Set())
         setShowConfirm(false)
         setResult(removalSummary(paths, next))
@@ -123,7 +167,7 @@ export function StorageSection(): React.JSX.Element {
     void bridge
       .invoke('storage:emptyTrash')
       .then((res) => {
-        setReport(res.report)
+        acceptReport(res.report)
         setShowEmptyConfirm(false)
         setEmptyOutcomes(res.outcomes)
       })
@@ -146,9 +190,9 @@ export function StorageSection(): React.JSX.Element {
 
       <div className="mt-3 space-y-1.5" data-testid="storage-items">
         {(report?.items ?? []).map((item) => (
-          <div key={item.id} data-testid={`storage-item-${item.id}`} className="flex items-center gap-3 rounded-lg border border-line bg-panel px-3 py-2">
+          <div key={item.id} data-testid={`storage-item-${item.id}`} data-size-state={item.sizeState} className="flex items-center gap-3 rounded-lg border border-line bg-panel px-3 py-2">
             <span className="min-w-0 flex-1 truncate text-[12.5px]">{item.label}</span>
-            <span className="shrink-0 text-[12px] tabular-nums text-muted">{storageBytesLabel(item.bytes)}</span>
+            <span className="shrink-0 text-[12px] tabular-nums text-muted">{storageBytesLabel(item.bytes, item.sizeState)}</span>
             <IconButton aria-label={`Show ${item.label} in Finder`} data-testid={`storage-reveal-${item.id}`} onClick={() => reveal(item.path)}>
               <FolderOpen size={13} />
             </IconButton>
@@ -194,6 +238,20 @@ export function StorageSection(): React.JSX.Element {
               <Button variant="ghost" size="sm" data-testid="storage-select-all" onClick={toggleAll} disabled={removable.length === 0 || removing}>
                 {allSelected ? 'Clear' : 'Select all'}
               </Button>
+              <Button variant="ghost" size="sm" data-testid="storage-select-old" onClick={selectMergedOlder} disabled={leftovers.length === 0 || removing}>
+                Select merged untouched for
+              </Button>
+              <input
+                type="number"
+                min="0"
+                inputMode="numeric"
+                aria-label="Days untouched"
+                data-testid="storage-age-days"
+                value={olderDays}
+                onChange={(event) => setOlderDays(event.target.value)}
+                className="h-7 w-14 rounded-md border border-line bg-panel px-1.5 text-[12px] text-fg outline-none focus:border-accent/60"
+              />
+              <span className="text-[11.5px] text-faint">days</span>
               <Button
                 variant="subtle"
                 size="sm"
@@ -212,6 +270,7 @@ export function StorageSection(): React.JSX.Element {
             {showConfirm && (
               <RemoveConfirm
                 count={selected.size}
+                space={upToTotalLabel(leftovers.filter((leftover) => selected.has(leftover.path)))}
                 busy={removing}
                 error={removeError}
                 onConfirm={doRemove}
