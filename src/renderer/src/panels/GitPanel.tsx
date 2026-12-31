@@ -12,7 +12,7 @@ import { GitWorktrees } from './git/GitWorktrees'
 import { RequestGate } from './git/requestGate'
 import { RefreshLoop } from './git/refreshLoop'
 import { cleanError } from './git/errors'
-import { basename } from '../lib/format'
+import { basename, projectLabel } from '../lib/format'
 
 const STATUS_ORDER = ['U', 'M', 'A', 'D', 'R', 'C', '?']
 
@@ -50,7 +50,9 @@ function busyBannerText(busy: string): string {
 export function GitPanel(): React.JSX.Element {
   const focusedId = useSessions((s) => s.focusedId)
   const sessions = useSessions((s) => s.sessions)
-  const focusedCwd = (focusedId ? sessions[focusedId]?.cwd : null) ?? null
+  const focusedSession = focusedId ? sessions[focusedId] : undefined
+  const focusedCwd = focusedSession?.cwd ?? null
+  const focusedProject = focusedSession ? (focusedSession.project ?? focusedSession.cwd) : null
   const workspace = useSessions((s) => s.workspace)
   const ready = useSessions((s) => s.ready)
   const projectCwd = workspace?.root ?? null
@@ -221,6 +223,8 @@ export function GitPanel(): React.JSX.Element {
       : (overview.branch ?? 'No branch')
   const upstreamInfo = overview?.upstream ? `${overview.ahead} ahead, ${overview.behind} behind` : null
   const isPaneView = view === 'pane' && paneCwd !== null
+  const paneProjectName = focusedProject ? projectLabel(focusedProject, Object.values(sessions).map((session) => session.project ?? session.cwd)) : null
+  const paneScopeTitle = focusedProject && focusedProject !== folder ? `Pane project: ${focusedProject}\nRuns in ${folder}` : `Pane folder: ${folder}`
 
   return (
     <div className="flex h-full flex-col" data-testid="git-panel">
@@ -232,9 +236,9 @@ export function GitPanel(): React.JSX.Element {
         <span
           data-testid="git-scope"
           className="max-w-[92px] shrink-0 truncate text-[10.5px] text-faint"
-          title={`${isPaneView ? 'Pane folder' : 'Open project'}: ${folder}`}
+          title={isPaneView ? paneScopeTitle : `Open project: ${folder}`}
         >
-          {isPaneView ? 'Pane' : 'Project'}: {basename(folder)}
+          {isPaneView ? 'Pane' : 'Project'}: {isPaneView ? paneProjectName : basename(folder)}
         </span>
         {upstreamInfo && <span className="shrink-0 text-[11px] text-faint">{upstreamInfo}</span>}
         <div className="flex items-center gap-1">

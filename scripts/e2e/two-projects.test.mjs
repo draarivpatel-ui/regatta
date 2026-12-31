@@ -244,9 +244,35 @@ export default async function twoProjects() {
       await gitScope.waitFor({ timeout: 5000 })
       const projectText = await gitScope.innerText()
       t.check('Git stays on the open project and names it', projectText.includes('Project') && projectText.includes('outer'), projectText)
+      await t.pane(2).click()
+      await win.waitForFunction(() => document.querySelectorAll('[data-testid=pane]')[2]?.getAttribute('data-focused') === 'true', undefined, { timeout: 5000 })
       await win.click('[data-testid=git-view-pane]')
       const paneText = await gitScope.innerText()
-      t.check('the pane choice names the focused folder before touching it', paneText.includes('Pane') && paneText.includes('gone-project'), paneText)
+      t.check('the pane choice names its project before touching it', paneText.includes('Pane') && paneText.includes('plain/inner-project'), paneText)
+
+      await win.click('[data-testid=inbox-button]')
+      const inbox = win.locator('[data-testid=inbox-panel]')
+      await inbox.waitFor({ timeout: 5000 })
+      const inboxText = await inbox.innerText()
+      t.check(
+        'the Inbox uses project names',
+        inboxText.includes('4 projects') && inboxText.includes('outer/inner-project') && inboxText.includes('plain/inner-project'),
+        inboxText.replace(/\n/g, ' | ')
+      )
+      await win.keyboard.press('Escape')
+      await inbox.waitFor({ state: 'detached', timeout: 5000 })
+
+      await win.click('[data-testid=broadcast-button]')
+      const broadcast = win.locator('[data-testid=broadcast-dialog]')
+      await broadcast.waitFor({ timeout: 5000 })
+      const broadcastText = await broadcast.innerText()
+      t.check(
+        'Broadcast targets use project names',
+        broadcastText.includes('outer/inner-project') && broadcastText.includes('plain/inner-project'),
+        broadcastText.replace(/\n/g, ' | ')
+      )
+      await win.keyboard.press('Escape')
+      await broadcast.waitFor({ state: 'detached', timeout: 5000 })
     })
 
     await t.step('light, dark and magnified project controls stay readable', async () => {

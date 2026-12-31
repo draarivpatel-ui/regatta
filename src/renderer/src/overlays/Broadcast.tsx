@@ -8,7 +8,7 @@ import { Modal } from '../components/overlay'
 import { AgentBadge, StatusChip } from '../components/marks'
 import { Button, cx } from '../components/ui'
 import { bridge } from '../lib/bridge'
-import { basename } from '../lib/format'
+import { projectLabel } from '../lib/format'
 import { useNow } from '../lib/useNow'
 import { useSessions } from '../store/sessions'
 import { useUi } from '../store/ui'
@@ -29,6 +29,7 @@ export function BroadcastDialog({ onClose }: { onClose: () => void }): React.JSX
     [order, sessions]
   )
   const checked = targets.filter((s) => !unchecked.has(s.id))
+  const projectPaths = targets.map((s) => s.project ?? s.cwd)
   const shared = sharedFolders(checked)
   const canSend = text.trim().length > 0 && checked.length > 0 && !sending
 
@@ -154,6 +155,9 @@ export function BroadcastDialog({ onClose }: { onClose: () => void }): React.JSX
         <div className="max-h-[248px] overflow-y-auto rounded-lg border border-line bg-panel/60">
           {targets.map((s) => {
             const on = !unchecked.has(s.id)
+            const projectPath = s.project ?? s.cwd
+            const project = projectLabel(projectPath, projectPaths)
+            const projectTitle = s.project && s.project !== s.cwd ? `${s.project}\nRuns in ${s.cwd}` : s.cwd
             return (
               <label
                 key={s.id}
@@ -170,12 +174,12 @@ export function BroadcastDialog({ onClose }: { onClose: () => void }): React.JSX
                   checked={on}
                   onChange={() => toggle(s.id)}
                   className="h-3.5 w-3.5 shrink-0 accent-accent"
-                  aria-label={`Send to ${agentDefinition(s.agent).name} in ${basename(s.cwd)}`}
+                  aria-label={`Send to ${agentDefinition(s.agent).name} in ${project}`}
                 />
                 <AgentBadge kind={s.agent} size={18} />
                 <span className="shrink-0 font-mono text-[12.5px] font-medium text-fg">{agentDefinition(s.agent).short}</span>
-                <span className="truncate text-[11px] text-faint" title={s.cwd}>
-                  {basename(s.cwd)}
+                <span className="truncate text-[11px] text-faint" title={projectTitle}>
+                  {project}
                 </span>
                 <span className="ml-auto shrink-0">
                   <StatusChip status={s.status} now={now} />
