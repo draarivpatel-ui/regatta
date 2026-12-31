@@ -24,6 +24,8 @@ interface StoredAccount {
 interface StoredData {
   defaults: { claude?: string; codex?: string }
   accounts: StoredAccount[]
+  /** Ids of removed sign-ins. One is never given out again: a saved pane that names it still names the removed sign-in. */
+  retired?: string[]
 }
 
 const ACCOUNTS_FILE = 'accounts.json'
@@ -172,7 +174,7 @@ export class AccountStore {
     if (!folder) folder = 'account'
     let candidate = folder
     let suffix = 2
-    while (this.data.accounts.some((a) => a.cli === cli && a.folder === candidate)) {
+    while (this.data.accounts.some((a) => a.cli === cli && a.folder === candidate) || this.data.retired?.includes(savedId(cli, candidate))) {
       candidate = `${folder}-${suffix}`
       suffix++
     }
@@ -237,6 +239,7 @@ export class AccountStore {
     const wasDefault = this.isDefault(acc.cli, acc.id)
     if (realDir !== null) await rm(realDir, { recursive: true, force: true })
     this.data.accounts.splice(idx, 1)
+    this.data.retired = [...new Set([...(this.data.retired ?? []), acc.id])]
     if (wasDefault) delete this.data.defaults[acc.cli]
     await this.save()
     return this.list()
