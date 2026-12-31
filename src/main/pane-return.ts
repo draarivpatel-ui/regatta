@@ -245,7 +245,9 @@ export class PaneReturn {
     this.shown = this.failed = false
     this.windows = this.lost = 0
     this.writeStarts(1)
-    for (const { file } of read) this.bringBack({ ...file, layout: null })
+    // One recovery file can bring its layout back, unless the person already chose one here. Several files can disagree, so neither wins.
+    const layout = read.length === 1 && !this.deps.list.layout() ? read[0]!.file.layout : null
+    for (const { file } of read) this.bringBack({ ...file, layout })
     this.trying = this.deps.list.list().some((slot) => !slot.live)
     this.unsaved = read.map(({ name }) => name)
     this.dropSaved()
