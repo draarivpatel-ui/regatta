@@ -1,0 +1,234 @@
+// Two projects side by side: pane identity, checkpoints, isolation, setup, trash and missing folders.
+
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { launch } from './lib.mjs'
+
+function git(args, cwd) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 15000 })
+}
+
+function makeRepo(path) {
+  mkdirSync(path, { recursive: true })
+  git(['init', '-q', '-b', 'shared-branch'], path)
+  writeFileSync(join(path, 'same.txt'), `${path.endsWith('inner-project') ? 'inner' : 'outer'} one`)
+  git(['add', '.'], path)
+  git(['-c', 'user.name=Regatta Test', '-c', 'user.email=test@regatta.local', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'first'], path)
+  return path
+}
+
+function invoke(win, channel, ...args) {
+  return win.evaluate(([c, a]) => window.regatta.invoke(c, ...a), [channel, args])
+}
+
+async function invokeCatch(win, channel, ...args) {
+  try {
+    return { value: await invoke(win, channel, ...args) }
+  } catch (err) {
+    return { error: String(err instanceof Error ? err.message : err) }
+  }
+}
+
+async function waitForFile(file, timeout = 10000) {
+  const end = Date.now() + timeout
+  while (Date.now() < end) {
+    if (existsSync(file)) return true
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  return existsSync(file)
+}
+
+function read(file) {
+  return existsSync(file) ? readFileSync(file, 'utf8') : ''
+}
+
+function real(path) {
+  try {
+    return path ? realpathSync(path) : null
+  } catch {
+    return path
+  }
+}
+
+export default async function twoProjects() {
+  const fixture = mkdtempSync(join(tmpdir(), 'regatta-e2e-two-projects-'))
+  const outer = makeRepo(join(fixture, 'outer'))
+  const inner = makeRepo(join(outer, 'inner-project'))
+  const plain = join(fixture, 'plain-project')
+  const gone = join(fixture, 'gone-project')
+  mkdirSync(plain, { recursive: true })
+  mkdirSync(gone, { recursive: true })
+  const profile = join(fixture, 'profile')
+  mkdirSync(profile, { recursive: true })
+  writeFileSync(
+    join(profile, 'regatta-settings.json'),
+    JSON.stringify({
+      workspaceRoot: outer,
+      recent: [inner],
+      prefs: {
+        welcomeSeen: true,
+        projectSetupCommands: {
+          [outer]: "printf 'open setup\\n' > setup-proof.txt",
+          [inner]: "printf 'inner setup\\n' > setup-proof.txt"
+        }
+      }
+    })
+  )
+
+  const t = await launch('two-projects', { cwd: outer, profile })
+  const { win } = t
+  let results = []
+
+  try {
+    await t.step('panes can start in the open project and in a recent project', async () => {
+      await t.startAgent('Test Agent')
+      await t.waitForState(0, 'idle', 12000)
+
+      await win.click('[data-testid=new-pane-button]')
+      const choice = win.locator('[data-testid=pane-project-choice]', { hasText: 'inner-project' }).first()
+      await choice.waitFor({ timeout: 5000 })
+      await choice.click()
+      const chosen = await win.locator('[data-testid=pane-project-choice]', { hasText: 'inner-project' }).first().innerText()
+      t.check('the chosen project is visible before the agent starts', chosen.includes('chosen'), chosen.replace(/\n/g, ' | '))
+      await win.locator('[data-testid=new-pane-menu] button', { hasText: 'Test Agent' }).first().click()
+      await win.waitForFunction(() => document.querySelectorAll('[data-testid=pane]').length === 2, undefined, { timeout: 10000 })
+      await t.waitForState(1, 'idle', 12000)
+
+      await win.waitForSelector('[data-testid=pane-project]', { timeout: 5000 })
+      const labels = (await win.locator('[data-testid=pane-project]').allInnerTexts()).map((text) => text.trim())
+      t.check('both panes name their projects', labels.join('|') === 'outer|inner-project', labels.join('|'))
+      await win.waitForTimeout(500)
+      await t.shot('01-two-projects-dark')
+    })
+
+    await t.step('the same file name rolls back in one project while the other works', async () => {
+      await t.typeInto(0, 'change outer shared file')
+      await t.waitForState(0, 'working', 8000)
+      await win.waitForTimeout(1200)
+      writeFileSync(join(outer, 'same.txt'), 'outer changed')
+      await t.waitForState(0, 'idle', 12000)
+
+      await t.typeInto(1, 'change inner shared file')
+      await t.waitForState(1, 'working', 8000)
+      await win.waitForTimeout(1200)
+      writeFileSync(join(inner, 'same.txt'), 'inner changed')
+      await t.waitForState(1, 'idle', 12000)
+
+      await t.typeInto(0, 'outer keeps working')
+      await t.waitForState(0, 'working', 8000)
+      const otherWasWorking = (await t.stateOf(0)) === 'working'
+
+      await t.pane(1).locator('button[aria-label="Pane actions"]').click()
+      await t.pane(1).locator('button', { hasText: 'Checkpoints' }).click()
+      await win.waitForSelector('[data-testid=checkpoints-panel]', { timeout: 8000 })
+      const step = win.locator('[data-testid=checkpoint-step]', { hasText: 'change inner shared file' }).first()
+      await step.waitFor({ timeout: 8000 })
+      await step.locator('[data-testid=checkpoint-rollback]').click()
+      await win.locator('[data-testid=checkpoint-confirm]').first().click()
+      await win.waitForSelector('[data-testid=checkpoint-result]', { timeout: 10000 })
+
+      t.check('the other pane really was working during the roll back', otherWasWorking)
+      t.check('the nested project file went back', read(join(inner, 'same.txt')) === 'inner one', read(join(inner, 'same.txt')))
+      t.check('the open project file stayed as its own step left it', read(join(outer, 'same.txt')) === 'outer changed', read(join(outer, 'same.txt')))
+
+      await win.keyboard.press('Escape')
+      writeFileSync(join(outer, 'outer-later.txt'), 'done')
+      await t.waitForState(0, 'idle', 12000)
+    })
+
+    await t.step('an isolated pane uses the nested project, its branch and its setup command', async () => {
+      const isolated = await invoke(win, 'session:create', { agent: 'fake', cols: 80, rows: 24, cwd: inner, isolate: true })
+      t.check('the pane reports the nested project', isolated.project === inner, String(isolated.project))
+      t.check('the pane runs in a worktree', typeof isolated.cwd === 'string' && isolated.cwd !== inner && isolated.cwd.includes('worktrees'), String(isolated.cwd))
+      t.check('the original repository stays on the branch both repositories share', git(['branch', '--show-current'], inner).trim() === 'shared-branch')
+      t.check('the worktree branch is Regatta's own', typeof isolated.branch === 'string' && isolated.branch.startsWith('regatta/fake-'), String(isolated.branch))
+
+      const proofFile = join(isolated.cwd, 'setup-proof.txt')
+      t.check('the setup command finished', await waitForFile(proofFile), proofFile)
+      t.check('the nested project setup command ran', read(proofFile) === 'inner setup\n', read(proofFile))
+      t.check('the open project setup command did not run there', read(proofFile) !== 'open setup\n', read(proofFile))
+      t.check('the worktree has the nested project file', read(join(isolated.cwd, 'same.txt')) === 'inner one', read(join(isolated.cwd, 'same.txt')))
+
+      const restarted = await invoke(win, 'session:restart', isolated.id)
+      t.check('restart keeps the nested project', restarted.project === inner, String(restarted.project))
+      t.check('restart keeps the same worktree', restarted.cwd === isolated.cwd, `${restarted.cwd} != ${isolated.cwd}`)
+
+      await invoke(win, 'session:remove', restarted.id)
+      await win.waitForTimeout(800)
+      const scan = await invoke(win, 'storage:scan')
+      const leftover = (scan.leftovers ?? []).find((item) => item.path === isolated.cwd)
+      t.check('storage finds the leftover worktree', Boolean(leftover), String(leftover?.path))
+      t.check('storage attributes it to the nested repository', real(leftover?.repo) === real(inner), String(leftover?.repo))
+      t.check('nothing running in it keeps it', leftover?.removable === true, String(leftover?.reason))
+      if (leftover?.removable) {
+        const removed = await invoke(win, 'storage:removeWorktrees', [leftover.path])
+        t.check('the worktree moves to Regatta trash', (removed.moved ?? []).includes(leftover.path) && !existsSync(leftover.path), JSON.stringify(removed.moved))
+      }
+    })
+
+    await t.step('a plain folder works and a missing folder is refused cleanly', async () => {
+      const plainPane = await invoke(win, 'session:create', { agent: 'fake', cols: 80, rows: 24, cwd: plain })
+      t.check('a folder that is no repository opens', plainPane.cwd === plain && plainPane.project === plain, `${plainPane.cwd} project ${plainPane.project}`)
+
+      const gonePane = await invoke(win, 'session:create', { agent: 'fake', cols: 80, rows: 24, cwd: gone })
+      t.check('a second missing candidate opens while it is there', gonePane.project === gone, String(gonePane.project))
+      renameSync(gone, join(fixture, 'gone-away'))
+      const refused = await invokeCatch(win, 'session:create', { agent: 'fake', cols: 80, rows: 24, cwd: gone })
+      t.check('the missing folder is refused before a pane starts', Boolean(refused.error) && /not there|does not exist/.test(refused.error), refused.error ?? 'started')
+      const sessions = await invoke(win, 'session:list')
+      t.check('the other panes are still there after the refusal', sessions.some((s) => s.id === plainPane.id) && sessions.some((s) => s.cwd === inner), `${sessions.length} sessions`)
+    })
+
+    await t.step('panels say they belong to the open project', async () => {
+      await win.click('[data-testid=panel-files]')
+      const filesScope = win.locator('[data-testid=side-panel-project]')
+      await filesScope.waitFor({ timeout: 5000 })
+      const filesText = await filesScope.innerText()
+      t.check('Files names the open project', filesText.includes('Open project') && filesText.includes('outer'), filesText)
+
+      await win.click('[data-testid=panel-git]')
+      const gitScope = win.locator('[data-testid=git-scope]')
+      await gitScope.waitFor({ timeout: 5000 })
+      const gitText = await gitScope.innerText()
+      t.check('Git names the folder it acts on', gitText.includes('Project') && gitText.includes('outer'), gitText)
+    })
+
+    await t.step('light, dark and magnified project controls stay readable', async () => {
+      await t.app.evaluate(({ BrowserWindow }, pageUrl) => {
+        const target = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === pageUrl)
+        target?.webContents.setZoomFactor(2)
+      }, win.url())
+      await win.waitForTimeout(500)
+      await win.click('[data-testid=new-pane-button]')
+      await win.waitForSelector('[data-testid=new-pane-menu]', { timeout: 5000 })
+      await t.shot('02-new-pane-dark-200')
+      const menuBox = await win.locator('[data-testid=new-pane-menu]').boundingBox()
+      const viewport = win.viewportSize()
+      t.check(
+        'the magnified menu fits the window',
+        Boolean(menuBox && viewport && menuBox.x >= 0 && menuBox.y >= 0 && menuBox.x + menuBox.width <= viewport.width + 1 && menuBox.y + menuBox.height <= viewport.height + 1),
+        JSON.stringify({ menuBox, viewport })
+      )
+      const rowBox = await win.locator('[data-testid=pane-project-choice]').first().boundingBox()
+      t.check('a project row is visible at 200 percent', Boolean(rowBox && rowBox.width > 100 && rowBox.height > 10), JSON.stringify(rowBox))
+      await win.keyboard.press('Escape')
+      await t.app.evaluate(({ BrowserWindow }, pageUrl) => {
+        const target = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === pageUrl)
+        target?.webContents.setZoomFactor(1)
+      }, win.url())
+
+      await invoke(win, 'prefs:set', { theme: 'paper' })
+      await win.waitForTimeout(700)
+      await t.shot('03-side-panel-light')
+      const bg = await win.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--color-bg').trim())
+      t.check('the light theme is really on', bg.toLowerCase() !== '#0b0e13', bg)
+    })
+  } finally {
+    results = await t.close()
+    rmSync(fixture, { recursive: true, force: true })
+  }
+
+  return results
+}

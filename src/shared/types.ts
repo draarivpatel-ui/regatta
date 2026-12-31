@@ -98,6 +98,8 @@ export interface SessionInfo {
   agent: AgentKind
   title: string
   cwd: string
+  /** The project folder this pane belongs to. In a worktree this differs from cwd. */
+  project?: string
   command: string
   args: string[]
   createdAt: number
