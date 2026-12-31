@@ -255,8 +255,13 @@ export default async function twoProjects() {
     await t.step('a Spot fix refuses a page served by another project', async () => {
       writeFileSync(join(plain, 'index.html'), '<h1>Plain project</h1>\n')
       const shellPane = await invoke(win, 'session:create', { agent: 'shell', cols: 80, rows: 24, cwd: plain })
+      await win.waitForSelector(`[data-session="${shellPane.id}"] .xterm`, { timeout: 5000 })
+      await win.waitForTimeout(500)
+      const paneIds = await win.locator('[data-testid=pane]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-session')))
+      const shellIndex = paneIds.indexOf(shellPane.id)
+      t.check('the shell pane is visible', shellIndex !== -1, paneIds.join('|'))
       const port = await freePort()
-      await win.evaluate(([id, command]) => window.regatta.send('session:write', id, command), [shellPane.id, `python3 -m http.server ${port} --bind 127.0.0.1\r`])
+      await t.typeInto(shellIndex, `python3 -m http.server ${port} --bind 127.0.0.1`)
       const url = `http://127.0.0.1:${port}/`
       t.check('the plain project server is up', await waitForUrl(url), url)
       const refused = await invokeCatch(win, 'spotfix:start', {
