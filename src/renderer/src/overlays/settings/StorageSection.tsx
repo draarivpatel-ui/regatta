@@ -264,7 +264,7 @@ export function StorageSection(): React.JSX.Element {
             </div>
 
             <p className="mt-2 text-[11.5px] leading-relaxed text-faint" data-testid="storage-hint">
-              Selected worktrees move into Regatta&apos;s trash with their files and commits kept. When you empty the trash, Regatta checks which branches it can delete.
+              Age selection only chooses merged rows. Selected worktrees move into Regatta&apos;s trash with their files and commits kept. When you empty the trash, Regatta checks which branches it can delete.
             </p>
 
             {showConfirm && (

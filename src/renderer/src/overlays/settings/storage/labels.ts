@@ -77,20 +77,35 @@ export function removalSummary(paths: string[], next: StorageReport & { moved: s
   return skipped ? `${result} ${skipped} ${skipped === 1 ? 'was' : 'were'} skipped.` : result
 }
 
-/** Plain words for what git found in a leftover lane. */
-export function worktreeStateLabel(state: LeftoverWorktreeState): string {
-  if (state === 'merged') return 'Merged or nothing new'
-  if (state === 'unsaved') return 'Has unsaved changes, so age selection skips it'
-  if (state === 'unpublished') return 'Has commits nobody else has, so age selection skips it'
-  if (state === 'unsaved-unpublished') return 'Has unsaved changes and commits nobody else has, so age selection skips it'
-  return 'State unknown, so it is kept'
+/** A file name for the UI: control characters become unicode escapes instead of acting invisible or moving text. */
+export function visibleFileName(name: string): string {
+  return name.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
+}
+
+function joinFacts(facts: string[]): string {
+  if (facts.length <= 1) return facts[0] ?? ''
+  if (facts.length === 2) return `${facts[0]} and ${facts[1]}`
+  return `${facts.slice(0, -1).join(', ')}, and ${facts[facts.length - 1]}`
+}
+
+/** Plain words for what git found in a leftover lane, most important first. */
+export function worktreeStateLabel(state: LeftoverWorktreeState, ignoredFiles: string[] = []): string {
+  if (state === 'unknown') return 'State unknown, so it is kept'
+  const facts: string[] = []
+  if (state.includes('unpublished')) facts.push('commits nobody else has')
+  if (state.includes('unsaved')) facts.push('unsaved changes')
+  if (state.includes('ignored') || ignoredFiles.length > 0) {
+    const names = ignoredFiles.slice(0, 2).map(visibleFileName)
+    facts.push(names.length > 0 ? `files git ignores (${names.join(', ')})` : 'files git ignores')
+  }
+  return facts.length === 0 ? 'Merged or nothing new' : `Has ${joinFacts(facts)}`
 }
 
 /** Paths of rows the age picker may choose: removable, merged, measured, and untouched for the chosen days. */
 export function mergedOlderPaths(leftovers: LeftoverWorktree[], now: number, days: number): string[] {
   if (!Number.isFinite(days) || days < 0) return []
   const cutoff = now - days * 24 * 60 * 60 * 1000
-  return leftovers.filter((l) => l.removable && l.state === 'merged' && l.sizeState === 'measured' && l.changedAt !== null && l.changedAt < cutoff).map((l) => l.path)
+  return leftovers.filter((l) => l.removable && l.state === 'merged' && l.ignoredFiles.length === 0 && l.sizeState === 'measured' && l.changedAt !== null && l.changedAt < cutoff).map((l) => l.path)
 }
 
 /** Honest upper bound for a group of rows, including when part of the group has no measurement yet. */

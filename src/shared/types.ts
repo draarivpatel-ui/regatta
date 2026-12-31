@@ -395,8 +395,17 @@ export interface StorageItem {
   sizeState: StorageSizeState
 }
 
-/** What git can say about the work in a leftover worktree. */
-export type LeftoverWorktreeState = 'merged' | 'unsaved' | 'unpublished' | 'unsaved-unpublished' | 'unknown'
+/** What git can say about the work in a leftover worktree. Ignored files are their own fact, never unsaved work. */
+export type LeftoverWorktreeState =
+  | 'merged'
+  | 'unsaved'
+  | 'unpublished'
+  | 'unsaved-unpublished'
+  | 'ignored'
+  | 'unsaved-ignored'
+  | 'unpublished-ignored'
+  | 'unsaved-unpublished-ignored'
+  | 'unknown'
 
 /** A worktree Regatta made that nothing uses anymore. */
 export interface LeftoverWorktree {
@@ -408,8 +417,10 @@ export interface LeftoverWorktree {
   /** Newest change inside it, epoch ms. */
   changedAt: number | null
   sizeState: StorageSizeState
-  /** Work state: merged or nothing new, unsaved changes, commits no other ref has, both, or unknown. */
+  /** Work state: merged or nothing new, unsaved changes, commits no other ref has, ignored files, a combination, or unknown. */
   state: LeftoverWorktreeState
+  /** Up to two ignored untracked files or folders, exactly as git names them relative to the worktree. Empty when there are none or the state is unknown. */
+  ignoredFiles: string[]
   /** True when nothing is running inside it and its identity is intact, so it can move to Regatta's trash. */
   removable: boolean
   /** Why it is kept, in a sentence for the user. Null when it is removable. */

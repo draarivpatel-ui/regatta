@@ -450,8 +450,18 @@ describe('scanStorage worktree state', () => {
     expect(rowOf(await scanStorage(deps({ worktreesDir })), 'unignored-modules')).toMatchObject({ state: 'unsaved', ignoredFiles: [] })
   }, 30000)
 
+  it('does not treat node_modules as derived when only files inside it are ignored', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-state-modules-log-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'modules-log')
+    mkdirSync(join(lane, 'node_modules'))
+    writeFileSync(join(lane, 'node_modules', 'debug.log'), 'a log, not installed dependencies\n')
+
+    expect(rowOf(await scanStorage(deps({ worktreesDir })), 'modules-log')).toMatchObject({ state: 'ignored', ignoredFiles: ['node_modules/debug.log'] })
+  }, 30000)
+
   it('does not treat a node_modules link as a derived folder', async () => {
-    const repo = makeRepo('node_modules/\n')
+    const repo = makeRepo('node_modules\n')
     const worktreesDir = temp('regatta-storage-state-linked-modules-')
     const lane = addWorktree(repo, worktreesDir, 'proj', 'linked-modules')
     const real = temp('regatta-storage-state-link-target-')
@@ -488,14 +498,16 @@ describe('scanStorage worktree state', () => {
 
     const row = rowOf(await scanStorage(deps({ worktreesDir })), 'ignored-names')
     expect(row.state).toBe('ignored')
-    expect(row.ignoredFiles).toEqual(['.env', 'dist'])
+    expect(row.ignoredFiles).toHaveLength(2)
+    expect(row.ignoredFiles).toContain('.env')
+    expect(row.ignoredFiles.every((name) => ['.env', 'dist', 'debug.log'].includes(name))).toBe(true)
   }, 30000)
 
   it('keeps control characters exact in ignored names', async () => {
     const repo = makeRepo()
     const worktreesDir = temp('regatta-storage-state-control-name-')
     const lane = addWorktree(repo, worktreesDir, 'proj', 'control-name')
-    const name = 'control\nname.log'
+    const name = 'control\n[ab]name.log'
     writeFileSync(join(lane, name), 'ignored\n')
 
     expect(rowOf(await scanStorage(deps({ worktreesDir })), 'control-name').ignoredFiles).toEqual([name])

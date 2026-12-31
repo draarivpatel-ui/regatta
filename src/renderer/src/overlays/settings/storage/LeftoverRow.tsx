@@ -81,7 +81,7 @@ export function LeftoverRow({
           {leftover.branch ? ` on ${leftover.branch}` : repo ? ' (no branch checked out)' : ''}
         </p>
         <p data-testid="storage-leftover-state" className="mt-0.5 text-[11.5px] text-muted">
-          {worktreeStateLabel(leftover.state)}
+          {worktreeStateLabel(leftover.state, leftover.ignoredFiles)}
         </p>
         <p className="mt-0.5 text-[11.5px] text-faint">
           {leftover.sizeState === 'measuring' ? 'measuring size and age' : `${upToBytesLabel(leftover.bytes)} · ${changedLabel(leftover.changedAt, now)}`}

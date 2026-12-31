@@ -8,7 +8,7 @@ import type { Dir } from 'node:fs'
 import { lstat, opendir, readdir, readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type { EmptyTrashResult, LeftoverWorktree, LeftoverWorktreeState, LicenseNotice, StorageItem, StorageMeasurement, StorageReport } from '../shared/types'
-import { COULD_NOT_CHECK, TRASH_DIR_NAME, TRASH_LOCK_REASON, countCommitsOnlyOnBranch, emptyTrash, inUseInside, isMarkedCopy, listTrash, mapLimit, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity } from './heats/git-ops'
+import { COULD_NOT_CHECK, TRASH_DIR_NAME, TRASH_LOCK_REASON, countCommitsOnlyOnBranch, emptyTrash, inUseInside, listTrash, mapLimit, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity } from './heats/git-ops'
 import { withRepoLock } from './heats/repo-lock'
 import { withoutRepoRouting } from './env'
 
@@ -231,10 +231,12 @@ interface GitResult {
   stderr: string
   /** git said no (a non zero exit code, a timeout, or the process never ran). */
   failed: boolean
+  /** git's own exit code when the process really finished; null for a timeout or a process that never ran. */
+  exitCode: number | null
 }
 
 /** Runs git with an argument list (never a shell string) in `cwd`, with replace refs, hooks and filters switched off. */
-async function runGit(args: string[], cwd: string): Promise<GitResult> {
+async function runGit(args: string[], cwd: string, input = ''): Promise<GitResult> {
   // No inherited GIT_WORK_TREE and friends: they would aim git at another folder than `cwd`.
   const env = {
     ...withoutRepoRouting({ ...process.env }),
@@ -246,12 +248,16 @@ async function runGit(args: string[], cwd: string): Promise<GitResult> {
   try {
     settings = await sandboxGitArgs(cwd, env)
   } catch (err) {
-    return { stdout: '', stderr: err instanceof Error ? err.message : String(err), failed: true }
+    return { stdout: '', stderr: err instanceof Error ? err.message : String(err), failed: true, exitCode: null }
   }
   return new Promise((done) => {
-    execFile('git', [...settings, ...args], { cwd, env, timeout: GIT_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
-      done({ stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), failed: Boolean(err) })
+    const child = execFile('git', [...settings, ...args], { cwd, env, timeout: GIT_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+      const code = (err as { code?: unknown } | null)?.code
+      done({ stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), failed: Boolean(err), exitCode: err === null ? 0 : typeof code === 'number' ? code : null })
     })
+    // A command that never reads standard input may already be gone; its own exit answer is what counts.
+    child.stdin?.on('error', () => undefined)
+    child.stdin?.end(input)
   })
 }
 
@@ -365,43 +371,128 @@ async function branchOf(real: string): Promise<string | null> {
   return name || null
 }
 
-function insideProvidedModules(path: string, worktree: string): boolean {
-  return (path === 'node_modules' || path.startsWith('node_modules/')) && isMarkedCopy(worktree)
+interface WorktreeStateAnswer {
+  state: LeftoverWorktreeState
+  /** Up to two ignored names that are not derived dependency folders, relative to the worktree. */
+  ignoredFiles: string[]
 }
 
-/** True for status output that shows work, apart from the node_modules copy Regatta itself provided. */
-function statusShowsWork(out: string, worktree: string): boolean {
-  return out.split('\0').filter(Boolean).some((record) => !(record.startsWith('?? ') && insideProvidedModules(record.slice(3), worktree)))
+function splitZ(out: string): string[] {
+  return out.split('\0').filter((part) => part.length > 0)
 }
 
-/** True for ignored untracked output that shows work, apart from the node_modules copy Regatta itself provided. */
-function ignoredShowsWork(out: string, worktree: string): boolean {
-  return out.split('\0').filter(Boolean).some((path) => !insideProvidedModules(path, worktree))
+/** True for status output that shows unsaved work. Ignored files never appear here. */
+function statusShowsWork(out: string): boolean {
+  return splitZ(out).length > 0
+}
+
+/** Removes the slash git uses only to mark a directory in ls-files output. */
+function withoutDirectorySlash(path: string): string {
+  return path.replace(/\/+$/, '')
+}
+
+/** The relative path of the node_modules folder an ignored entry is or sits inside, at any depth, or null. */
+function nodeModulesCandidate(path: string): string | null {
+  const parts = withoutDirectorySlash(path).split('/')
+  const index = parts.indexOf('node_modules')
+  return index === -1 ? null : parts.slice(0, index + 1).join('/')
+}
+
+function insideGitFolder(path: string, folder: string): boolean {
+  return path === folder || path.startsWith(`${folder}/`)
+}
+
+/**
+ * Which of these relative paths git's ignore rules really name. ls-files --directory also prints
+ * parent folders that are not ignored themselves, so this answer is what keeps `*.log` files inside
+ * node_modules from making the whole folder look like an ignored dependency copy. Batches keep this
+ * to few git processes; exit 1 only means none of the paths in that batch was ignored.
+ */
+async function reallyIgnoredSet(real: string, paths: string[]): Promise<Set<string>> {
+  const out = new Set<string>()
+  for (let at = 0; at < paths.length; at += 100) {
+    const batch = paths.slice(at, at + 100)
+    if (batch.length === 0) continue
+    // Every character in the name is literal. `./` keeps a leading colon away from pathspec magic,
+    // and backslashes quote the glob characters. Git answers with this same spelling, so it maps back
+    // to the exact name here.
+    const spelled = batch.map((path) => `./${path.replace(/[\\*?\[]/g, '\\$&')}`)
+    const check = await runGit(['check-ignore', '-z', '--no-index', '--stdin'], real, `${spelled.join('\0')}\0`)
+    if (check.failed) {
+      if (check.exitCode === 1) continue
+      throw new Error(`git could not check an ignore rule${firstLine(check.stderr) ? ` (${firstLine(check.stderr)})` : ''}`)
+    }
+    const asked = new Map(batch.map((path, index) => [spelled[index]!, path]))
+    for (const answer of splitZ(check.stdout)) {
+      const path = asked.get(answer)
+      if (path === undefined) throw new Error('git gave an ignore answer Regatta could not read')
+      out.add(path)
+    }
+  }
+  return out
+}
+
+/** True when the index holds a file in this folder, so it is not only a derived dependency copy. */
+async function hasTrackedFiles(real: string, path: string): Promise<boolean> {
+  const tracked = await runGit(['ls-files', '-z', '--cached', '--', `:(literal)${path}`], real)
+  if (tracked.failed) throw new Error(`git could not list tracked files${firstLine(tracked.stderr) ? ` (${firstLine(tracked.stderr)})` : ''}`)
+  return tracked.stdout.length > 0
+}
+
+/**
+ * Ignored untracked files and folders that are someone's possible work, with up to two names kept for the row.
+ * An ignored real folder named node_modules at any depth is derived dependency content instead, but only when
+ * it is not a link and git tracks nothing in it. A node_modules folder git does not ignore is not in this list
+ * at all: it stays ordinary unsaved work through git status.
+ */
+async function ignoredWorkFiles(real: string): Promise<string[]> {
+  const ignored = await runGit(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], real)
+  if (ignored.failed) throw new Error(`git could not list ignored files${firstLine(ignored.stderr) ? ` (${firstLine(ignored.stderr)})` : ''}`)
+  const entries = splitZ(ignored.stdout).map(withoutDirectorySlash).filter((path) => path.length > 0)
+  const candidates = [...new Set(entries.map(nodeModulesCandidate).filter((path): path is string => path !== null))]
+  const ignoredPaths = await reallyIgnoredSet(real, [...new Set([...entries, ...candidates])])
+  const derived: string[] = []
+  for (const candidate of candidates) {
+    if (!ignoredPaths.has(candidate)) continue
+    if (!(await isRealFolder(join(real, candidate)))) continue
+    if (await hasTrackedFiles(real, candidate)) continue
+    derived.push(candidate)
+  }
+  const names: string[] = []
+  for (const path of entries) {
+    if (derived.some((folder) => insideGitFolder(path, folder))) continue
+    if (!ignoredPaths.has(path)) continue
+    names.push(path)
+  }
+  return names.slice(0, 2)
+}
+
+function combinedState(unsaved: boolean, unpublished: boolean, ignored: boolean): LeftoverWorktreeState {
+  if (unsaved && unpublished && ignored) return 'unsaved-unpublished-ignored'
+  if (unsaved && unpublished) return 'unsaved-unpublished'
+  if (unsaved && ignored) return 'unsaved-ignored'
+  if (unpublished && ignored) return 'unpublished-ignored'
+  if (unsaved) return 'unsaved'
+  if (unpublished) return 'unpublished'
+  if (ignored) return 'ignored'
+  return 'merged'
 }
 
 /**
  * Says whether the lane has unsaved files, commits no other local branch, remote-tracking branch or
- * tag has, both, or neither. Refs under refs/regatta/discarded are deliberately not counted by
- * countCommitsOnlyOnBranch: commits parked there when another lane was emptied do not make work new.
- * Any failed git answer throws, and the caller keeps the worktree as unknown.
+ * tag has, ignored files, a combination, or neither. Refs under refs/regatta/discarded are deliberately
+ * not counted by countCommitsOnlyOnBranch: commits parked there when another lane was emptied do not
+ * make work new. Any failed git answer throws, and the caller keeps the worktree as unknown.
  */
-async function leftoverState(real: string, repo: string, branch: string | null): Promise<LeftoverWorktreeState> {
+async function leftoverState(real: string, repo: string, branch: string | null): Promise<WorktreeStateAnswer> {
   const status = await runGit(['--no-optional-locks', '-c', 'submodule.recurse=false', '-c', 'diff.ignoreSubmodules=all', 'status', '--porcelain=v1', '-z', '--ignore-submodules=all'], real)
   if (status.failed) throw new Error(`git status could not answer${firstLine(status.stderr) ? ` (${firstLine(status.stderr)})` : ''}`)
-  // An ignored .env or output file is uncommitted work too, so it is never age-selected. `--directory`
-  // keeps this to one entry for a whole ignored folder; the node_modules copy Regatta made is derived
-  // content and does not count as the person's work.
-  const ignored = await runGit(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], real)
-  if (ignored.failed) throw new Error(`git could not list ignored files${firstLine(ignored.stderr) ? ` (${firstLine(ignored.stderr)})` : ''}`)
-  const unsaved = statusShowsWork(status.stdout, real) || ignoredShowsWork(ignored.stdout, real)
+  const ignoredFiles = await ignoredWorkFiles(real)
   const tipOut = await runGit(['rev-parse', '--verify', '--quiet', 'HEAD'], real)
   const tip = tipOut.failed ? '' : stripGitNewline(tipOut.stdout)
   if (!tip) throw new Error('git could not tell which commit it is on')
   const unpublished = (await countCommitsOnlyOnBranch(repo, branch ?? '', tip)) > 0
-  if (unsaved && unpublished) return 'unsaved-unpublished'
-  if (unsaved) return 'unsaved'
-  if (unpublished) return 'unpublished'
-  return 'merged'
+  return { state: combinedState(statusShowsWork(status.stdout), unpublished, ignoredFiles.length > 0), ignoredFiles }
 }
 
 // What is in use.
@@ -527,27 +618,30 @@ async function describeLeftover(candidate: Candidate, unknownUse: boolean, defer
     // Even a row already kept for a lock says what work it holds when git can answer. When the state
     // itself cannot be told, that failure is still thrown below for a row that otherwise would be removable.
     let state: LeftoverWorktreeState = 'unknown'
+    let ignoredFiles: string[] = []
     let stateError: unknown = null
     if (repo !== null) {
       try {
-        state = await leftoverState(real, repo, branch)
+        const answer = await leftoverState(real, repo, branch)
+        state = answer.state
+        ignoredFiles = answer.ignoredFiles
       } catch (err) {
         stateError = err
       }
     }
-    if (found.problem !== null) return { ...shown, repo, branch, state, removable: false, reason: found.problem }
+    if (found.problem !== null) return { ...shown, repo, branch, state, ignoredFiles, removable: false, reason: found.problem }
     if (unknownUse) {
-      return { ...shown, repo, branch, state, removable: false, reason: 'Regatta could not tell which worktrees are open, so it was kept.' }
+      return { ...shown, repo, branch, state, ignoredFiles, removable: false, reason: 'Regatta could not tell which worktrees are open, so it was kept.' }
     }
     if (worktreeIdentity(real) === null) {
-      return { ...shown, repo, branch, state, removable: false, reason: 'Regatta cannot tell whether it is the worktree it made, so it was kept.' }
+      return { ...shown, repo, branch, state, ignoredFiles, removable: false, reason: 'Regatta cannot tell whether it is the worktree it made, so it was kept.' }
     }
     if (stateError !== null) throw stateError
     if (state === 'unknown') throw new Error('git could not tell what work it holds')
-    return { ...shown, repo, branch, state, removable: true, reason: null }
+    return { ...shown, repo, branch, state, ignoredFiles, removable: true, reason: null }
   } catch (err) {
     const said = err instanceof Error ? firstLine(err.message) : ''
-    return { ...shown, repo, branch, state: 'unknown', removable: false, reason: `Regatta could not check it${said ? ` (${said})` : ''}, so it was kept.` }
+    return { ...shown, repo, branch, state: 'unknown', ignoredFiles: [], removable: false, reason: `Regatta could not check it${said ? ` (${said})` : ''}, so it was kept.` }
   }
 }
 

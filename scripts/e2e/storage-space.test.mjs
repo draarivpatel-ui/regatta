@@ -96,7 +96,7 @@ export default async function storageSpace() {
       t.check('the ignored env row has its own words', envText.includes('Has files git ignores (.env)') && !envText.includes('Has unsaved changes'), envText)
     })
 
-    await t.step('age selection picks only the finished old lane and nothing moves by itself', async () => {
+    await t.step('age selection picks only finished old lanes and nothing moves by itself', async () => {
       await win.fill('[data-testid=storage-age-days]', '7')
       await win.click('[data-testid=storage-select-old]')
       t.check('the merged old lane is checked', await rowFor('merged-old').locator('input[type=checkbox]').isChecked())
