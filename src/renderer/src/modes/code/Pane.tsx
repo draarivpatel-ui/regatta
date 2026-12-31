@@ -89,8 +89,8 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
         )}
       >
         <AgentBadge kind={session.agent} size={18} />
-        <span className="shrink-0 whitespace-nowrap font-mono text-[12.5px] font-medium text-fg">{session.title}</span>
-        <StatusChip status={status} now={now} />
+        <span className="min-w-0 truncate whitespace-nowrap font-mono text-[12.5px] font-medium text-fg">{session.title}</span>
+        <StatusChip status={status} now={now} showElapsed={!severalProjects} />
         {overBudget && (
           <span
             data-testid={`pane-budget-${id}`}
@@ -108,7 +108,7 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
         {severalProjects ? (
           <span
             data-testid="pane-project"
-            className="ml-1 hidden min-w-0 truncate text-[11px] text-faint @[22rem]:inline"
+            className="ml-1 hidden min-w-0 max-w-[11rem] truncate text-[11px] text-faint @[22rem]:inline"
             title={session.project && session.project !== session.cwd ? `${session.project}\nRuns in ${session.cwd}` : session.cwd}
           >
             {duplicateProjectName ? projectPath.split(/[\\/]/).filter(Boolean).slice(-2).join('/') : basename(projectPath)}

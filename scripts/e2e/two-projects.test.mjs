@@ -208,6 +208,14 @@ export default async function twoProjects() {
     })
 
     await t.step('panels say they belong to the open project', async () => {
+      const projectLabels = await win.locator('[data-testid=pane-project]').evaluateAll((nodes) =>
+        nodes.map((node) => ({ text: node.textContent ?? '', box: node.getBoundingClientRect().toJSON() }))
+      )
+      t.check(
+        'project labels stay visible in the smaller panes',
+        projectLabels.length === 4 && projectLabels.every((label) => label.text.length > 0 && label.box.width > 18 && label.box.height > 8),
+        JSON.stringify(projectLabels)
+      )
       await win.click('[data-testid=panel-files]')
       const filesScope = win.locator('[data-testid=side-panel-project]')
       await filesScope.waitFor({ timeout: 5000 })
@@ -232,6 +240,8 @@ export default async function twoProjects() {
       await win.waitForTimeout(500)
       await win.click('[data-testid=new-pane-button]')
       await win.waitForSelector('[data-testid=new-pane-menu]', { timeout: 5000 })
+      await win.waitForFunction(() => document.querySelector('[data-testid=new-pane-menu]')?.matches(':popover-open'), undefined, { timeout: 5000 })
+      await win.waitForTimeout(250)
       await t.shot('02-new-pane-dark-200')
       const menuBox = await win.locator('[data-testid=new-pane-menu]').boundingBox()
       const viewport = await win.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))
