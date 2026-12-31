@@ -427,15 +427,24 @@ describe('preparing an isolated pane', () => {
     const repo = makeRepo()
     vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
     let agents = [testAgent()]
-    const { manager, output } = setupManager(repo, 'echo begun; sleep 30', undefined, 60, () => agents)
+    const command = 'test -e once || { touch once; echo begun; sleep 30; }'
+    const { manager, output } = setupManager(repo, command, undefined, 60, () => agents)
     const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    manager.write(info.id, 'keep me\r')
     await waitFor(() => output().includes('begun'))
 
     const restarting = manager.restart(info.id)
     agents = []
     await expect(restarting).rejects.toThrow('is not in Settings anymore')
-    expect(manager.get(info.id)).toBeDefined()
+    expect(manager.get(info.id)?.status.state).toBe('failed')
+    await waitFor(() => output().includes('is not in Settings anymore'))
     expect(spawned).toHaveLength(0)
+
+    agents = [testAgent()]
+    const retried = await manager.restart(info.id)
+    await waitFor(() => (ptys[0]?.write.mock.calls.length ?? 0) > 0)
+    expect(retried.id).not.toBe(info.id)
+    expect(ptys[0]!.write.mock.calls.map(([data]) => data)).toEqual(['keep me'])
   }, 20_000)
 
   it('leaves a running setup alone when its agent is gone and cannot be restarted', async () => {
