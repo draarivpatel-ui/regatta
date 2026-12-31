@@ -90,7 +90,7 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
       >
         <AgentBadge kind={session.agent} size={18} />
         <span className="min-w-0 truncate whitespace-nowrap font-mono text-[12.5px] font-medium text-fg">{session.title}</span>
-        <StatusChip status={status} now={now} showElapsed={!severalProjects} />
+        <StatusChip status={status} now={now} elapsedClassName={severalProjects ? 'hidden @[30rem]:inline' : undefined} />
         {overBudget && (
           <span
             data-testid={`pane-budget-${id}`}

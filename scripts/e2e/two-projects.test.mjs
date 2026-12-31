@@ -104,6 +104,8 @@ export default async function twoProjects() {
       await win.waitForSelector('[data-testid=pane-project]', { timeout: 5000 })
       const labels = (await win.locator('[data-testid=pane-project]').allInnerTexts()).map((text) => text.trim())
       t.check('both panes name their projects', labels.join('|') === 'outer|inner-project', labels.join('|'))
+      const wideChip = await t.pane(0).locator('[data-testid=status-chip]').innerText()
+      t.check('a wider pane keeps its status time', wideChip.includes('·'), wideChip)
       await win.waitForTimeout(500)
       await t.shot('01-two-projects-dark')
     })
@@ -222,6 +224,8 @@ export default async function twoProjects() {
         projectLabels.length === 4 && projectLabels.every((label) => label.text.length > 0 && label.box.width > 18 && label.box.height > 8),
         JSON.stringify(projectLabels)
       )
+      const narrowChip = await t.pane(0).locator('[data-testid=status-chip]').innerText()
+      t.check('a smaller pane gives the status time to its project name', !narrowChip.includes('·'), narrowChip)
 
       await win.click('[data-testid=panel-git]')
       const gitScope = win.locator('[data-testid=git-scope]')
