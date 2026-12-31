@@ -31,13 +31,13 @@ async function invokeCatch(win, channel, ...args) {
   }
 }
 
-async function waitForFile(file, timeout = 10000) {
+async function waitForText(file, expected, timeout = 10000) {
   const end = Date.now() + timeout
   while (Date.now() < end) {
-    if (existsSync(file)) return true
+    if (existsSync(file) && readFileSync(file, 'utf8') === expected) return true
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
-  return existsSync(file)
+  return existsSync(file) && readFileSync(file, 'utf8') === expected
 }
 
 function read(file) {
@@ -126,6 +126,7 @@ export default async function twoProjects() {
       const step = win.locator('[data-testid=checkpoint-step]', { hasText: 'change inner shared file' }).first()
       await step.waitFor({ timeout: 8000 })
       await step.locator('[data-testid=checkpoint-rollback]').click()
+      await win.waitForSelector('[data-testid=checkpoint-confirm]:enabled', { timeout: 8000 })
       await win.locator('[data-testid=checkpoint-confirm]').first().click()
       await win.waitForSelector('[data-testid=checkpoint-result]', { timeout: 10000 })
 
@@ -143,12 +144,13 @@ export default async function twoProjects() {
       t.check('the pane reports the nested project', isolated.project === inner, String(isolated.project))
       t.check('the pane runs in a worktree', typeof isolated.cwd === 'string' && isolated.cwd !== inner && isolated.cwd.includes('worktrees'), String(isolated.cwd))
       t.check('the original repository stays on the branch both repositories share', git(['branch', '--show-current'], inner).trim() === 'shared-branch')
-      t.check('the worktree branch is Regatta's own', typeof isolated.branch === 'string' && isolated.branch.startsWith('regatta/fake-'), String(isolated.branch))
+      t.check("the worktree branch is Regatta's own", typeof isolated.branch === 'string' && isolated.branch.startsWith('regatta/fake-'), String(isolated.branch))
 
       const proofFile = join(isolated.cwd, 'setup-proof.txt')
-      t.check('the setup command finished', await waitForFile(proofFile), proofFile)
-      t.check('the nested project setup command ran', read(proofFile) === 'inner setup\n', read(proofFile))
-      t.check('the open project setup command did not run there', read(proofFile) !== 'open setup\n', read(proofFile))
+      t.check('the setup command finished', await waitForText(proofFile, 'inner setup\n'), proofFile)
+      const proof = read(proofFile)
+      t.check('the nested project setup command ran', proof === 'inner setup\n', proof)
+      t.check('the open project setup command did not run there', proof !== 'open setup\n', proof)
       t.check('the worktree has the nested project file', read(join(isolated.cwd, 'same.txt')) === 'inner one', read(join(isolated.cwd, 'same.txt')))
 
       const restarted = await invoke(win, 'session:restart', isolated.id)
@@ -191,8 +193,11 @@ export default async function twoProjects() {
       await win.click('[data-testid=panel-git]')
       const gitScope = win.locator('[data-testid=git-scope]')
       await gitScope.waitFor({ timeout: 5000 })
-      const gitText = await gitScope.innerText()
-      t.check('Git names the folder it acts on', gitText.includes('Project') && gitText.includes('outer'), gitText)
+      const projectText = await gitScope.innerText()
+      t.check('Git stays on the open project and names it', projectText.includes('Project') && projectText.includes('outer'), projectText)
+      await win.click('[data-testid=git-view-pane]')
+      const paneText = await gitScope.innerText()
+      t.check('the pane choice names the focused folder before touching it', paneText.includes('Pane') && paneText.includes('gone-project'), paneText)
     })
 
     await t.step('light, dark and magnified project controls stay readable', async () => {
@@ -220,6 +225,7 @@ export default async function twoProjects() {
       }, win.url())
 
       await invoke(win, 'prefs:set', { theme: 'paper' })
+      await win.click('[data-testid=panel-files]')
       await win.waitForTimeout(700)
       await t.shot('03-side-panel-light')
       const bg = await win.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--color-bg').trim())
