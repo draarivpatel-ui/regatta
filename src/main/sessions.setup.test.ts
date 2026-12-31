@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DetectedAgent } from '../shared/types'
-import { createWorktree } from './git'
+import { createWorktree, projectOf } from './git'
 
 interface FakePty {
   pid: number
@@ -106,6 +106,7 @@ function setupManager(repo: string, setupCommand: string | ((root: string) => st
     },
     quietAfterSec: () => quietAfterSec,
     createWorktree: (name, root) => createWorktree(root, name),
+    projectOf,
     projectSetup: (root) => (typeof setupCommand === 'function' ? setupCommand(root) : setupCommand),
     steps
   })
@@ -562,5 +563,16 @@ describe('a pane in a second project', () => {
     const back = await manager.restart(pane.id)
     expect(back.cwd).toBe(folder)
     expect(back.notice?.brief).toBe('the only copy')
+  })
+
+  it('counts a pane in a worktree of the open project as the open project, also after a restart', async () => {
+    const open = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const tree = await createWorktree(open, 'lane')
+    const { manager } = setupManager(open)
+    const pane = await manager.create({ agent: 'gemini', cols: 80, rows: 24, cwd: tree.path })
+    expect([pane.project, pane.cwd]).toEqual([open, tree.path])
+    const again = await manager.restart(pane.id)
+    expect([again.project, again.cwd]).toEqual([open, tree.path])
   })
 })

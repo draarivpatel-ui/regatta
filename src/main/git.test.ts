@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createWorktree, gitStatus, parsePorcelain, worktreesDir } from './git'
+import { createWorktree, gitStatus, parsePorcelain, projectOf, worktreesDir } from './git'
 import { emptyTrash, listTrash } from './heats/git-ops'
 
 const IDENTITY = ['-c', 'user.name=Regatta Test', '-c', 'user.email=test@regatta.local', '-c', 'commit.gpgsign=false']
@@ -319,5 +319,28 @@ describe('gitStatus runs no user programs', () => {
     // Positive control: plain git status enters the submodule and runs its filter.
     sh(['status', '--porcelain=v1'], repo)
     expect(existsSync(marker)).toBe(true)
+  }, 30000)
+})
+
+describe('projectOf', () => {
+  it('counts another name of the open project, a folder in it and its worktrees as that project', async () => {
+    const open = makeRepo()
+    mkdirSync(join(open, 'web'))
+    const link = join(temp('regatta-link-'), 'link')
+    symlinkSync(open, link)
+    const tree = await createWorktree(open, 'pane')
+    for (const folder of [open, link, join(open, 'web'), tree.path]) expect(await projectOf(folder, open)).toBe(open)
+  }, 30000)
+
+  it('keeps a repository inside it, a folder beside it and one without git as projects of their own', async () => {
+    const open = makeRepo()
+    for (const name of ['api', 'web']) mkdirSync(join(open, name))
+    const inner = join(open, 'inner')
+    sh(['init', '-q', inner], open)
+    const plain = temp('regatta-plain-')
+    expect(await projectOf(inner, open)).toBe(inner)
+    expect(await projectOf(join(open, 'api'), join(open, 'web'))).toBe(join(open, 'api'))
+    expect(await projectOf(plain, open)).toBe(plain)
+    expect(await projectOf(open, join(plain, 'gone'))).toBe(open)
   }, 30000)
 })

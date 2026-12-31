@@ -226,6 +226,8 @@ export interface SessionDeps {
   stepCeilingMs?: number
   /** Creates an isolated worktree for a new session. */
   createWorktree: (name: string, root: string) => Promise<WorktreeInfo>
+  /** The project a pane in `folder` belongs to, when `open` is the open one. The folder itself when absent. */
+  projectOf?: (folder: string, open: string) => Promise<string>
   /** The setup command typed for this project on this machine, or an empty string. */
   projectSetup?: (root: string) => string
   /** Sign-ins: the effective account for a new pane and the environment that selects it. */
@@ -308,6 +310,8 @@ export class SessionManager {
     // A pane with a folder of its own does not need the project, which may be gone.
     const root = restartPreparation?.root ?? (project ? resolve(project) : null) ?? explicit ?? this.deps.workspaceRoot()
     if ((opts.isolate || !explicit) && !isDirectory(root)) throw new Error(`The project folder ${root} is not there.`)
+    const belongsTo = explicit && !project ? await this.projectFor(explicit) : project ? resolve(project) : root
+    if (this.disposed) throw new Error('Regatta is quitting, so no new pane was started.')
     let cwd = explicit && !opts.isolate ? explicit : root
     let worktree: WorktreeInfo | null = null
     let preparation = restartPreparation
@@ -322,7 +326,7 @@ export class SessionManager {
       agent: agent.kind,
       title: opts.title || agent.short,
       cwd,
-      project: root,
+      project: belongsTo,
       command: agent.path,
       args: [],
       createdAt: Date.now(),
@@ -390,6 +394,14 @@ export class SessionManager {
     this.deps.emit('session:created', info)
     if (info.agent !== 'shell') this.deps.steps?.prepare?.(info.id, info.cwd)
     return info
+  }
+
+  private async projectFor(folder: string): Promise<string> {
+    try {
+      return (await this.deps.projectOf?.(folder, this.deps.workspaceRoot())) ?? folder
+    } catch {
+      return folder // the open project is not there
+    }
   }
 
   private async prepareAndLaunch(session: Session, agent: DetectedAgent): Promise<void> {

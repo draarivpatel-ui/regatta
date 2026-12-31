@@ -10,7 +10,7 @@ import { isCustomAgentKind } from '../shared/agents'
 import { detectAgents, oneAtATime } from './agents'
 import { cleanEnv, findOnPath, loadShellEnv, stripRepoRoutingFromProcess } from './env'
 import { listDir, readFile, writeFile } from './files'
-import { createWorktree, gitStatus, worktreesDir } from './git'
+import { createWorktree, gitStatus, projectOf, worktreesDir } from './git'
 import { detectChecks, runChecks } from './heats/checks'
 import { stopAllGroups } from './heats/procgroup'
 import { setGitOpsHooksSandbox } from './heats/git-ops'
@@ -324,6 +324,7 @@ else if (!isFirst) {
     emit,
     quietAfterSec: () => settings.prefs().quietAfterSec,
     createWorktree: (name, project) => createWorktree(project, name),
+    projectOf,
     projectSetup: (project) => {
       const command: unknown = settings.prefs().projectSetupCommands?.[project]
       return typeof command === 'string' ? command : ''
