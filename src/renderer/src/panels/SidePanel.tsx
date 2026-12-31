@@ -1,6 +1,6 @@
 // The panel docked to the left of the pane grid (Files, Find, Git, Thread, Flows, Device).
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { X } from 'lucide-react'
 import { useSessions } from '../store/sessions'
 import { useUi, type SidePanel as PanelId } from '../store/ui'
@@ -28,7 +28,6 @@ export function SidePanel({ panel }: { panel: PanelId }): React.JSX.Element {
   // Paths in the tree and search results are relative. Unsaved text lives in the Files store.
   const root = useSessions((s) => s.workspace?.root)
   const [gitScope, setGitScope] = useState<{ text: string; title: string } | null>(null)
-  useEffect(() => setGitScope(null), [panel])
   const scope =
     panel === 'git'
       ? gitScope
