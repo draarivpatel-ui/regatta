@@ -76,6 +76,17 @@ const CODEX_FORM_UNANSWERED = `  Submit with unanswered questions?
 
   Press enter to confirm or esc to go back`
 
+const CODEX_MODEL_MENU = `  Codex just got an upgrade. Introducing gpt-next-codex.
+
+  gpt-next-codex is recommended for better performance and reliability.
+
+  You can continue using gpt-current-codex if you prefer.
+
+› 1. Try new model
+  2. Use existing model
+
+  enter/esc confirm · ⌃c quit`
+
 const GEMINI_EDIT = `╭──────────────────────────────────────────────────────────────────────────────╮
 │  No changes detected.                                                        │
 ╰──────────────────────────────────────────────────────────────────────────────╯
@@ -368,6 +379,10 @@ describe('open dialogs', () => {
     expect(read('opencode', dockedOpenCode(200, folder))).toBe('waiting')
   })
 
+  it.each(['⌃c', '^c', 'ctrl+c'])('reads the first model menu of Codex with %s', (ctrl) => {
+    expect(read('codex', CODEX_MODEL_MENU.replace('⌃c', ctrl))).toBe('waiting')
+  })
+
   it.each([80, 100, 120])('reads an OpenCode permission without a sidebar at %s columns', (width) => {
     expect(read('opencode', opencodePermissionRows(width, false).join('\n'))).toBe('waiting')
   })
@@ -520,6 +535,8 @@ describe('answers about dialogs', () => {
     ['grok', ` ┃  Retry failed: the server is overloaded\n${GROK_INPUT}`],
     ['grok', ' ┃  A quoted line of an answer that still comes in\n Shift+Tab:mode  │  Ctrl+c:cancel      [unified]'],
     ['codex', 'Use tab to add notes | enter to submit answer'],
+    ['codex', 'The menu offered Try new model, and I kept the existing one.'],
+    ['codex', `${CODEX_MODEL_MENU}\n› Ask Codex to do anything\ngpt-current-codex · /src/app`],
     ['aider', '- Create new file? (Y)es/(N)o [Yes]: '],
     ['aider', 'Aider prints "Create new file? (Y)es/(N)o [Yes]: " and reads a line.'],
     // An answer that still comes in, without an input box below it.

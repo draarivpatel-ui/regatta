@@ -109,6 +109,17 @@ function codexForm(rows: string[]): boolean {
   return false
 }
 
+const CODEX_MODEL_MENU_KEYS = /^\s*enter\/esc confirm · (?:⌃|\^|ctrl\+)c quit\s*$/u
+const CODEX_TRY_NEW_MODEL = /^\s*(?:›\s*)?1\. Try new model\s*$/u
+const CODEX_USE_EXISTING_MODEL = /^\s*(?:›\s*)?2\. Use existing model\s*$/u
+
+/** The menu Codex shows before its first prompt when a newer model is out. */
+function codexModelMenu(rows: string[]): boolean {
+  if (!CODEX_MODEL_MENU_KEYS.test(rows[rows.length - 1] ?? '')) return false
+  const choices = rows.slice(0, -1)
+  return choices.some((row) => CODEX_TRY_NEW_MODEL.test(row)) && choices.some((row) => CODEX_USE_EXISTING_MODEL.test(row))
+}
+
 /** The choices of an OpenCode permission and its key hints, on one row or, in a narrow pane, on two. */
 const OPENCODE_PERMISSION =
   /^[\s\u2500-\u257f]*(?:(?:Allow once|Always allow|Reject|Confirm|Cancel)\s{2,})*(?:\S+ (?:fullscreen|minimize)\s+)?⇆ select\s+enter confirm\s*$/u
@@ -203,7 +214,7 @@ export function openDialog(agent: AgentKind, rows: string[]): Dialog | null {
   switch (agent) {
     case 'codex':
       if (CODEX_CONFIRM.test(last)) label = PERMISSION
-      else if (codexForm(rows)) label = QUESTION
+      else if (codexForm(rows) || codexModelMenu(rows)) label = QUESTION
       break
     case 'gemini':
       if (confirmation(rows)) label = PERMISSION
