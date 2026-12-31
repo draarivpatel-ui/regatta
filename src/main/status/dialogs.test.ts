@@ -127,6 +127,56 @@ const QWEN_LINE = `${QWEN_EDIT}
 const QWEN_LINE_CUT = '  1. Yes, allow once\n  ⠏ Waiting for user confirma…'
 
 // A screen that OpenCode 2.6.7 captured of itself (packages/cli-rs/parity/fixtures/E.13b/child-permission/prompted.json).
+// Grok 2.0.31, as it stood in a pane of 100 and of 44 columns.
+const GROK_EDIT = `    ◆ Create a.txt +1
+      1  hi
+  ◆ Running Write \`/src/app/a.txt\` 7.6s                                             8.0s ⇣1.26k [stop]
+ ┃
+ ┃  ›  Allow Edit to /src/app/a.txt?
+ ┃
+ ┃  2 (○) Yes, allow edits in app/ and memory for this session
+ ┃  3 (●) Yes
+ ┃  4 (○) No, reject (type to add feedback)
+ ┃    (○) Yes, and don't ask again for anything (always-approve mode)
+ ┃
+ 2/4:select  │  Tab:next option  │  Ctrl+c:cancel  │  Esc:scrollback                    [unified]`
+
+const GROK_EDIT_NARROW = `  ◆ Running Write \`…   3.0s ⇣1.26k [stop]
+ ┃
+ ┃  ›  Allow Edit to /src/…/a.txt?
+ ┃
+ ┃  2 (○) Yes, allow edits in app/ and
+ ┃        memory for this session
+ ┃  3 (●) Yes
+ ┃  4 (○) No, reject (type to add feedb
+ ┃    (○) Yes, and don't ask again for
+ ┃        anything (always-approve
+ ┃        mode)
+ 2/4:select  │  Tab:next option [unified]`
+
+const GROK_QUESTION = `  ◆ Waiting for answers: Which color do you like?…                             0.1s ⇣1.26k [stop]
+ ┃
+ ┃  Which color do you like?
+ ┃
+ ┃
+ ┃  1 (○) Red
+ ┃  2 (○) Blue
+ ┃  z (○) Type your answer here
+ ┃
+ ┃  ↑/↓ navigate · y copy                                                        Enter:submit
+ ┃
+ Tab:next answer  │  Esc:scrollback  │  Shift+x:dismiss                                 [unified]`
+
+const GROK_QUESTION_TYPED = GROK_QUESTION.replace('z (○) Type your answer here', 'z (●) ❯ green please').replace(
+  /Tab:next.*/,
+  'Enter:submit  │  Esc:back                                                              [unified]'
+)
+
+const GROK_INPUT = ` ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ ❯                                                                                            │
+ ╰─────────────────────────────────────────────────────────────────────────────────────── Test ─╯
+ Shift+Tab:mode  │  Ctrl+x:shortcuts                                                    [unified]`
+
 const OPENCODE_CAPTURED = `     Build · provider/model · 1.0s
 
   ┃
@@ -387,6 +437,11 @@ describe('open dialogs', () => {
     ['opencode', 'the reason being typed beside the line', `${OPENCODE_REASON_TYPED}\n  ┃`],
     ['opencode', 'a form beside the line', beside(OPENCODE_FORM)],
     ['opencode', 'a form with one field beside the line', beside(OPENCODE_FORM_SINGLE)],
+    ['grok', 'an edit', GROK_EDIT],
+    ['grok', 'an edit in a narrow pane', GROK_EDIT_NARROW],
+    ['grok', 'a question', GROK_QUESTION],
+    ['grok', 'a question while the keys are elsewhere', GROK_QUESTION.replace(/Tab:next.*/, 'Tab:question                   [unified]')],
+    ['grok', 'a question with an answer being typed', GROK_QUESTION_TYPED],
     ['aider', 'a new file', AIDER_CREATE],
     ['aider', 'a command', AIDER_SHELL],
     ['aider', 'a web page', AIDER_URL],
@@ -400,7 +455,7 @@ describe('open dialogs', () => {
 
   it.each(open)('%s does not wait when an answer shows: %s', (agent, _name, screen) => {
     // patterns.ts has always read these words as a question, wherever they stand.
-    if (/press enter to confirm/i.test(screen)) return
+    if (/press enter to confirm|allow edits/i.test(screen)) return
     for (const end of ['\n> ', '\nAll done.\n> ']) expect(read(agent, screen + end)).not.toBe('waiting')
   })
 })
@@ -425,6 +480,10 @@ describe('answers about dialogs', () => {
     ['opencode', `${OPENCODE_CAPTURED}\n  ┃`],
     ['opencode', `${OPENCODE_CAPTURED}\n  ┃\n  ┃\n  ┃`],
     ['opencode', `${OPENCODE_CAPTURED}\n${OPENCODE_INPUT}\n  /src/app:main      ctrl+p commands`],
+    // The input box of Grok stands below an answer that shows a question, and below an error, which has the same line beside it.
+    ['grok', `${GROK_QUESTION}\n${GROK_INPUT}`],
+    ['grok', ` ┃  Retry failed: the server is overloaded\n${GROK_INPUT}`],
+    ['grok', ' ┃  A quoted line of an answer that still comes in\n Shift+Tab:mode  │  Ctrl+c:cancel      [unified]'],
     ['codex', 'Use tab to add notes | enter to submit answer'],
     ['aider', '- Create new file? (Y)es/(N)o [Yes]: '],
     ['aider', 'Aider prints "Create new file? (Y)es/(N)o [Yes]: " and reads a line.'],
@@ -449,6 +508,9 @@ describe('one dialog after another', () => {
     ['opencode', OPENCODE_WIDE, OPENCODE_ALWAYS],
     ['opencode', OPENCODE_CAPTURED, OPENCODE_CAPTURED.replace('rg parser', 'rg lexer')],
     ['opencode', beside(OPENCODE_WIDE), beside(OPENCODE_FORM)],
+    ['grok', GROK_EDIT, GROK_EDIT.replaceAll('a.txt', 'b.txt')],
+    ['grok', GROK_EDIT_NARROW, GROK_EDIT_NARROW.replace('a.txt', 'b.txt')],
+    ['grok', GROK_EDIT, GROK_QUESTION],
     ['aider', AIDER_CREATE, `${AIDER_CREATE}y\nsrc/b.py\nCreate new file? (Y)es/(N)o [Yes]: `]
   ] as Array<[AgentKind, string, string]>)('%s: an answered one is over, the next one waits (%#)', (agent, first, second) => {
     const s = tracker(agent)

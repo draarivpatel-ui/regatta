@@ -11,6 +11,7 @@
 //   Qwen Code 0.32.0     the same file, and components/LoadingIndicator.tsx
 //   OpenCode 2.6.7       packages/tui/src/routes/session/permission.tsx and form.tsx
 //   Aider 0.86.2         aider/io.py, confirm_ask
+// Those of Grok 2.0.31 are from its screen.
 
 import type { AgentKind } from '../../shared/types'
 import { inputBoxOpen } from './input-box'
@@ -133,6 +134,24 @@ function openCodeDialog(rows: string[]): { label: string; rows: string[] } | nul
   return null
 }
 
+/** The key hints in the last row of Grok, below a question or its input box. */
+const GROK_HINTS = /^\s*(?:Tab|Enter|Esc|\d+\/\d+):\S/u
+/** Grok draws a question beside a line. An error has that line too, but the input box stands below it. */
+const GROK_EDGE = /^\s*┃/u
+const GROK_CHOICE = /^\s*┃.*\([○●]\) /u
+const GROK_REJECT = /^\s*┃\s+\d+ \([○●]\) No, reject\b/u
+
+/** The question right above the lowest row of Grok, or null. */
+function grokDialog(rows: string[]): { label: string; rows: string[] } | null {
+  if (!GROK_HINTS.test(rows[rows.length - 1]!)) return null
+  let i = rows.length - 1
+  while (i > 0 && GROK_EDGE.test(rows[i - 1]!)) i--
+  // Not the hints: they change with the place of the keys.
+  const asked = rows.slice(i, -1)
+  if (!asked.some((row) => GROK_CHOICE.test(row))) return null
+  return { label: asked.some((row) => GROK_REJECT.test(row)) ? PERMISSION : QUESTION, rows: asked }
+}
+
 /**
  * Aider asks on one line and reads the answer on the same one. It has no input box while an answer comes in,
  * so any other line can be the lowest one for a moment. Only its own questions count, from the start of the row.
@@ -197,6 +216,11 @@ export function openDialog(agent: AgentKind, rows: string[]): Dialog | null {
       if (open) ({ label, rows } = open)
       break
     }
+    case 'grok': {
+      const open = grokDialog(rows)
+      if (open) ({ label, rows } = open)
+      break
+    }
     case 'aider': {
       const asks = AIDER_ASKS.exec(last)
       if (asks) {
@@ -208,5 +232,5 @@ export function openDialog(agent: AgentKind, rows: string[]): Dialog | null {
   }
   if (label === null) return null
   const text = rows.join('\n')
-  return { label, text: text.slice(0, text.length - typed).replace(/[●›❯]/gu, ' ') }
+  return { label, text: text.slice(0, text.length - typed).replace(/[●○›❯]/gu, ' ') }
 }
