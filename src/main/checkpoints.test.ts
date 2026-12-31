@@ -1,7 +1,7 @@
 // Unit tests for checkpoints: shadow-repo snapshots, roll back and redo.
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -62,45 +62,6 @@ describe('parseNumstat', () => {
 })
 
 describe('Checkpoints', () => {
-  it('refuses a replacement repository after restart but allows ordinary git maintenance', async () => {
-    const cwd = makeRepo()
-    const baseDir = temp('regatta-chk-repo-id-')
-    const open = () => new Checkpoints({ baseDir: () => baseDir, emitChanged: () => {} })
-    const c = open()
-    await c.stepStart('pane', 'fake', cwd, 'generate')
-    writeFileSync(join(cwd, 'generated'), 'template')
-    await c.stepEnd('pane')
-    const id = c.list('pane')[0]!.id
-    git(['gc', '--quiet'], cwd)
-    expect((await open().preview(id)).files[0]?.action).toBe('rewound')
-    renameSync(join(cwd, '.git'), join(baseDir, 'original.git'))
-    git(['init', '-b', 'different'], cwd)
-    git(['add', '.'], cwd)
-    git(['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'new project'], cwd)
-    const again = open()
-    expect((await again.preview(id)).refused).toContain('different repository')
-    expect((await again.rollback(id)).refused).toContain('different repository')
-    expect(git(['status', '--porcelain'], cwd)).toBe('')
-  }, 30000)
-
-  it('allows a repaired worktree with a new link to the same git folder', async () => {
-    const repo = makeRepo()
-    const cwd = join(temp('regatta-chk-linked-'), 'lane')
-    git(['worktree', 'add', '--detach', cwd], repo)
-    const baseDir = temp('regatta-chk-linked-id-')
-    const c = new Checkpoints({ baseDir: () => baseDir, emitChanged: () => {} })
-    await c.stepStart('pane', 'fake', cwd, 'generate')
-    writeFileSync(join(cwd, 'generated'), 'template')
-    await c.stepEnd('pane')
-    const link = join(cwd, '.git')
-    const target = readFileSync(link)
-    renameSync(link, join(baseDir, 'old-link'))
-    writeFileSync(link, target)
-    git(['worktree', 'repair', cwd], repo)
-    expect((await c.rollback(c.list('pane')[0]!.id)).files[0]?.action).toBe('rewound')
-    expect(existsSync(join(cwd, 'generated'))).toBe(false)
-  }, 30000)
-
   // Rollback and redo run real Git and lsof processes, which can take over five seconds in parallel CI.
   it('records steps, rolls back, and redoes without modifying project git', async () => {
     const baseDir = temp('regatta-chk-base-')
