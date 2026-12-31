@@ -61,6 +61,20 @@ export default async function checkpointMixedShot() {
       mkdirSync(join(repo, 'basket'))
       writeFileSync(join(repo, 'basket', 'inner'), 'made')
       await t.waitForState(0, 'idle', 12000)
+
+      // The pane can turn idle while the end of the step is still being stored. Wait until the panel shows the
+      // stored end before changing files as the user.
+      await win.locator('[data-testid=pane] button[aria-label="Pane actions"]').first().click()
+      await win.locator('[data-testid=pane] button', { hasText: 'Checkpoints' }).first().click()
+      const savedStep = win.locator('[data-testid=checkpoint-step]', { hasText: 'make mixed files' })
+      await savedStep.waitFor({ timeout: 8000 })
+      await win.waitForFunction(
+        () => document.querySelector('[data-testid=checkpoint-step]')?.textContent?.includes('basket/inner') === true,
+        undefined,
+        { timeout: 8000 }
+      )
+      await win.keyboard.press('Escape')
+      await win.waitForSelector('[data-testid=checkpoints-panel]', { state: 'detached', timeout: 5000 })
     })
 
     await t.step('the user puts folders in the way and writes inside the basket', async () => {
