@@ -208,8 +208,8 @@ export default async function panesReturn() {
     writeFileSync(join(log, 'gone-codex'), '')
     t = await open('press')
     await t.step('press', async () => {
-      const kinds = ['no-folder claude', 'chat codex', 'no-folder my-agent', 'terminal shell', 'no-folder gemini']
-      t.check('a folder that is gone is said to be gone, and so is the rest of a worktree', await until(t, async () => (await shown(t)).join() === kinds.join()), (await shown(t)).join())
+      const kinds = ['no-folder claude', 'chat codex', 'no-folder my-agent', 'terminal shell', 'no-project gemini']
+      t.check('a folder that is gone is said to be gone, and a disconnected worktree is said to be disconnected', await until(t, async () => (await shown(t)).join() === kinds.join()), (await shown(t)).join())
       await returned(t, 0).locator('[data-testid=returned-start]').click()
       await t.win.waitForTimeout(300)
       t.check('looking again starts nothing', starts().length === calls && (await shown(t))[0] === kinds[0])
