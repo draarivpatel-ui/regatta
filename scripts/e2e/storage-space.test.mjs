@@ -16,6 +16,7 @@ function makeRepo() {
   const repo = mkdtempSync(join(tmpdir(), 'regatta-e2e-space-repo-'))
   git(['init', '-b', 'main'], repo)
   writeFileSync(join(repo, 'README.md'), '# storage space\n')
+  writeFileSync(join(repo, '.gitignore'), 'node_modules/\n.env\n')
   git(['add', '.'], repo)
   git(['-c', 'user.name=Regatta Test', '-c', 'user.email=test@regatta.local', '-c', 'commit.gpgsign=false', 'commit', '-m', 'first commit'], repo)
   return repo
@@ -53,6 +54,15 @@ export default async function storageSpace() {
   const unpublished = addWorktree(repo, worktreesHome, 'unpublished')
   git(['-c', 'user.name=Regatta Test', '-c', 'user.email=test@regatta.local', '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-m', 'only on this lane'], unpublished)
 
+  const modules = addWorktree(repo, worktreesHome, 'modules-old')
+  mkdirSync(join(modules, 'node_modules', 'pkg'), { recursive: true })
+  writeFileSync(join(modules, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1\n')
+  ageTree(modules, new Date(Date.now() - 40 * 24 * 60 * 60 * 1000))
+
+  const env = addWorktree(repo, worktreesHome, 'env-old')
+  writeFileSync(join(env, '.env'), 'REGATTA_TEST_VALUE=local\n')
+  ageTree(env, new Date(Date.now() - 40 * 24 * 60 * 60 * 1000))
+
   const t = await launch('storage-space', { env: { REGATTA_WORKTREES_DIR: worktreesHome } })
   const { win } = t
   let results = []
@@ -65,11 +75,11 @@ export default async function storageSpace() {
       await win.waitForSelector('[data-testid=settings-screen]', { timeout: 8000 })
       await win.click('[data-testid=settings-nav-storage]')
       await win.waitForSelector('[data-testid=storage-leftover]', { timeout: 20000 })
-      t.check('three leftovers are listed', (await win.locator('[data-testid=storage-leftover]').count()) === 3)
+      t.check('five leftovers are listed', (await win.locator('[data-testid=storage-leftover]').count()) === 5)
       await win.waitForFunction(
         () => {
           const rows = [...document.querySelectorAll('[data-testid=storage-leftover]')]
-          return rows.length === 3 && rows.every((row) => row.getAttribute('data-size-state') === 'measured')
+          return rows.length === 5 && rows.every((row) => row.getAttribute('data-size-state') === 'measured')
         },
         null,
         { timeout: 30000 }
@@ -77,19 +87,25 @@ export default async function storageSpace() {
       const mergedText = await text(rowFor('merged-old'))
       const dirtyText = await text(rowFor('dirty'))
       const unpublishedText = await text(rowFor('unpublished'))
+      const modulesText = await text(rowFor('modules-old'))
+      const envText = await text(rowFor('env-old'))
       t.check('the merged row says so and shows size and age', mergedText.includes('Merged or nothing new') && mergedText.includes('changed'), mergedText)
-      t.check('the dirty row says unsaved work skips age selection', dirtyText.includes('Has unsaved changes, so age selection skips it'), dirtyText)
-      t.check('the unpublished row says its commits skip age selection', unpublishedText.includes('Has commits nobody else has, so age selection skips it'), unpublishedText)
+      t.check('the dirty row uses the short unsaved words', dirtyText.includes('Has unsaved changes') && !dirtyText.includes('so age selection'), dirtyText)
+      t.check('the unpublished row uses the short commit words', unpublishedText.includes('Has commits nobody else has') && !unpublishedText.includes('so age selection'), unpublishedText)
+      t.check('the ignored node_modules row still reads as merged', modulesText.includes('Merged or nothing new'), modulesText)
+      t.check('the ignored env row has its own words', envText.includes('Has files git ignores (.env)') && !envText.includes('Has unsaved changes'), envText)
     })
 
     await t.step('age selection picks only the finished old lane and nothing moves by itself', async () => {
       await win.fill('[data-testid=storage-age-days]', '7')
       await win.click('[data-testid=storage-select-old]')
       t.check('the merged old lane is checked', await rowFor('merged-old').locator('input[type=checkbox]').isChecked())
+      t.check('the old lane with ignored node_modules is checked', await rowFor('modules-old').locator('input[type=checkbox]').isChecked())
       t.check('the dirty lane is not checked', !(await rowFor('dirty').locator('input[type=checkbox]').isChecked()))
       t.check('the unpublished lane is not checked', !(await rowFor('unpublished').locator('input[type=checkbox]').isChecked()))
+      t.check('the ignored env lane is not checked', !(await rowFor('env-old').locator('input[type=checkbox]').isChecked()))
       await win.waitForTimeout(800)
-      t.check('nothing moved away by age', existsSync(merged) && existsSync(dirty) && existsSync(unpublished))
+      t.check('nothing moved away by age', existsSync(merged) && existsSync(dirty) && existsSync(unpublished) && existsSync(modules) && existsSync(env))
       t.check('no trash entry appeared by itself', !existsSync(join(worktreesHome, '.regatta-trash')))
     })
 
@@ -99,7 +115,7 @@ export default async function storageSpace() {
       const confirmText = await text(win.locator('[data-testid=storage-confirm-panel]'))
       t.check('the confirmation is honest about the space', confirmText.includes('Moving to trash frees no space') && confirmText.includes('Emptying the trash later can free up to'), confirmText)
       await win.click('[data-testid=storage-cancel]')
-      t.check('the lanes stay when the confirmation is cancelled', existsSync(merged) && existsSync(dirty) && existsSync(unpublished))
+      t.check('the lanes stay when the confirmation is cancelled', existsSync(merged) && existsSync(dirty) && existsSync(unpublished) && existsSync(modules) && existsSync(env))
     })
 
     await t.step('captures the view in light and dark', async () => {

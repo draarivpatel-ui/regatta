@@ -404,7 +404,8 @@ describe('scanStorage worktree state', () => {
     expect(rowOf(report, 'unsaved').state).toBe('unsaved')
     expect(rowOf(report, 'unpublished').state).toBe('unpublished')
     expect(rowOf(report, 'both').state).toBe('unsaved-unpublished')
-    expect(rowOf(report, 'ignored').state).toBe('unsaved')
+    expect(rowOf(report, 'ignored').state).toBe('ignored')
+    expect(rowOf(report, 'ignored').ignoredFiles).toEqual(['notes.log'])
     // Moving to trash preserves those files and commits, so the rows may still be chosen by hand.
     expect(rowOf(report, 'unsaved').removable).toBe(true)
     expect(rowOf(report, 'unpublished').removable).toBe(true)
@@ -423,6 +424,102 @@ describe('scanStorage worktree state', () => {
 
     expect(rowOf(await scanStorage(deps({ worktreesDir })), 'with-modules').state).toBe('merged')
   }, 60000)
+
+  it('does not count ignored node_modules folders at any depth as work', async () => {
+    const repo = makeRepo('node_modules/\n')
+    const worktreesDir = temp('regatta-storage-state-any-modules-')
+    const root = addWorktree(repo, worktreesDir, 'proj', 'root-modules')
+    mkdirSync(join(root, 'node_modules', 'pkg'), { recursive: true })
+    writeFileSync(join(root, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1\n')
+    const nested = addWorktree(repo, worktreesDir, 'proj', 'nested-modules')
+    mkdirSync(join(nested, 'packages', 'app', 'node_modules', 'pkg'), { recursive: true })
+    writeFileSync(join(nested, 'packages', 'app', 'node_modules', 'pkg', 'index.js'), 'module.exports = 1\n')
+
+    const report = await scanStorage(deps({ worktreesDir }))
+    expect(rowOf(report, 'root-modules')).toMatchObject({ state: 'merged', ignoredFiles: [] })
+    expect(rowOf(report, 'nested-modules')).toMatchObject({ state: 'merged', ignoredFiles: [] })
+  }, 30000)
+
+  it('counts an untracked node_modules folder git does not ignore as unsaved work', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-state-unignored-modules-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'unignored-modules')
+    mkdirSync(join(lane, 'node_modules', 'pkg'), { recursive: true })
+    writeFileSync(join(lane, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1\n')
+
+    expect(rowOf(await scanStorage(deps({ worktreesDir })), 'unignored-modules')).toMatchObject({ state: 'unsaved', ignoredFiles: [] })
+  }, 30000)
+
+  it('does not treat a node_modules link as a derived folder', async () => {
+    const repo = makeRepo('node_modules/\n')
+    const worktreesDir = temp('regatta-storage-state-linked-modules-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'linked-modules')
+    const real = temp('regatta-storage-state-link-target-')
+    writeFileSync(join(real, 'pkg.js'), 'module.exports = 1\n')
+    symlinkSync(real, join(lane, 'node_modules'), 'dir')
+
+    expect(rowOf(await scanStorage(deps({ worktreesDir })), 'linked-modules')).toMatchObject({ state: 'ignored', ignoredFiles: ['node_modules'] })
+  }, 30000)
+
+  it('does not treat node_modules as derived when git tracks files in it', async () => {
+    const repo = makeRepo('node_modules/\n')
+    mkdirSync(join(repo, 'node_modules'), { recursive: true })
+    writeFileSync(join(repo, 'node_modules', 'keep.js'), 'tracked despite the ignore rule\n')
+    sh(['add', '-f', 'node_modules/keep.js'], repo)
+    sh([...IDENTITY, 'commit', '-m', 'track one modules file'], repo)
+    const worktreesDir = temp('regatta-storage-state-tracked-modules-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'tracked-modules')
+    mkdirSync(join(lane, 'node_modules', 'pkg'), { recursive: true })
+    writeFileSync(join(lane, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1\n')
+
+    const row = rowOf(await scanStorage(deps({ worktreesDir })), 'tracked-modules')
+    expect(row.state).toBe('ignored')
+    expect(row.ignoredFiles.length).toBeGreaterThan(0)
+  }, 30000)
+
+  it('names up to two other ignored entries without calling them unsaved work', async () => {
+    const repo = makeRepo('.env\ndist/\n*.log\n')
+    const worktreesDir = temp('regatta-storage-state-ignored-names-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'ignored-names')
+    writeFileSync(join(lane, '.env'), 'local only\n')
+    mkdirSync(join(lane, 'dist'))
+    writeFileSync(join(lane, 'dist', 'app.js'), 'built\n')
+    writeFileSync(join(lane, 'debug.log'), 'third ignored name\n')
+
+    const row = rowOf(await scanStorage(deps({ worktreesDir })), 'ignored-names')
+    expect(row.state).toBe('ignored')
+    expect(row.ignoredFiles).toEqual(['.env', 'dist'])
+  }, 30000)
+
+  it('keeps control characters exact in ignored names', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-state-control-name-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'control-name')
+    const name = 'control\nname.log'
+    writeFileSync(join(lane, name), 'ignored\n')
+
+    expect(rowOf(await scanStorage(deps({ worktreesDir })), 'control-name').ignoredFiles).toEqual([name])
+  }, 30000)
+
+  it('keeps ignored files as their own fact beside unsaved or unpublished work', async () => {
+    const repo = makeRepo('.env\n')
+    const worktreesDir = temp('regatta-storage-state-ignored-combinations-')
+    const unsaved = addWorktree(repo, worktreesDir, 'proj', 'ignored-unsaved')
+    writeFileSync(join(unsaved, '.env'), 'local only\n')
+    writeFileSync(join(unsaved, 'notes.txt'), 'not committed\n')
+    const unpublished = addWorktree(repo, worktreesDir, 'proj', 'ignored-unpublished')
+    writeFileSync(join(unpublished, '.env'), 'local only\n')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], unpublished)
+    const both = addWorktree(repo, worktreesDir, 'proj', 'ignored-both')
+    writeFileSync(join(both, '.env'), 'local only\n')
+    writeFileSync(join(both, 'notes.txt'), 'not committed either\n')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here too'], both)
+
+    const report = await scanStorage(deps({ worktreesDir }))
+    expect(rowOf(report, 'ignored-unsaved').state).toBe('unsaved-ignored')
+    expect(rowOf(report, 'ignored-unpublished').state).toBe('unpublished-ignored')
+    expect(rowOf(report, 'ignored-both').state).toBe('unsaved-unpublished-ignored')
+  }, 30000)
 
   it.each(['status', 'rev-list'])('counts an unknown state as in use when git cannot answer %s', async (breaking) => {
     const repo = makeRepo()

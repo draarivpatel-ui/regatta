@@ -137,12 +137,28 @@ describe('removalResult', () => {
 
 
 describe('worktreeStateLabel', () => {
-  it('uses plain words for every lane state', () => {
+  it('uses plain short words for every lane state', () => {
     expect(worktreeStateLabel('merged')).toBe('Merged or nothing new')
-    expect(worktreeStateLabel('unsaved')).toBe('Has unsaved changes, so age selection skips it')
-    expect(worktreeStateLabel('unpublished')).toBe('Has commits nobody else has, so age selection skips it')
-    expect(worktreeStateLabel('unsaved-unpublished')).toBe('Has unsaved changes and commits nobody else has, so age selection skips it')
+    expect(worktreeStateLabel('unsaved')).toBe('Has unsaved changes')
+    expect(worktreeStateLabel('unpublished')).toBe('Has commits nobody else has')
+    expect(worktreeStateLabel('unsaved-unpublished')).toBe('Has commits nobody else has and unsaved changes')
     expect(worktreeStateLabel('unknown')).toBe('State unknown, so it is kept')
+  })
+
+  it('names ignored files without calling them unsaved work', () => {
+    expect(worktreeStateLabel('ignored', ['.env'])).toBe('Has files git ignores (.env)')
+    expect(worktreeStateLabel('ignored', ['.env', 'dist'])).toBe('Has files git ignores (.env, dist)')
+    expect(worktreeStateLabel('ignored', ['.env', 'dist', 'debug.log'])).toBe('Has files git ignores (.env, dist)')
+  })
+
+  it('puts commits first, then unsaved changes, then ignored files', () => {
+    expect(worktreeStateLabel('unpublished-ignored', ['.env'])).toBe('Has commits nobody else has and files git ignores (.env)')
+    expect(worktreeStateLabel('unsaved-ignored', ['.env'])).toBe('Has unsaved changes and files git ignores (.env)')
+    expect(worktreeStateLabel('unsaved-unpublished-ignored', ['.env'])).toBe('Has commits nobody else has, unsaved changes, and files git ignores (.env)')
+  })
+
+  it('shows control characters as escapes in ignored names', () => {
+    expect(worktreeStateLabel('ignored', ['control\nname.log'])).toBe('Has files git ignores (control\\u000aname.log)')
   })
 })
 
@@ -157,6 +173,7 @@ describe('mergedOlderPaths', () => {
     changedAt: now - 40 * day,
     sizeState: 'measured',
     state: 'merged',
+    ignoredFiles: [],
     removable: true,
     reason: null,
     ...patch
@@ -169,6 +186,7 @@ describe('mergedOlderPaths', () => {
       row('/lanes/unsaved', { state: 'unsaved' }),
       row('/lanes/unpublished', { state: 'unpublished' }),
       row('/lanes/both', { state: 'unsaved-unpublished' }),
+      row('/lanes/ignored', { state: 'ignored', ignoredFiles: ['.env'] }),
       row('/lanes/unknown', { state: 'unknown', removable: false }),
       row('/lanes/locked', { removable: false }),
       row('/lanes/unmeasured', { changedAt: null, sizeState: 'measuring' })
