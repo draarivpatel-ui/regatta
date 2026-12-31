@@ -243,8 +243,8 @@ what the user chose after being shown it; that is the user's own action, like em
    remote-tracking branch counts) must contain its latest commit. In use also means an unfinished rebase or
    bisect of the branch in any worktree, HEAD of a bare repository, and another spelling in capitals, which on a
    Mac is the same ref (`branchInUse`). A branch with an upstream, or with a copy of the same name under a
-   remote, stays too. That is only what this repository knows: a shallow or single branch clone may have no trace
-   of a push. Every git command during preservation and branch deletion (`rev-parse`, `symbolic-ref`,
+   remote, stays too. That is only what this repository knows: a push under another name, or from a shallow or single
+   branch clone, may leave no trace. Every git command during preservation and branch deletion (`rev-parse`, `symbolic-ref`,
    `cat-file`, `hash-object`, `commit-tree`, and `update-ref` for both the keep ref and the branch delete)
    runs with `-c core.hooksPath=<an empty folder Regatta owns>` (refusing if that folder is not empty), so
    user hooks (`reference-transaction` and all others) never run during preservation or removal. A branch
@@ -340,8 +340,8 @@ process inventory is unchanged. A branch reflog entry written in the microsecond
 comparison and `update-ref` can still be lost with the branch. A `gitdir`, `commondir` or `config.worktree`
 change in the microseconds between the last snapshot and the git-folder delete has the same residual race.
 
-A branch that Empty trash deletes was not pushed as far as this repository knows. A shallow or single branch clone may not
-know. Work that your own agent does after a silence, or after a question answered with one key, can be missing from the
-history and then cannot be rolled back. An Enter typed while a setup command runs is left out: the text is kept for the
-agent, and the pane says to press Enter when the agent is ready. Programs that a setup command leaves running are stopped
+Empty trash can delete a branch that was pushed under another name, or from a shallow or single branch clone, because the
+repository has no trace of it. Its commits are kept. Work that your own agent does after a silence, or after a question answered with one key, can be missing from the
+history and then cannot be rolled back. An Enter at the end of what you type while a setup command runs is left out:
+the text is kept for the agent, and the pane says to press Enter when the agent is ready. Programs that a setup command leaves running are stopped
 when it ends, and a setup may take 10 minutes at most.
