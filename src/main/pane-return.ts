@@ -256,7 +256,7 @@ export class PaneReturn {
     // An unpinned one is only the grid growing with its panes, so it is no such choice.
     const current = this.deps.list.layout()
     const withPanes = read.filter(({ file }) => file.panes.length > 0)
-    const layout = withPanes.length === 1 && current?.pinned !== true ? withPanes[0]!.file.layout : null
+    const layout = withPanes.length === 1 && withPanes[0]!.file.layout?.pinned === true && current?.pinned !== true ? withPanes[0]!.file.layout : null
     for (const { file } of read) this.bringBack({ ...file, layout })
     this.trying = this.deps.list.list().some((slot) => !slot.live)
     this.unsaved = read.map(({ name }) => name)
