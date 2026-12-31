@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { CheckResult, CheckSpec } from '../shared/heats'
@@ -419,19 +419,16 @@ describe('SpotFixEngine.start refusals', () => {
     expect(message).toBe('This page is served by a pane in plain/inner-project, so a Spot fix would have to change that project.')
   })
 
-  it('refuses when the server process runs outside the project even though its pane belongs to it', async () => {
-    const otherProject = temp('regatta-spot-server-outside-')
-    let openProject = ''
-    const { engine, project, calls } = makeHarness({ servingPanes: async () => [{ ...servingPane(openProject), serverCwd: otherProject }] })
-    openProject = project
-    let message = ''
-    try {
-      await engine.start(request())
-    } catch (err) {
-      message = err instanceof Error ? err.message : String(err)
+  it('lets a server started outside git with the project as its directory start', async () => {
+    for (const serverHome of [homedir(), '/']) {
+      let openProject = ''
+      const { engine, project } = makeHarness({ servingPanes: async () => [{ ...servingPane(openProject), serverCwd: serverHome }] })
+      openProject = project
+      const started = await engine.start(request())
+      expect(started.status).toBe('running')
+      engine.stop(started.id)
+      await settle(engine, started.id)
     }
-    expect(message).toBe(`This page is served by a pane in ${otherProject.split('/').pop()}, so a Spot fix would have to change that project.`)
-    expect(calls).toHaveLength(0)
   })
 
   it('refuses a server in a repository nested inside the open project', async () => {

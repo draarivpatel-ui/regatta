@@ -98,7 +98,7 @@ export async function panesServingUrl(raw: string, sessions: SessionInfo[], prob
       const session = byPid.get(pid)
       if (session) {
         const serverCwd = probe.cwd ? await probe.cwd(first).catch(() => null) : null
-        found.set(session.id, serverCwd ? { ...session, serverCwd } : session)
+        found.set(`${session.id}:${first}`, serverCwd ? { ...session, serverCwd } : session)
         break
       }
       pid = parents.get(pid)

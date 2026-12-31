@@ -136,9 +136,11 @@ function projectKeys(paths: string[]): ProjectKey[] {
 /**
  * The project whose files a server in `serverCwd` shows. The deepest open project holding the folder wins,
  * but a git boundary inside it means the folder is a project of its own. Outside the open projects, git
- * decides whether the folder belongs to one of them or to a repository of its own.
+ * decides whether the folder belongs to one of them or to a repository of its own. A folder in no open
+ * project and no git repository says nothing about the page: a server can run from home, / or a tool
+ * folder while its arguments name the project it serves.
  */
-async function serverProject(serverCwd: string, openProjects: ProjectKey[]): Promise<ProjectKey> {
+async function serverProject(serverCwd: string, openProjects: ProjectKey[]): Promise<ProjectKey | null> {
   const holding = openProjects.filter((project) => within(project.path, serverCwd)).sort((a, b) => b.key.length - a.key.length)
   for (const project of holding) {
     if (canonical(await projectOf(serverCwd, project.path)) === project.key || !(await inWorkTree(serverCwd))) return project
@@ -146,6 +148,7 @@ async function serverProject(serverCwd: string, openProjects: ProjectKey[]): Pro
   for (const project of openProjects) {
     if (canonical(await projectOf(serverCwd, project.path)) === project.key) return project
   }
+  if (!(await inWorkTree(serverCwd))) return null
   const top = await repoTop(serverCwd)
   const key = canonical(top)
   const known = openProjects.find((project) => project.key === key)
@@ -371,9 +374,9 @@ export class SpotFixEngine {
     const openProjects = projectKeys([cwd, ...(this.deps.projects?.() ?? []), ...serving.map((pane) => pane.project ?? pane.cwd)])
     const wrong: { pane: ServingPane; owner: ProjectKey }[] = []
     for (const pane of serving) {
-      const owner = pane.serverCwd
-        ? await serverProject(pane.serverCwd, openProjects)
-        : openProjects.find((project) => project.key === canonical(pane.project ?? pane.cwd)) ?? { path: pane.project ?? pane.cwd, key: canonical(pane.project ?? pane.cwd) }
+      const paneProject = pane.project ?? pane.cwd
+      const paneOwner = openProjects.find((project) => project.key === canonical(paneProject)) ?? { path: paneProject, key: canonical(paneProject) }
+      const owner = pane.serverCwd ? (await serverProject(pane.serverCwd, openProjects)) ?? paneOwner : paneOwner
       if (owner.key !== canonical(cwd)) wrong.push({ pane, owner })
     }
     if (wrong.length > 0) {

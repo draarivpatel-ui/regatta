@@ -53,6 +53,27 @@ it('keeps the working folder of the listener process with the owning pane', asyn
   expect(found[0]?.serverCwd).toBe('/projects/other')
 })
 
+it('keeps each listener of one pane instead of letting the last one overwrite the rest', async () => {
+  const server = pane(100, '/projects/open')
+  const found = await panesServingUrl('http://127.0.0.1:5173/', [server], probe([431, 432], [[431, 100], [432, 100]], { 431: '/projects/one', 432: '/projects/two' }))
+  expect(found.map((x) => x.serverCwd)).toEqual(['/projects/one', '/projects/two'])
+})
+
+it('asks the system for listeners on the URL port', async () => {
+  const server = pane(100, '/projects/open')
+  let asked = 0
+  const portProbe: PortProbe = {
+    listeners: async (port) => {
+      asked = port
+      return [431]
+    },
+    parents: async () => new Map([[431, 100]])
+  }
+  const found = await panesServingUrl('http://127.0.0.1:5173/', [server], portProbe)
+  expect(asked).toBe(5173)
+  expect(found.map((x) => x.id)).toEqual([server.id])
+})
+
 it('returns no pane when the server is outside Regatta or detached from it', async () => {
   const open = pane(100, '/projects/open')
   expect(await panesServingUrl('http://127.0.0.1:5173/', [open], probe([431], [[431, 1]]))).toEqual([])
