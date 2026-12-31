@@ -611,7 +611,10 @@ function related(a: string, b: string): boolean {
   return isInside(a, b) || isInside(b, a)
 }
 
-/** A repository between two related folders is a hard boundary: a snapshot above it never holds its files. */
+/**
+ * Whether `inner` is in a repository of its own below `outer`. No roll back of `outer` writes there while that lasts. A snapshot
+ * of `outer` leaves its files out as well, except those it held before, or when git takes the `.git` for a broken one.
+ */
 function repositoryBetween(outer: string, inner: string): boolean {
   if (outer === inner || !isInside(outer, inner)) return false
   for (let at = inner; at !== outer;) {
@@ -1298,6 +1301,8 @@ interface Registration extends OpenStep {
   unanswered?: boolean
   /** The steps of other sessions it would share the folder with, or that would share it with them. */
   met: Set<Registration>
+  /** Repositories inside its folder in which another session had a step at the same time. */
+  apart?: Set<string>
 }
 
 /** A line in op.applied: a rollback is about to write this path or, with `refused`, did not write it after all. */
@@ -2953,7 +2958,7 @@ export class Checkpoints {
     const track = (reg: Registration): Registration => {
       if (!reg.root) return reg
       for (const other of this.regs) {
-        if (other.sessionId !== sessionId && related(other.root, reg.root) && !separateRepositories(other.root, reg.root)) this.overlap(other, reg)
+        if (other.sessionId !== sessionId && related(other.root, reg.root)) this.overlap(other, reg)
       }
       this.regs.add(reg)
       return reg
@@ -2998,17 +3003,31 @@ export class Checkpoints {
     return track(make(root, shadowDir, rootId))
   }
 
-  /** Two steps ran in related folders at the same time. Once both are known to be steps, nobody can tell whose changes are whose. */
+  /**
+   * Two steps ran in related folders at the same time. Once both are known to be steps, nobody can tell whose changes are whose.
+   * With a repository of its own between them that is so for the inner one only: the agent of the outer folder can write in
+   * there too, but the step of the outer folder has none of those files.
+   */
   private overlap(a: Registration, b: Registration): void {
     if (a.maybe || b.maybe) {
       a.met.add(b)
       b.met.add(a)
       return
     }
-    for (const reg of [a, b]) {
-      reg.shared = true
+    for (const [reg, other] of [[a, b], [b, a]] as const) {
       // One that ended while the other was not known to be a step yet.
       const step = this.allSteps.get(reg.id)
+      if (repositoryBetween(reg.root, other.root)) {
+        ;(reg.apart ??= new Set()).add(other.root)
+        if (!step || !this.holdsApart(reg, step.files)) {
+          if (step?.unsettled && reg.met.size === 0) {
+            delete step.unsettled
+            if (!this.saveSteps(step.shadowDir)) this.unsaved.add(step.id)
+          }
+          continue
+        }
+      }
+      reg.shared = true
       if (!step || step.shared) continue
       delete step.unsettled
       step.shared = true
@@ -3016,6 +3035,11 @@ export class Checkpoints {
       if (!this.saveSteps(step.shadowDir)) this.unsaved.add(step.id)
       this.deps.emitChanged(step.sessionId)
     }
+  }
+
+  /** Whether a step has files of a repository inside its folder after all, in which another agent worked meanwhile. */
+  private holdsApart(reg: Registration, files: StepFile[]): boolean {
+    return [...(reg.apart ?? [])].some((root) => files.some((f) => nameIn(root, reg.root, f.path) !== null))
   }
 
   /** It is known now whether this was a step. If so, it shared its folder all along. */
@@ -3538,7 +3562,7 @@ export class Checkpoints {
         ...(open.rootMade ? { rootMade: open.rootMade } : {}),
         ...leftOut
       }
-      if (open.shared) {
+      if (open.shared || this.holdsApart(open, files)) {
         step.shared = true
         step.blockedReason = SHARED_REASON
       } else if (open.met.size > 0) step.unsettled = true
