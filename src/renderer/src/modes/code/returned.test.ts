@@ -33,7 +33,10 @@ describe('what a pane from before a restart says', () => {
   })
 
   it('says why a start failed, and can be pressed again', () => {
-    expect(text('chat', { error: 'no terminal left' })).toMatchObject({ line: 'no terminal left', button: 'Continue chat' })
+    const retry = text('chat', { error: 'no terminal left' })
+    expect(retry.button).toBe('Continue chat')
+    expect(retry.line).toContain('timed task')
+    expect(retry.line).toContain('no terminal left')
   })
 })
 
