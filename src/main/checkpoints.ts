@@ -221,6 +221,7 @@ interface OpenStep {
   /** Device and inode of the workspace folder when the step registered, and when it was made. */
   rootId: string
   rootMade?: number
+  repositoryId?: string
   /** Set when a snapshot failed, took too long, or missed a turn boundary. Rollback is unsafe. */
   unprotected: string | null
   /** The turn is over: its end is being recorded, or the next step has begun. */
@@ -266,6 +267,7 @@ interface StoredStep extends CheckpointStep {
   noticeOnly?: boolean
   /** When that folder was made. With the inode it says that this is the folder, whatever number its disk has now. */
   rootMade?: number
+  repositoryId?: string
 }
 
 class ShadowQueue {
@@ -1088,6 +1090,38 @@ const MAX_IGNORED_ONLY_RECORDS = 5
 /** A file that is being hashed was written to by someone else: a real conflict, not a failure. */
 class ChangedWhileReading extends Error {}
 
+// A linked worktree points to its own git directory. Repair may rewrite the pointer.
+// The directory survives that, a move and git gc. An older step or an unreadable
+// directory gives us no evidence of a change, so the usual folder checks still apply.
+function repositoryIdOf(root: string): string | undefined {
+  try {
+    let dir = root
+    while (dir) {
+      const dot = join(dir, '.git')
+      let st = lstatSync(dot, { bigint: true, throwIfNoEntry: false })
+      if (!st) {
+        if (dirname(dir) === dir) return undefined
+        dir = dirname(dir)
+        continue
+      }
+      if (st.isFile() && st.size < 8192) {
+        const target = /^gitdir: (.+)$/.exec(readFileSync(dot, 'utf8').trimEnd())?.[1]
+        if (!target) return undefined
+        st = statSync(resolve(dir, target), { bigint: true })
+      }
+      return st.isDirectory() ? `${st.ino}:${st.birthtimeNs}` : undefined
+    }
+  } catch {
+    return undefined
+  }
+  return undefined
+}
+
+function differentRepository(root: string, recorded?: string): boolean {
+  const now = recorded && repositoryIdOf(root)
+  return !!now && now !== recorded
+}
+
 function rootIdOf(root: string): string {
   const st = statSync(root)
   return `${st.dev}:${st.ino}`
@@ -1182,6 +1216,7 @@ interface Ctx {
   base: string
   /** Expected device and inode of the workspace folder, when known. */
   rootId?: string
+  repositoryId?: string
 }
 
 interface PlanItem {
@@ -2656,6 +2691,7 @@ export class Checkpoints {
     if (failed !== undefined) step.failed = failed
     if (unprotected !== undefined) step.unprotected = unprotected
     if (typeof r['rootId'] === 'string' && /^\d+:\d+$/.test(r['rootId'])) step.rootId = r['rootId']
+    if (typeof r['repositoryId'] === 'string' && /^\d+:\d+$/.test(r['repositoryId'])) step.repositoryId = r['repositoryId']
     if (typeof r['rootMade'] === 'number' && r['rootMade'] > 0) step.rootMade = r['rootMade']
     if (typeof r['blockedReason'] === 'string') step.blockedReason = r['blockedReason']
     else if (step.shared) step.blockedReason = SHARED_REASON
@@ -2919,6 +2955,7 @@ export class Checkpoints {
       skipped: [],
       rootId,
       ...(made ? { rootMade: made } : {}),
+      repositoryId: rootId ? repositoryIdOf(root) : undefined,
       unprotected: refusal ? refusal.message : null,
       refusal,
       maybe,
@@ -3041,10 +3078,10 @@ export class Checkpoints {
   }
 
   private noteOpen(reg: Registration): void {
-    const { id, sessionId, agent, label, startedAt, start, root, rootId, rootMade } = reg
+    const { id, sessionId, agent, label, startedAt, start, root, rootId, rootMade, repositoryId } = reg
     const owner = ownStart ??= processStart(process.pid)
     try {
-      writeShared(this.openNote(reg.shadowDir, id), JSON.stringify({ pid: process.pid, owner, id, sessionId, agent, label, startedAt, start, cwd: root, rootId, rootMade }))
+      writeShared(this.openNote(reg.shadowDir, id), JSON.stringify({ pid: process.pid, owner, id, sessionId, agent, label, startedAt, start, cwd: root, rootId, rootMade, repositoryId }))
       this.noted.add(id)
     } catch (err) {
       this.log(`Could not note that a step is open in ${reg.shadowDir}`, err)
@@ -3119,6 +3156,7 @@ export class Checkpoints {
       cwd: open.root,
       shadowDir: open.shadowDir,
       rootId: open.rootId,
+      repositoryId: open.repositoryId,
       ...(open.rootMade ? { rootMade: open.rootMade } : {}),
       blockedReason:
         kind === 'failed'
@@ -3511,6 +3549,7 @@ export class Checkpoints {
         cwd: open.root,
         shadowDir: open.shadowDir,
         rootId: open.rootId,
+        repositoryId: open.repositoryId,
         ...(open.rootMade ? { rootMade: open.rootMade } : {}),
         ...leftOut
       }
@@ -3822,6 +3861,7 @@ export class Checkpoints {
         // A disk error is not a conflict: it makes the operation partial, and Retry can finish it.
         throw new Error(`the project folder cannot be read (${errCode(err) ?? errText(err)})`)
       }
+      if (differentRepository(ctx.root, ctx.repositoryId)) return 'The folder now belongs to a different repository.'
       if (!same) return 'not touched: the project folder is not the one this step was recorded in'
     }
     const g = this.gate(ctx.root, ctx.base, rel)
@@ -4011,7 +4051,7 @@ export class Checkpoints {
       const folder = this.gate(ctx.root, ctx.base, dir)
       if (
         !folder.ok || !folder.st?.isDirectory() || folder.st.dev !== before.dev || folder.st.ino !== before.ino ||
-        rootIdOf(ctx.root) !== ctx.rootId || attributeProblem(folder.abs, false)
+        rootIdOf(ctx.root) !== ctx.rootId || differentRepository(ctx.root, ctx.repositoryId) || attributeProblem(folder.abs, false)
       ) {
         throw new Error(`the folder ${dir} changed`)
       }
@@ -4202,7 +4242,7 @@ export class Checkpoints {
     try {
       const root = realpathSync(step.cwd)
       const base = this.realBase()
-      if (!step.rootId || root !== step.cwd || !sameRoot(step, root)) return
+      if (!step.rootId || root !== step.cwd || !sameRoot(step, root) || differentRepository(root, step.repositoryId)) return
       for (const dir of new Set(paths.map((path) => path.slice(0, path.lastIndexOf('/') + 1)))) {
         if (dir) {
           const folder = this.gate(root, base, dir.slice(0, -1))
@@ -4353,6 +4393,7 @@ export class Checkpoints {
       folder = onDisk(root)
       base = this.realBase()
       rootId = sameRoot(step, root)
+      if (differentRepository(root, step.repositoryId)) return refuse('Nothing was changed. This folder now belongs to a different repository.')
       if (root !== step.cwd || !rootId) {
         return refuse('Nothing was changed: the project folder is not the one this step was recorded in (it was moved, replaced or is now a link).')
       }
@@ -4365,6 +4406,7 @@ export class Checkpoints {
 
     const ctx = this.ctxFor(root, step.shadowDir, base)
     ctx.rootId = rootId
+    ctx.repositoryId = step.repositoryId
     const fromSha = dir === 'rollback' ? step.end : step.start
     const toSha = dir === 'rollback' ? step.start : step.end
     const outcome = new Map<string, RollbackFile>()
