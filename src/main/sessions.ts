@@ -63,6 +63,17 @@ function isOfAnotherTurn(event: string, payload: Record<string, unknown>, prompt
   return Boolean(payload['agent_id'] || (promptId && payload['prompt_id'] && payload['prompt_id'] !== promptId))
 }
 
+/**
+ * Codex reports the turns of its own helpers like those of the person: a helper agent has no messages and no client, and
+ * the one that thinks of a title for a task gets the prompt behind these words.
+ */
+function isOfCodexHelper(payload: Record<string, unknown>, lastPrompt: string): boolean {
+  const messages = payload['input-messages']
+  if (!Array.isArray(messages)) return false
+  if (messages.length === 0) return !payload['client']
+  return messages.length === 1 && lastPrompt !== '' && String(messages[0]).endsWith(`User prompt:\n${lastPrompt}`)
+}
+
 /** Extra control for input that must not reach the pane after it was cancelled. */
 export interface WriteControl {
   /** Checked again after time in the queue, so cancelled input never reaches the pane. */
@@ -1112,6 +1123,7 @@ export class SessionManager {
       if (typeof transcript === 'string' && transcript) s.info.transcriptPath = transcript
     }
     const fields = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>
+    if (event === 'notify' && isOfCodexHelper(fields, s.lastPrompt)) return
     if (isOfAnotherTurn(event, fields, s.promptId)) {
       if (!fields['agent_id'] && s.stepPrompts?.has(fields['prompt_id'])) s.missedEnd = true
       return

@@ -1514,3 +1514,56 @@ describe('the question Claude Code asks before its hooks run', () => {
     expect(calls).toEqual(['start', 'end', 'start'])
   })
 })
+
+describe('the end of a turn of Codex (as 0.180.0 reports and paints it)', () => {
+  const BUSY = '\x1b[2J\x1b[H• Working (2s • esc to interrupt)\r\n\r\n› Ask Codex to do anything\r\n'
+  const DONE = '\x1b[2J\x1b[H• Wrote a.txt.\r\n\r\n› Ask Codex to do anything\r\n'
+  const end = (messages: string[], client: object = { client: 'codex-tui' }) => ({ type: 'agent-turn-complete', ...client, 'input-messages': messages })
+
+  async function atWork() {
+    const made = setup(agent('codex', 'notify'), () => {})
+    const { id } = await made.manager.create({ agent: 'codex', cols: 80, rows: 24 })
+    const pty = ptys[0]!
+    made.manager.write(id, 'write a.txt\r')
+    await flush()
+    pty.data(BUSY)
+    await vi.waitUntil(() => made.manager.get(id)!.status.reason.startsWith('busy'))
+    return { ...made, id, pty, state: () => made.manager.get(id)!.status.state }
+  }
+
+  it.each([
+    ['the one that thinks of a title', end(['Generate a concise, single-line task title.\n\nUser prompt:\nwrite a.txt'])],
+    ['a helper agent', end([], {})]
+  ])('is not the end of %s', async (_, payload) => {
+    const { manager, calls, id, state } = await atWork()
+    manager.onHook(id, 'notify', payload)
+    await flush()
+    expect([state(), calls]).toEqual(['working', ['start']])
+    manager.onHook(id, 'notify', end(['write a.txt']))
+    await flush()
+    expect([state(), calls]).toEqual(['idle', ['start', 'end']])
+  })
+
+  it('stays the end while the screen is painted for the last time, so what the person changes then is in no step', async () => {
+    const { manager, calls, id, pty, state } = await atWork()
+    manager.onHook(id, 'notify', end(['write a.txt']))
+    pty.data(BUSY)
+    await new Promise((r) => setTimeout(r, 200)) // the screen is read with the old line on it
+    pty.data(DONE)
+    await new Promise((r) => setTimeout(r, 200))
+    expect([state(), calls]).toEqual(['idle', ['start', 'end']])
+  })
+
+  it('is over when Codex goes on with a prompt that waited, or with the next one', async () => {
+    const { manager, calls, id, pty, state } = await atWork()
+    manager.onHook(id, 'notify', end(['write a.txt']))
+    await new Promise((r) => setTimeout(r, 600))
+    pty.data(BUSY)
+    await vi.waitUntil(() => state() === 'working')
+    expect(calls).toEqual(['start', 'end', 'start'])
+    manager.onHook(id, 'notify', end(['write a.txt', 'the one that waited']))
+    manager.write(id, 'next\r')
+    await vi.waitUntil(() => state() === 'working')
+    expect(calls).toEqual(['start', 'end', 'start', 'end', 'start'])
+  })
+})

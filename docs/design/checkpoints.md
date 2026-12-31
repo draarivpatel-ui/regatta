@@ -234,6 +234,8 @@ in one step, including edits made between them.
   `Stop`. The step then stays open and the pane stays at work until a `Stop` without them, or until
   the next prompt of the person. A command in the background keeps no step open: it may never end.
 - Other agents: start when the user presses Enter in the pane or answers a question, end when the status leaves `working`.
+  Codex reports the end of each turn. The turns of its own helpers (one thinks of a title for the task) are left out, and what
+  it still paints right after the end opens no new step.
 - A key without Enter can be the whole answer to a question of the agent ("1", "y", Escape, Shift+Tab, a click in OpenCode). While
   the pane is waiting it starts a step like Enter and waits for the snapshot in the same way: Regatta passes it on once, also when the
   snapshot fails or takes too long, and the step is then not protected. Keys that only move about (arrows, Backspace) and what the

@@ -30,6 +30,8 @@ export interface TrackerOptions {
 const FINAL: SessionState[] = ['done', 'failed']
 /** What a program prints this soon after a key can be its echo, or it draws itself again. It can also be work. */
 const ECHO_MS = 1000
+/** Codex reports the end of a turn before it paints it. A sign of work on the screen this soon after is the old one. */
+const LAST_PAINT_MS = 500
 
 /**
  * Claude Code runs its helper agents in the background: it ends the turn, they go on, and it starts again by itself when one
@@ -45,6 +47,8 @@ export class StatusTracker {
   private lastOutputAt = 0
   private lastSubmitAt = 0
   private lastHookAt = 0
+  /** When Codex last reported the end of a turn. */
+  private turnEndedAt = -Infinity
   /** When the last input without Enter came, or another size. */
   private touchedAt = -Infinity
   /** It is "working", but all it did since then was to answer keys. */
@@ -195,6 +199,7 @@ export class StatusTracker {
     const authority = this.hookAuthority(t)
     if (!authority) {
       const working = matchWorking(bottom)
+      if (working && t - this.turnEndedAt < LAST_PAINT_MS) return null
       if (working) return this.set('working', working.label, 'output')
     }
 
@@ -218,6 +223,7 @@ export class StatusTracker {
     }
     this.touchedAt = -Infinity
     this.lastSubmitAt = this.now()
+    this.turnEndedAt = -Infinity
     const s = this.status.state
     if (s === 'waiting') {
       if (this.liveDialog !== null) this.answeredDialog = this.liveDialog
@@ -288,6 +294,9 @@ export class StatusTracker {
         return this.set('idle', 'session ended', 'hook')
       case 'notify':
         if (/approval|permission/i.test(type)) return this.set('waiting', 'needs approval', 'hook')
+        // What it prints from now on is no answer to the prompt before.
+        this.turnEndedAt = this.now()
+        this.lastSubmitAt = 0
         return this.set('idle', 'turn finished', 'hook')
       default:
         return null
