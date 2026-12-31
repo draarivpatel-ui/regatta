@@ -1278,6 +1278,44 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
     expect(sh(['rev-parse', `refs/heads/${branch}`], repo).trim()).toBe(tip)
   })
 
+  it.each(['rebase', 'bisect', 'bare HEAD', 'other capitals', 'renamed to other capitals'] as const)('keeps a branch at its recorded commit that a person uses: %s', async (use) => {
+    const { repo, worktreesDir, path, branch, record } = await makeLane('recorded-used')
+    writeFileSync(join(path, 'work.txt'), 'lane work\n')
+    sh(['add', 'work.txt'], path)
+    sh([...IDENTITY, 'commit', '-q', '-m', 'lane work'], path)
+    const tip = sh(['rev-parse', 'HEAD'], path).trim()
+    record.expectedBranchTip = tip
+    expect((await trashOwnedWorktree(record)).status).toBe('trashed')
+    const other = branch.replace('used', 'USED')
+    const mine = join(temp('regatta-trash-mine-'), 'mine')
+    const folds = existsSync(join(repo, '.GIT'))
+    if (use === 'bare HEAD') {
+      sh(['checkout', '-q', '--detach'], repo)
+      sh(['config', 'core.bare', 'true'], repo)
+      sh(['symbolic-ref', 'HEAD', `refs/heads/${branch}`], repo)
+    } else if (use === 'renamed to other capitals') {
+      if (!folds) return
+      sh(['branch', '-M', branch, other], repo)
+    } else if (use === 'other capitals') {
+      if (!folds) return
+      sh(['worktree', 'add', '-q', '-f', mine, other], repo)
+    } else {
+      sh(['worktree', 'add', '-q', '--detach', mine, 'main'], repo)
+      sh(['checkout', '-q', '--ignore-other-worktrees', branch], mine)
+      if (use === 'bisect') {
+        sh(['bisect', 'start', branch, 'main'], mine)
+        sh(['checkout', '-q', '--detach'], mine)
+      } else {
+        // The rebase stops at a command that fails, as it does at a conflict.
+        expect(() => sh([...IDENTITY, 'rebase', '-q', '--force-rebase', '--exec', 'false', 'main'], mine)).toThrow()
+      }
+    }
+
+    const { outcomes } = await emptyTrash(worktreesDir)
+    expect(outcomes[0]).toMatchObject({ status: 'deleted', branchDeleted: false })
+    expect(sh(['rev-parse', `refs/heads/${use === 'renamed to other capitals' ? other : branch}`], repo).trim()).toBe(tip)
+  })
+
   it('keeps a branch at its recorded commit when its upstream is set', async () => {
     const { repo, worktreesDir, path, branch, record } = await makeLane('recorded-upstream')
     writeFileSync(join(path, 'work.txt'), 'lane work\n')
