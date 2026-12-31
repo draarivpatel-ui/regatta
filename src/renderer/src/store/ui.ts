@@ -69,7 +69,7 @@ export const useUi = create<UiState>((set) => ({
   toggleMaximize: (id) => set((s) => ({ maximizedId: s.maximizedId === id ? null : id })),
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
   setSidebarTab: (sidebarTab) => set({ sidebarTab, sidebarOpen: true, sidebarTabChosen: true }),
-  restoreSidebarTab: (sidebarTab) => set((s) => (s.sidebarTabChosen ? {} : { sidebarTab, sidebarOpen: true })),
+  restoreSidebarTab: (sidebarTab) => set((s) => (s.sidebarTabChosen ? {} : { sidebarTab })),
   toggleSidePanel: (panel) => set((s) => ({ sidePanel: s.sidePanel === panel ? null : panel })),
   openOverlay: (overlay) => set({ overlay }),
   setDensity: (density) => set({ density }),
