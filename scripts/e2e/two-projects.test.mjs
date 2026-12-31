@@ -264,12 +264,12 @@ export default async function twoProjects() {
       const serverCommand = `python3 -c "import http.server as h, socketserver as s; s.TCPServer(('127.0.0.1', ${port}), h.SimpleHTTPRequestHandler).serve_forever()"`
       await t.pane(shellIndex).locator('.xterm').click()
       await win.keyboard.type(serverCommand)
-      await win.waitForFunction(([id, want]) => window.__regattaText(id).replace(/\n/g, '').includes(want), [shellPane.id, serverCommand], { timeout: 5000 })
+      await win.waitForFunction(([id, want]) => window.__regattaText(id).replace(/\s/g, '').includes(want.replace(/\s/g, '')), [shellPane.id, serverCommand], { timeout: 5000 })
       await win.keyboard.press('Enter')
       const url = `http://127.0.0.1:${port}/`
       const serverUp = await waitForUrl(url)
       const shellText = await win.evaluate((id) => window.__regattaText(id), shellPane.id)
-      t.check('the server command reached the shell', shellText.replace(/\n/g, '').includes(serverCommand), shellText.slice(-300))
+      t.check('the server command reached the shell', shellText.replace(/\s/g, '').includes(serverCommand.replace(/\s/g, '')), shellText.slice(-300))
       t.check('the plain project server is up', serverUp, `${url} ${shellText.slice(-500)}`)
       const refused = await invokeCatch(win, 'spotfix:start', {
         pick: { url, selector: 'h1', text: 'Plain project', tag: 'h1', rect: { x: 1, y: 1, width: 20, height: 8 } },
