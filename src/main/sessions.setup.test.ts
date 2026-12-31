@@ -195,6 +195,28 @@ describe('preparing an isolated pane', () => {
     await waitFor(() => ptys[0]!.write.mock.calls.some(([data]) => data === 'fix the tests'))
   })
 
+  it('leaves out an Enter at the end of what was typed, and says that the text is not sent', async () => {
+    const repo = makeRepo()
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
+    const { manager, states, steps } = setupManager(repo, 'sleep 1')
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, isolate: true })
+    for (const data of ['fix the\rtests', '\r', '\r']) manager.write(info.id, data)
+    await waitFor(() => (ptys[0]?.write.mock.calls.length ?? 0) > 0)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+
+    // The line break in the middle stays, behind a snapshot: an agent that reads lines starts on it.
+    expect(steps.start).toHaveBeenCalledTimes(1)
+    // Nothing counts as sent, neither for the pane nor for its unsent text.
+    expect(ptys[0]!.write.mock.calls.map(([data]) => data)).toEqual(['fix the\rtests'])
+    expect(states()).not.toContain('working')
+    expect(manager.get(info.id)).toMatchObject({ draft: true, notice: { text: expect.stringContaining('not sent') } })
+
+    manager.write(info.id, '\r')
+    await waitFor(() => ptys[0]!.write.mock.calls.length === 2)
+    expect(manager.get(info.id)!.notice).toBeUndefined()
+    expect(manager.get(info.id)!.status.state).toBe('working')
+  })
+
   it('keeps what was typed when the setup fails and the pane is restarted', async () => {
     const repo = makeRepo()
     vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp('regatta-pane-worktrees-'), 'worktrees'))
