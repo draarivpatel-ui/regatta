@@ -101,7 +101,7 @@ export default async function checkpointMixedShot() {
         text.includes('Move them away and put a and c back, then use Retry'),
         text.replace(/\n/g, ' | ')
       )
-      t.check('the retry control is there', (await win.locator('[data-testid=checkpoint-retry]').count()) === 1)
+      t.check('the retry control is there', (await win.locator('[data-testid=checkpoint-result] [data-testid=checkpoint-retry]').count()) === 1)
     })
 
     await t.step('pictures in light and dark', async () => {
