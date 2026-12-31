@@ -683,7 +683,15 @@ describe('background size measurement', () => {
     mkdirSync(chats, { recursive: true })
     const firstFile = join(chats, 'f000000')
     writeFileSync(firstFile, 'x')
-    for (let index = 1; index < 200_000; index++) linkSync(firstFile, join(chats, `f${String(index).padStart(6, '0')}`))
+    for (let index = 1; index < 200_000; index++) {
+      const target = join(chats, `f${String(index).padStart(6, '0')}`)
+      if (index % 50_000 === 0) {
+        writeFileSync(target, 'x')
+      } else {
+        const source = join(chats, `f${String(Math.floor(index / 50_000) * 50_000).padStart(6, '0')}`)
+        linkSync(source, target)
+      }
+    }
     const worktreesDir = temp('regatta-storage-huge-wt-')
     const checkpointsDir = temp('regatta-storage-huge-cp-')
     const d = deps({ dataDir, worktreesDir, checkpointsDir })
