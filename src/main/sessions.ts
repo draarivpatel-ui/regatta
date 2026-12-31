@@ -63,15 +63,21 @@ function isOfAnotherTurn(event: string, payload: Record<string, unknown>, prompt
   return Boolean(payload['agent_id'] || (promptId && payload['prompt_id'] && payload['prompt_id'] !== promptId))
 }
 
+/** How Codex asks for the title of a task (tui/src/app/thread_title.rs of 0.180.0). The person's prompt follows. */
+const CODEX_TITLE = /^Generate a concise, single-line task title\b.*\n\nUser prompt:\n/
+
 /**
  * Codex reports the turns of its own helpers like those of the person: a helper agent has no messages and no client, and
- * the one that thinks of a title for a task gets the prompt behind these words.
+ * the one that thinks of a title gets the prompt behind words of its own. The words come first here, because Regatta only
+ * knows a prompt from the keys, which is not always what Codex got. The prompt is for versions with other words.
  */
 function isOfCodexHelper(payload: Record<string, unknown>, lastPrompt: string): boolean {
   const messages = payload['input-messages']
   if (!Array.isArray(messages)) return false
   if (messages.length === 0) return !payload['client']
-  return messages.length === 1 && lastPrompt !== '' && String(messages[0]).endsWith(`User prompt:\n${lastPrompt}`)
+  if (messages.length > 1) return false
+  const message = String(messages[0])
+  return CODEX_TITLE.test(message) || (lastPrompt !== '' && message.endsWith(`User prompt:\n${lastPrompt}`))
 }
 
 /** Extra control for input that must not reach the pane after it was cancelled. */
@@ -1165,7 +1171,11 @@ export class SessionManager {
     }
     // Claude Code is only ready now, so a step from before is of its question whether to trust the folder. Left open, it would
     // take in what the user changes until the first prompt. Later ones come in the middle of a turn too, after a compact.
-    else if (event === 'SessionStart' && firstHook) void this.endStep(s)
+    // While only helpers go on, a compact makes the pane ready, so what the user changes from now on must stay out as well.
+    else if (event === 'SessionStart' && (firstHook || s.onlyHelpers)) {
+      s.onlyHelpers = false
+      void this.endStep(s)
+    }
   }
 
   private tickAll(): void {

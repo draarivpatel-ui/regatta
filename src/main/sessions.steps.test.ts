@@ -846,6 +846,18 @@ describe('finding 16: Claude Code steps follow hooks, not status changes', () =>
       expect([state(), calls]).toEqual(['idle', ['start', 'end', 'start', 'end']])
     })
 
+    it('closes the step when the person compacts the chat or presses Escape, because the pane is ready then', async () => {
+      for (const events of [[['PreCompact', { trigger: 'manual' }], ['SessionStart', { source: 'compact' }]], [['Interrupt', { reason: 'stop' }]]] as const) {
+        const { manager, calls, id, state } = await answered('a')
+        for (const [event, payload] of events) await manager.onHook(id, event, payload)
+        expect([state(), calls]).toEqual(['idle', ['start', 'end']])
+        // The helper is done: Claude Code goes on, in a step of its own.
+        await manager.onHook(id, 'UserPromptSubmit', { prompt: note('a'), prompt_id: 'two' })
+        await manager.onHook(id, 'Stop', { prompt_id: 'two', background_tasks: [] })
+        expect([state(), calls]).toEqual(['idle', ['start', 'end', 'start', 'end']])
+      }
+    })
+
     it('does not wait for a command in the background, which may be a server that never ends', async () => {
       const { manager, calls, id, state } = await answered()
       await manager.onHook(id, 'UserPromptSubmit', { prompt: 'start the server', prompt_id: 'two' })
@@ -1518,6 +1530,8 @@ describe('the question Claude Code asks before its hooks run', () => {
 describe('the end of a turn of Codex (as 0.180.0 reports and paints it)', () => {
   const BUSY = '\x1b[2J\x1b[H• Working (2s • esc to interrupt)\r\n\r\n› Ask Codex to do anything\r\n'
   const DONE = '\x1b[2J\x1b[H• Wrote a.txt.\r\n\r\n› Ask Codex to do anything\r\n'
+  const TITLE =
+    'Generate a concise, single-line task title of at most 36 characters and under five words where possible. Start with an imperative verb. Do not answer the request.\n\nUser prompt:\n'
   const end = (messages: string[], client: object = { client: 'codex-tui' }) => ({ type: 'agent-turn-complete', ...client, 'input-messages': messages })
 
   async function atWork() {
@@ -1532,7 +1546,10 @@ describe('the end of a turn of Codex (as 0.180.0 reports and paints it)', () => 
   }
 
   it.each([
-    ['the one that thinks of a title', end(['Generate a concise, single-line task title.\n\nUser prompt:\nwrite a.txt'])],
+    ['the one that thinks of a title', end([`${TITLE}write a.txt`])],
+    // Regatta knows the prompt from the keys only: an arrow, a completed file name or an older prompt makes it another one.
+    ['the one that thinks of a title, when Codex got another text than the keys say', end([`${TITLE}write @src/a.txt\nand b.txt`])],
+    ['the one that thinks of a title, in other words', end(['Name this task.\nUser prompt:\nwrite a.txt'])],
     ['a helper agent', end([], {})]
   ])('is not the end of %s', async (_, payload) => {
     const { manager, calls, id, state } = await atWork()

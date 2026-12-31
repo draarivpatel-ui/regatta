@@ -232,10 +232,12 @@ in one step, including edits made between them.
   is the first hook it closes that step so edits before the first prompt stay out of it.
 - Claude Code can end its turn while helper agents go on in the background, and it lists them in
   `Stop`. The step then stays open and the pane stays at work until a `Stop` without them, or until
-  the next prompt of the person. A command in the background keeps no step open: it may never end.
+  the next prompt of the person, Escape or `/compact`. Such a step can hold several turns, and like in
+  any open step a roll back also takes what the person changes in that time. What a helper writes after
+  the step has closed is in the next step or in none. A command in the background keeps no step open: it may never end.
 - Other agents: start when the user presses Enter in the pane or answers a question, end when the status leaves `working`.
-  Codex reports the end of each turn. The turns of its own helpers (one thinks of a title for the task) are left out, and what
-  it still paints right after the end opens no new step.
+  Codex reports the end of a turn, but not after Escape. The turns of its own helpers (one thinks of a title for the task) are
+  left out, and what it still paints right after the end opens no new step.
 - A key without Enter can be the whole answer to a question of the agent ("1", "y", Escape, Shift+Tab, a click in OpenCode). While
   the pane is waiting it starts a step like Enter and waits for the snapshot in the same way: Regatta passes it on once, also when the
   snapshot fails or takes too long, and the step is then not protected. Keys that only move about (arrows, Backspace) and what the
