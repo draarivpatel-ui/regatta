@@ -3,7 +3,8 @@
 // One test per safety-review finding, plus the original round coverage.
 
 import { randomUUID } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -15,6 +16,7 @@ import { Checkpoints } from './checkpoints'
 import { SPOTFIX_ARGS, SpotFixEngine, buildPrompt } from './spotfix'
 import type { SpotFixDeps } from './spotfix'
 import type { RunHandle, RunOptions, RunResult } from './heats/runner'
+import { panesServingUrl } from './ports'
 import type { ServingPane } from './ports'
 
 const IDENTITY = ['-c', 'user.name=Regatta Test', '-c', 'user.email=test@regatta.local', '-c', 'commit.gpgsign=false']
@@ -22,6 +24,7 @@ const IDENTITY = ['-c', 'user.name=Regatta Test', '-c', 'user.email=test@regatta
 /** A decodable PNG payload: Spot fix checks the data URL is a PNG of a sane size before it is stored. */
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4])
 const PNG = 'data:image/png;base64,' + PNG_BYTES.toString('base64')
+const DIRECTORY_SERVER_SCRIPT = "const http=require('http');const fs=require('fs');const path=require('path');const root=process.argv[process.argv.length-1];const server=http.createServer((req,res)=>{fs.readFile(path.join(root,'index.html'),(err,data)=>{res.statusCode=err?404:200;res.end(err?'missing':data)})});server.listen(0,'127.0.0.1',()=>console.log(server.address().port))"
 
 const cleanupDirs: string[] = []
 
@@ -68,6 +71,53 @@ function servingPane(project: string): SessionInfo {
     transcriptPath: null,
     account: null
   }
+}
+
+function startDirectoryServer(cwd: string, project: string): Promise<{ child: ChildProcess; port: number }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['-e', DIRECTORY_SERVER_SCRIPT, project], { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+    let settled = false
+    let err = ''
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      child.kill()
+      reject(new Error('the test server did not listen'))
+    }, 5000)
+    const fail = (message: string) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      child.kill()
+      reject(new Error(err ? `${message}: ${err}` : message))
+    }
+    child.stderr?.on('data', (chunk) => {
+      err += chunk.toString()
+    })
+    child.stdout?.on('data', (chunk) => {
+      const line = chunk.toString().split('\n', 1)[0].trim()
+      if (!/^\d+$/.test(line) || settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve({ child, port: Number(line) })
+    })
+    child.once('error', (error) => fail(error.message))
+    child.once('exit', (code, signal) => fail(`the test server exited (${code ?? signal})`))
+  })
+}
+
+async function stopDirectoryServer(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  await new Promise<void>((resolve) => {
+    const force = setTimeout(() => child.kill('SIGKILL'), 1000)
+    const giveUp = setTimeout(() => resolve(), 2000)
+    child.once('exit', () => {
+      clearTimeout(force)
+      clearTimeout(giveUp)
+      resolve()
+    })
+    child.kill()
+  })
 }
 
 function agent(kind: AgentKind, installed: boolean): DetectedAgent {
@@ -421,15 +471,31 @@ describe('SpotFixEngine.start refusals', () => {
 
   it('lets a server started outside git with the project as its directory start', async () => {
     for (const serverHome of [homedir(), '/']) {
-      let openProject = ''
-      const { engine, project } = makeHarness({ servingPanes: async () => [{ ...servingPane(openProject), serverCwd: serverHome }] })
-      openProject = project
-      const started = await engine.start(request())
-      expect(started.status).toBe('running')
-      engine.stop(started.id)
-      await settle(engine, started.id)
+      let pane: SessionInfo | null = null
+      const { engine, project } = makeHarness({
+        startFiles: { 'a.txt': 'a original\n', 'index.html': '<h1>Welcome to the app</h1>\n' },
+        servingPanes: async (url) => {
+          const current = pane
+          return current ? panesServingUrl(url, [current]) : []
+        }
+      })
+      const server = await startDirectoryServer(serverHome, project)
+      try {
+        const pid = server.child.pid
+        if (pid === undefined) throw new Error('the test server has no pid')
+        pane = { ...servingPane(project), id: `live-server-${pid}`, pid }
+        const url = `http://127.0.0.1:${server.port}/`
+        const body = await fetch(url).then((response) => response.text())
+        expect(body).toContain('Welcome to the app')
+        const started = await engine.start(request({ pick: pick({ url }) }))
+        expect(started.status).toBe('running')
+        engine.stop(started.id)
+        await settle(engine, started.id)
+      } finally {
+        await stopDirectoryServer(server.child)
+      }
     }
-  })
+  }, 20000)
 
   it('refuses a server in a repository nested inside the open project', async () => {
     let openProject = ''
