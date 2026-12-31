@@ -259,7 +259,12 @@ export default async function twoProjects() {
       await win.evaluate(([id, command]) => window.regatta.send('session:write', id, command), [shellPane.id, `python3 -m http.server ${port} --bind 127.0.0.1\r`])
       const url = `http://127.0.0.1:${port}/`
       t.check('the plain project server is up', await waitForUrl(url), url)
-      const refused = await invokeCatch(win, 'spotfix:start', { url, instruction: 'Change the heading', agent: 'fake', mode: 'manual' })
+      const refused = await invokeCatch(win, 'spotfix:start', {
+        pick: { url, selector: 'h1', text: 'Plain project', tag: 'h1', rect: { x: 1, y: 1, width: 20, height: 8 } },
+        note: 'Change the heading',
+        agent: 'fake',
+        before: null
+      })
       t.check(
         'the refusal plainly names the project it would otherwise change',
         Boolean(refused.error) && refused.error.includes('served by a pane in inner-project') && refused.error.includes('would have to change that project'),
