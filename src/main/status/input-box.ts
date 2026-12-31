@@ -11,11 +11,11 @@
 //                        snapshots of chatwidget. The box of startup_draft.rs has no model row below it, and
 //                        questions can still follow, so it does not count
 //   Gemini CLI 0.74.1    packages/cli/src/ui/components/Composer.tsx and InputPrompt.tsx
-//   Qwen Code 0.32.0     packages/cli/src/ui/components/Composer.tsx and BaseTextInput.tsx
+//   Qwen Code 0.35.1     packages/cli/src/ui/components/Composer.tsx and BaseTextInput.tsx
 //   Aider 0.86.2         aider/io.py (rule and get_input)
 //   Test Agent           scripts/fake-agent.mjs
 // Cursor and Amp are not open source. Grok Build 1.0.45 is, but its empty box is a bare "❯", which its
-// questions draw as well. OpenCode 2.6.7 leaves its box on the screen while a form of an MCP server has the
+// questions draw as well. OpenCode 2.7.0 leaves its box on the screen while a form of an MCP server has the
 // keyboard (packages/tui/src/routes/home.tsx), so there the box proves nothing.
 
 import type { AgentKind } from '../../shared/types'

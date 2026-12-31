@@ -8,7 +8,7 @@
 // The rows are those of the released sources:
 //   Codex 0.180.0        codex-rs/tui/src/bottom_pane (approval_overlay.rs, request_user_input)
 //   Gemini CLI 0.74.1    packages/cli/src/ui/components/messages/ToolConfirmationMessage.tsx, AskUserDialog.tsx
-//   Qwen Code 0.32.0     the same file, and components/LoadingIndicator.tsx
+//   Qwen Code 0.35.1     screens, ToolConfirmationMessage.tsx and LoadingIndicator.tsx
 //   OpenCode 2.7.0       packages/tui/src/routes/session/permission.tsx and form.tsx
 //   Aider 0.86.2         aider/io.py, confirm_ask
 // Those of Grok 2.0.31 are from its screen.
