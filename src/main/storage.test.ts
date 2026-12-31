@@ -387,6 +387,30 @@ describe('scanStorage worktree state', () => {
     expect(row.removable).toBe(true)
   }, 30000)
 
+  it('never calls a lane with a checked-out submodule merged', async () => {
+    const inner = temp('regatta-storage-inner-repo-')
+    sh(['init', '-b', 'main'], inner)
+    writeFileSync(join(inner, 'README.md'), '# inner\n')
+    sh(['add', '.'], inner)
+    sh([...IDENTITY, 'commit', '-m', 'inner first'], inner)
+    const repo = makeRepo()
+    sh(['-c', 'protocol.file.allow=always', 'submodule', 'add', inner, 'modules/inner'], repo)
+    sh([...IDENTITY, 'commit', '-m', 'add inner submodule'], repo)
+    const worktreesDir = temp('regatta-storage-state-submodule-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'with-submodule')
+    sh(['-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', 'modules/inner'], lane)
+    const checkedOut = join(lane, 'modules', 'inner')
+    writeFileSync(join(checkedOut, 'inside.txt'), 'work inside the submodule\n')
+    sh(['add', 'inside.txt'], checkedOut)
+    sh([...IDENTITY, 'commit', '-m', 'inside only'], checkedOut)
+    writeFileSync(join(checkedOut, 'loose.txt'), 'not committed inside\n')
+
+    const row = rowOf(await scanStorage(deps({ worktreesDir })), 'with-submodule')
+    expect(row.state).toBe('unknown')
+    expect(row.removable).toBe(false)
+    expect(row.reason).toContain('kept')
+  }, 30000)
+
   it('says when a lane has unsaved changes, commits nobody else has, or both', async () => {
     const repo = makeRepo()
     const worktreesDir = temp('regatta-storage-state-kinds-')

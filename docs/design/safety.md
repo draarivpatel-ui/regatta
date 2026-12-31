@@ -79,7 +79,7 @@ what the user chose after being shown it; that is the user's own action, like em
      `lstat` only, never follows a symlink, measures one folder at a time after the scan answers, and a newer
      scan cancels the older measurement. Git's work state is shown in plain words (merged or nothing new,
      unsaved changes, commits no other branch, remote-tracking branch or tag has, files git ignores, or a
-     combination). An ignored real folder named node_modules at any depth counts as derived dependency content
+     combination). A lane whose index holds a checked-out submodule is unknown: git does not look inside it, so Regatta never guesses that it is merged. An ignored real folder named node_modules at any depth counts as derived dependency content
      only when git tracks nothing in it and it is not a link; other ignored files keep their own state and up to
      two names are shown. If git cannot answer, the state is unknown and the row counts as in use. A lane with
      unsaved or unpublished work or ignored files is never chosen by the age control. That control only selects

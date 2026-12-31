@@ -432,6 +432,49 @@ async function reallyIgnoredSet(real: string, paths: string[]): Promise<Set<stri
   return out
 }
 
+/**
+ * Paths the index holds as submodules (mode 160000). Only the index is read here: no submodule
+ * configuration, hook or command is run.
+ */
+function submodulePaths(out: string): string[] {
+  const paths: string[] = []
+  for (const row of splitZ(out)) {
+    const tab = row.indexOf('\t')
+    if (tab === -1) throw new Error('git gave an index line Regatta could not read')
+    if (row.slice(0, tab).split(' ')[0] === '160000') paths.push(row.slice(tab + 1))
+  }
+  return paths
+}
+
+/** True when a submodule path holds a checkout, or when that cannot be told (the safe answer). */
+async function submoduleCheckoutPresent(real: string, path: string): Promise<boolean> {
+  const full = join(real, path)
+  let st
+  try {
+    st = await lstat(full)
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    return code !== 'ENOENT' && code !== 'ENOTDIR'
+  }
+  if (st.isSymbolicLink()) return true
+  if (!st.isDirectory()) return false
+  try {
+    return (await readdir(full)).length > 0
+  } catch {
+    return true
+  }
+}
+
+/** True when the lane's index holds a submodule with a checkout whose inside git status cannot see. */
+async function hasCheckedOutSubmodule(real: string): Promise<boolean> {
+  const index = await runGit(['ls-files', '-z', '--stage'], real)
+  if (index.failed) throw new Error(`git could not list the index${firstLine(index.stderr) ? ` (${firstLine(index.stderr)})` : ''}`)
+  for (const path of submodulePaths(index.stdout)) {
+    if (await submoduleCheckoutPresent(real, path)) return true
+  }
+  return false
+}
+
 /** True when the index holds a file in this folder, so it is not only a derived dependency copy. */
 async function hasTrackedFiles(real: string, path: string): Promise<boolean> {
   const tracked = await runGit(['ls-files', '-z', '--cached', '--', `:(literal)${path}`], real)
@@ -485,7 +528,8 @@ function combinedState(unsaved: boolean, unpublished: boolean, ignored: boolean)
  * make work new. Any failed git answer throws, and the caller keeps the worktree as unknown.
  */
 async function leftoverState(real: string, repo: string, branch: string | null): Promise<WorktreeStateAnswer> {
-  const status = await runGit(['--no-optional-locks', '-c', 'submodule.recurse=false', '-c', 'diff.ignoreSubmodules=all', 'status', '--porcelain=v1', '-z', '--ignore-submodules=all'], real)
+  if (await hasCheckedOutSubmodule(real)) return { state: 'unknown', ignoredFiles: [] }
+  const status = await runGit(['--no-optional-locks', '-c', 'submodule.recurse=false', 'status', '--porcelain=v1', '-z'], real)
   if (status.failed) throw new Error(`git status could not answer${firstLine(status.stderr) ? ` (${firstLine(status.stderr)})` : ''}`)
   const ignoredFiles = await ignoredWorkFiles(real)
   const tipOut = await runGit(['rev-parse', '--verify', '--quiet', 'HEAD'], real)
