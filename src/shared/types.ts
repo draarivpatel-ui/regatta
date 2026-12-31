@@ -427,8 +427,12 @@ export interface LeftoverWorktree {
   reason: string | null
 }
 
+export type TrashSelection = Pick<TrashEntry, 'entryPath' | 'confirmation'>
+
 /** One retired worktree inside <worktreesDir>/.regatta-trash/<entryId>/<name>. */
 export interface TrashEntry {
+  /** Which entry and worktree folders were shown, including for trash made by older versions. */
+  confirmation?: string
   entryId: string
   entryPath: string
   trashPath: string

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { FolderOpen, RefreshCw } from 'lucide-react'
-import type { EmptyTrashEntryReport, StorageMeasurement, StorageReport } from '@shared/types'
+import type { EmptyTrashEntryReport, TrashSelection, StorageMeasurement, StorageReport } from '@shared/types'
 import { bridge } from '../../lib/bridge'
 import { cleanError, clock } from '../../lib/format'
 import { useNow } from '../../lib/useNow'
@@ -167,11 +167,11 @@ export function StorageSection(): React.JSX.Element {
       .catch(() => setBranchCounts({}))
   }
 
-  const doEmptyTrash = (): void => {
+  const doEmptyTrash = (entries: TrashSelection[]): void => {
     setEmptying(true)
     setEmptyError(null)
     void bridge
-      .invoke('storage:emptyTrash')
+      .invoke('storage:emptyTrash', entries.map(({ entryPath, confirmation }) => ({ entryPath, confirmation })))
       .then((res) => {
         acceptReport(res.report)
         setShowEmptyConfirm(false)

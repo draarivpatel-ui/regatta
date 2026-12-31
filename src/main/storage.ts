@@ -7,7 +7,7 @@ import { execFile, spawn } from 'node:child_process'
 import { lstat, opendir, type Dirent } from 'node:fs'
 import { lstat as lstatLater, readdir, readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
-import type { EmptyTrashResult, LeftoverWorktree, LeftoverWorktreeState, LicenseNotice, StorageItem, StorageMeasurement, StorageReport } from '../shared/types'
+import type { EmptyTrashResult, TrashSelection, LeftoverWorktree, LeftoverWorktreeState, LicenseNotice, StorageItem, StorageMeasurement, StorageReport } from '../shared/types'
 import { COULD_NOT_CHECK, TRASH_DIR_NAME, TRASH_LOCK_REASON, countCommitsOnlyOnBranch, emptyTrash, inUseInside, listTrash, mapLimit, operationInProgress, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity } from './heats/git-ops'
 import { withRepoLock } from './heats/repo-lock'
 import { withoutRepoRouting } from './env'
@@ -1061,10 +1061,10 @@ export async function removeWorktrees(deps: StorageDeps, paths: string[], option
   return { ...await report(deps, kept, undefined, options, closedBefore), moved }
 }
 
-export async function emptyStorageTrash(deps: StorageDeps, options: StorageScanOptions = {}): Promise<EmptyTrashResult> {
+export async function emptyStorageTrash(deps: StorageDeps, options: StorageScanOptions = {}, confirmed: TrashSelection[] = []): Promise<EmptyTrashResult> {
   cancelStorageMeasurements()
   const closedBefore = timesClosed
-  const { outcomes, errors } = await emptyTrash(deps.worktreesDir, withRepoLock)
+  const { outcomes, errors } = await emptyTrash(deps.worktreesDir, withRepoLock, confirmed)
   const nextReport = await report(deps, new Map(), errors, options, closedBefore)
   return { report: nextReport, outcomes }
 }

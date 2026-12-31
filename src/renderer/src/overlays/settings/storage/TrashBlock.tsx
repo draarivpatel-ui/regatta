@@ -61,7 +61,7 @@ export function TrashBlock({
   outcomes: EmptyTrashEntryReport[] | null
   onOpenConfirm: () => void
   onCancelConfirm: () => void
-  onConfirmEmpty: () => void
+  onConfirmEmpty: (entries: TrashEntry[]) => void
   onReveal: (path: string) => void
 }): React.JSX.Element {
   const toDelete = trash.filter((entry) => entry.inUse.length === 0 && specialEntryState(entry) === null)
@@ -213,7 +213,7 @@ export function TrashBlock({
               {emptyError && <p className="mt-2 text-[12px] text-st-failed">{emptyError}</p>}
 
               <div className="mt-2.5 flex items-center gap-1.5">
-                <Button variant="accent" size="sm" data-testid="storage-empty-trash-confirm" onClick={onConfirmEmpty} disabled={emptying}>
+                <Button variant="accent" size="sm" data-testid="storage-empty-trash-confirm" onClick={() => onConfirmEmpty(toDelete)} disabled={emptying}>
                   {emptying ? 'Emptying' : 'Empty trash'}
                 </Button>
                 <Button variant="ghost" size="sm" data-testid="storage-empty-trash-cancel" onClick={onCancelConfirm} disabled={emptying}>

@@ -647,8 +647,8 @@ else if (!isFirst) {
     }
     return out
   })
-  handle('storage:emptyTrash', async () => {
-    const res = await emptyStorageTrash(storageDeps, scanOptions)
+  handle('storage:emptyTrash', async (confirmed) => {
+    const res = await emptyStorageTrash(storageDeps, scanOptions, confirmed)
     lastScan = res.report
     return res
   })

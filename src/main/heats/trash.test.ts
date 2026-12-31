@@ -84,7 +84,8 @@ import {
   addDetachedWorktree,
   addWorktree,
   commitAll,
-  emptyTrash,
+  emptyTrash as emptySelected,
+  trashEntryKey,
   listTrash,
   LOST_ENTRY_RECORD,
   provideModules,
@@ -99,6 +100,17 @@ import {
 import type { OwnedWorktree, TrashEntryMeta } from './git-ops'
 import { withRepoLock } from './repo-lock'
 import { emptyStorageTrash, removeWorktrees } from '../storage'
+
+// These engine tests confirm the existing entries without a listTrash pass, which
+// can repair the broken records the tests are about to present to the engine.
+function emptyTrash(worktreesDir: string, lock?: typeof withRepoLock) {
+  const dir = join(realpathSync(worktreesDir), TRASH_DIR_NAME)
+  const confirmed = existsSync(dir) ? readdirSync(dir).map((name) => {
+    const entryPath = join(dir, name)
+    return { entryPath, confirmation: trashEntryKey(entryPath) }
+  }) : []
+  return emptySelected(worktreesDir, lock, confirmed)
+}
 
 const IDENTITY = ['-c', 'user.name=Regatta Test', '-c', 'user.email=test@regatta.local', '-c', 'commit.gpgsign=false']
 
@@ -1418,7 +1430,7 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
     expect(afterRemove.trash).toHaveLength(1)
     expect(afterRemove.trash[0]!.branch).toBeNull()
 
-    const emptied = await emptyStorageTrash(storageDeps)
+    const emptied = await emptyStorageTrash(storageDeps, {}, afterRemove.trash)
     expect(emptied.outcomes).toHaveLength(1)
     expect(emptied.outcomes[0]!.status).toBe('deleted')
     expect(sh(['branch', '--list', userBranch2], repo)).toContain(userBranch2)
