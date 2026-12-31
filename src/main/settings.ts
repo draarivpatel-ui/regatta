@@ -1,6 +1,6 @@
 // Small JSON settings file in the app's user data folder.
 
-import { existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import { isCustomAgentKind } from '../shared/agents'
@@ -65,24 +65,29 @@ function validDraft(draft: CustomAgentDraft): { name: string; command: string; a
  * wins over a link or another spelling of the same folder; anything left is kept in order. This is
  * what lets Settings show, replace and clear the same command main will run.
  */
+function pathParts(path: string): string[] {
+  return path.split(/[\\/]/).filter(Boolean)
+}
+
+/** How much of `folder`'s real spelling matches its canonical key, counted from the folder upward. */
+function spellingScore(folder: string, key: string): number {
+  const a = pathParts(folder)
+  const b = pathParts(key)
+  let score = 0
+  while (score < a.length && score < b.length && a[a.length - score - 1] === b[b.length - score - 1]) score += 1
+  return score
+}
+
 function canonicalSetupCommands(commands: Record<string, string>): Record<string, string> {
   const entries = Object.entries(commands).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-  const out: Record<string, string> = {}
-  for (const ownKey of [true, false]) {
-    for (const [folder, command] of entries) {
-      const key = canonical(folder)
-      let direct = folder === key
-      if (!direct) {
-        try {
-          direct = !lstatSync(folder).isSymbolicLink()
-        } catch {
-          direct = false
-        }
-      }
-      if (direct === ownKey && !(key in out)) out[key] = command
-    }
+  const best = new Map<string, { command: string; score: number }>()
+  for (const [folder, command] of entries) {
+    const key = canonical(folder)
+    const score = spellingScore(folder, key)
+    const old = best.get(key)
+    if (!old || score > old.score) best.set(key, { command, score })
   }
-  return out
+  return Object.fromEntries([...best.entries()].map(([key, entry]) => [key, entry.command]))
 }
 
 export class SettingsStore {
@@ -147,7 +152,8 @@ export class SettingsStore {
 
   /** Remembers a folder chosen for a pane with the recent projects, without making it the open project. */
   rememberFolder(root: string): void {
-    const recent = [root, ...this.data.recent.filter((r) => r !== root)].slice(0, 8)
+    const key = canonical(root)
+    const recent = [root, ...this.data.recent.filter((r) => r !== root && canonical(r) !== key)].slice(0, 8)
     this.save({ ...this.data, recent })
   }
 

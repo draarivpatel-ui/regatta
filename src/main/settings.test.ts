@@ -74,9 +74,9 @@ it('keeps per-project setup commands when other preferences change', () => {
   mkdirSync(dir, { recursive: true })
   writeFileSync(file, JSON.stringify({ workspaceRoot: project, recent: [], prefs: { projectSetupCommands: { [project]: 'npm install' } } }))
   const settings = new SettingsStore(dir)
-  expect(settings.prefs().projectSetupCommands?.[project]).toBe('npm install')
+  expect(settings.prefs().projectSetupCommands?.[canonical(project)]).toBe('npm install')
   settings.setPrefs({ quietAfterSec: 9 })
-  expect(new SettingsStore(dir).prefs().projectSetupCommands?.[project]).toBe('npm install')
+  expect(new SettingsStore(dir).prefs().projectSetupCommands?.[canonical(project)]).toBe('npm install')
 })
 
 it('finds a setup command for the same project through a link or other capitals, never for another project', () => {
@@ -110,6 +110,11 @@ it('keeps one visible setup command for duplicate spellings of a project', () =>
   expect(settings.projectSetup(real)).toBe('new command')
   expect(settings.prefs().projectSetupCommands).toEqual({ [key]: 'new command' })
 
+  const linkedParent = join(dir, 'linked-parent')
+  symlinkSync(dir, linkedParent, 'dir')
+  settings.setPrefs({ projectSetupCommands: { [join(linkedParent, 'RealProject')]: 'parent link command', [real]: 'direct command' } })
+  expect(settings.projectSetup(real)).toBe('direct command')
+
   settings.setPrefs({ projectSetupCommands: { [link]: 'linked command' } })
   expect(settings.projectSetup(real)).toBe('linked command')
   expect(settings.prefs().projectSetupCommands).toEqual({ [key]: 'linked command' })
@@ -132,5 +137,9 @@ it('remembers a chosen folder with the recent projects without changing the open
   expect(settings.workspace(home).recent.slice(0, 2)).toEqual([later, chosen])
   memory.rememberFolder?.(chosen)
   expect(settings.workspace(home).recent.slice(0, 2)).toEqual([chosen, later])
+  const chosenLink = join(dir, 'chosen-link')
+  symlinkSync(chosen, chosenLink, 'dir')
+  memory.rememberFolder?.(chosenLink)
+  expect(settings.workspace(home).recent.filter((r) => r === chosen || r === chosenLink)).toEqual([chosenLink])
   expect(settings.root(home)).toBe(project)
 })
