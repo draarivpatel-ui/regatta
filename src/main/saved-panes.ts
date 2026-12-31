@@ -13,11 +13,13 @@ import { writePrivateFile } from './atomic'
 import { CodexKeys } from './codex-keys'
 
 export const PANES_FILE = 'regatta-panes.json'
-/** Every file of this feature: the panes, those that were set aside, the counter of starts, and what a crash left half written. */
-const OWN_FILE = /^regatta-panes[-.]/
+export const START_FILE = 'regatta-panes-start.json'
 /** Panes that were left out of a start. */
 export const ASIDE_FILE = /^regatta-panes\.aside(-\d+)?\.json$/
-export const START_FILE = 'regatta-panes-start.json'
+/** The two files this feature writes under exactly these names. */
+const EXACT_FILES = new Set([PANES_FILE, START_FILE])
+/** What a crash can leave half written: writePrivateFile names it after the file it was meant to become. */
+const HALF_WRITTEN = /^(regatta-panes\.json|regatta-panes-start\.json)\.tmp-\d+$/
 const MAX_PANES = 256
 const MAX_BYTES = 1024 * 1024
 const SAVE_MS = 500
@@ -175,7 +177,7 @@ export function savedFolders(dir: string): string[] {
 
 /** Removes every file of this feature, once the setting is turned off. */
 export function removePanesFiles(dir: string): void {
-  for (const name of readdirSync(dir)) if (OWN_FILE.test(name)) rmSync(join(dir, name), { force: true })
+  for (const name of readdirSync(dir)) if (EXACT_FILES.has(name) || ASIDE_FILE.test(name) || HALF_WRITTEN.test(name)) rmSync(join(dir, name), { force: true })
 }
 
 /**
