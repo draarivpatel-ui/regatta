@@ -1348,6 +1348,22 @@ describe('removeWorktrees', () => {
     expect(result.report.trash.map((t) => basename(t.trashPath)).sort()).toEqual(['busy', 'late'])
   }, 60000)
 
+  it('does not empty a trashed worktree whose original path a waiting pane still uses', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-trash-waiting-pane-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'waited')
+    const freeDeps = deps({ worktreesDir })
+    const moved = await removeWorktrees(freeDeps, [lane])
+    const entry = moved.trash[0]!
+    const d = deps({ worktreesDir, inUse: () => [join(lane, 'app')] })
+    const shown = await scanStorage(d)
+    expect(shown.trash[0]?.inUse).toContain('a pane or run')
+    const result = await emptyStorageTrash(d, {}, [entry])
+    expect(result.outcomes.filter((o) => o.status === 'deleted')).toEqual([])
+    expect(result.outcomes[0]?.reason).toContain('a pane or run')
+    expect(existsSync(entry.trashPath)).toBe(true)
+  }, 60000)
+
   it('keeps the trash without a confirmation or after replacement at the same path', async () => {
     const worktreesDir = temp('regatta-confirm-id-')
     const d = deps({ worktreesDir })
