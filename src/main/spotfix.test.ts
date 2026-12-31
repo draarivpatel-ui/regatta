@@ -122,6 +122,7 @@ interface HarnessOptions {
   ) => Promise<CheckResult[]>
   othersWorking?: (cwd: string) => string[]
   servingPanes?: (url: string) => Promise<SessionInfo[]>
+  projects?: () => string[]
   /** Replaces the stub runner entirely (a test can make it throw or hang). */
   run?: (opts: RunOptions) => RunHandle
   /** Overrides individual checkpoint-store methods while the real store still backs the rest. */
@@ -197,7 +198,8 @@ function makeHarness(options: HarnessOptions = {}): Harness {
     othersWorking: options.othersWorking,
     emit: (fix) => emitted.push(fix)
   }
-  ;(deps as unknown as { servingPanes?: HarnessOptions['servingPanes'] }).servingPanes = options.servingPanes
+  ;(deps as unknown as { servingPanes?: HarnessOptions['servingPanes']; projects?: HarnessOptions['projects'] }).servingPanes = options.servingPanes
+  ;(deps as unknown as { projects?: HarnessOptions['projects'] }).projects = options.projects
 
   return {
     engine: new SpotFixEngine(deps),
@@ -397,6 +399,23 @@ describe('SpotFixEngine.start refusals', () => {
     expect(message.split('.').filter(Boolean)).toHaveLength(1)
     expect(calls).toHaveLength(0)
     expect(existsSync(join(dataDir, 'spotfix'))).toBe(false)
+  })
+
+  it('uses enough of the path when the serving project has the same name as another open project', async () => {
+    const base = temp('regatta-spot-names-')
+    const plain = join(base, 'plain', 'inner-project')
+    const other = join(base, 'outer', 'inner-project')
+    mkdirSync(plain, { recursive: true })
+    mkdirSync(other, { recursive: true })
+    const serving = [servingPane(plain)]
+    const { engine } = makeHarness({ servingPanes: async () => serving, projects: () => [plain, other] })
+    let message = ''
+    try {
+      await engine.start(request())
+    } catch (err) {
+      message = err instanceof Error ? err.message : String(err)
+    }
+    expect(message).toBe('This page is served by a pane in plain/inner-project, so a Spot fix would have to change that project.')
   })
 
   it('lets a page served by a pane of the open project start', async () => {

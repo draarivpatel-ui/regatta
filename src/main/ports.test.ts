@@ -51,6 +51,11 @@ it('returns no pane when the server is outside Regatta or detached from it', asy
   expect(await panesServingUrl('http://127.0.0.1:5173/', [open], probe([], []))).toEqual([])
 })
 
+it('does not follow the pid of a pane whose process already exited', async () => {
+  const dead = { ...pane(100, '/projects/open'), exitCode: 0 }
+  expect(await panesServingUrl('http://127.0.0.1:5173/', [dead], probe([100], [[100, 1]]))).toEqual([])
+})
+
 it('returns every pane when a port has listeners in several panes', async () => {
   const one = pane(100, '/projects/one')
   const two = pane(200, '/projects/two')

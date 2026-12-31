@@ -70,7 +70,7 @@ export async function panesServingUrl(raw: string, sessions: SessionInfo[], prob
 
   const byPid = new Map<number, SessionInfo>()
   for (const session of sessions) {
-    if (typeof session.pid === 'number') byPid.set(session.pid, session)
+    if (typeof session.pid === 'number' && session.exitCode === null) byPid.set(session.pid, session)
   }
   const found = new Map<string, SessionInfo>()
   for (const first of pids) {

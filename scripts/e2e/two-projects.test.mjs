@@ -272,7 +272,7 @@ export default async function twoProjects() {
       })
       t.check(
         'the refusal plainly names the project it would otherwise change',
-        Boolean(refused.error) && refused.error.includes('served by a pane in inner-project') && refused.error.includes('would have to change that project'),
+        Boolean(refused.error) && refused.error.includes('served by a pane in plain/inner-project') && refused.error.includes('would have to change that project'),
         refused.error ?? 'started'
       )
       const fixes = await invoke(win, 'spotfix:list')

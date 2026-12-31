@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Crosshair, ExternalLink, Monitor, RotateCw, ServerOff, Smartphone, Tablet } from 'lucide-react'
 import { bridge } from '../lib/bridge'
-import { cleanError } from '../lib/format'
+import { cleanError, projectLabel } from '../lib/format'
 import { Button, IconButton } from '../components/ui'
 import { PreviewStage, type PreviewApi, type PreviewFailure } from './preview/PreviewStage'
 import { DEVICES, deviceWidthLabel, isWebUrl, normalizeUrl, readStoredUrl, storeUrl, type DeviceId } from './preview/devices'
@@ -15,6 +15,7 @@ import type { DetectedAgent } from '@shared/types'
 import { SpotFixBox, type SpotFixSend } from './preview/spotfix/SpotFixBox'
 import { SpotFixCard } from './preview/spotfix/SpotFixCard'
 import { currentPreviewUrl, PickSequence } from './preview/spotfix/checkFlow'
+import { useSessions } from '../store/sessions'
 
 const DEVICE_ICONS: Record<DeviceId, React.JSX.Element> = {
   desktop: <Monitor size={13} />,
@@ -45,6 +46,11 @@ export function PreviewPanel(): React.JSX.Element {
   const page = useRef<PreviewApi>(null)
   const field = useRef<HTMLInputElement>(null)
 
+  const workspace = useSessions((s) => s.workspace)
+  const sessions = useSessions((s) => s.sessions)
+  const openProjects = [...new Set([...(workspace?.root ? [workspace.root] : []), ...Object.values(sessions).map((session) => session.project ?? session.cwd)])]
+  const spotProject = workspace?.root ? projectLabel(workspace.root, openProjects) : undefined
+
   // Spot fix state. The list mirrors main; the active record is the one shown in the card.
   const [fixes, setFixes] = useState<SpotFix[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -62,6 +68,7 @@ export function PreviewPanel(): React.JSX.Element {
   const capturedFor = useRef<Set<string>>(new Set())
 
   const active = activeId ? (fixes.find((f) => f.id === activeId) ?? null) : null
+  const activeProject = active ? projectLabel(active.cwd, openProjects) : undefined
 
   // A long address scrolls to its end. Show the start of it instead when the page moved on its own.
   useEffect(() => {
@@ -344,6 +351,7 @@ export function PreviewPanel(): React.JSX.Element {
         {pending && (
           <SpotFixBox
             pick={pending.pick}
+            projectName={spotProject}
             anchor={pending.anchor}
             agents={agents}
             error={sendError}
@@ -358,6 +366,7 @@ export function PreviewPanel(): React.JSX.Element {
         {active && (
           <SpotFixCard
             fix={active}
+            projectName={activeProject}
             error={cardError}
             onKeep={() => runOn((id) => bridge.invoke('spotfix:keep', id))}
             onUndo={() => runOn((id) => bridge.invoke('spotfix:undo', id))}

@@ -131,6 +131,8 @@ export default async function spotfix() {
       const boxText = await win.locator('[data-testid=spotfix-box]').innerText()
       t.check('the box names the picked element', /h1/i.test(boxText), boxText.replace(/\n/g, ' '))
       t.check('the box no longer offers a Run checks toggle', (await win.locator('[data-testid=spotfix-checks]').count()) === 0)
+      const target = (await win.locator('[data-testid=spotfix-box-project]').count()) ? await win.locator('[data-testid=spotfix-box-project]').innerText() : ''
+      t.check('the box names the project before anything starts', target.includes(proj.split('/').pop() ?? ''), target)
       await t.shot('02-box')
     })
 

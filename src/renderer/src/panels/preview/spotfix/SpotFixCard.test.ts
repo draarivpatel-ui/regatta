@@ -11,7 +11,7 @@ import { SpotFixCard } from './SpotFixCard'
 
 const nothing = (): void => undefined
 
-function card(more: Partial<SpotFix>): string {
+function card(more: Partial<SpotFix>, props: Record<string, unknown> = {}): string {
   const fix: SpotFix = {
     id: 'f1',
     cwd: '/project',
@@ -29,7 +29,7 @@ function card(more: Partial<SpotFix>): string {
     ...more
   }
   return renderToStaticMarkup(
-    createElement(SpotFixCard, { fix, onKeep: nothing, onUndo: nothing, onRefine: nothing, onStop: nothing, onRemove: nothing, onClose: nothing } as never)
+    createElement(SpotFixCard, { fix, onKeep: nothing, onUndo: nothing, onRefine: nothing, onStop: nothing, onRemove: nothing, onClose: nothing, ...props } as never)
   )
 }
 
@@ -44,6 +44,11 @@ it('says Undone together with what stays', () => {
   expect(html).toContain('film.mov')
   expect(html).toContain('Undone.')
   expect(html).not.toContain('stopped part way')
+})
+
+it('uses the distinct project name it is given', () => {
+  const html = card({}, { projectName: 'plain/inner-project' })
+  expect(html).toContain('Changes plain/inner-project')
 })
 
 it('has no Undo section before an Undo', () => {

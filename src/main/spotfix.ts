@@ -108,6 +108,8 @@ export interface SpotFixDeps {
   othersWorking?: (cwd: string) => string[]
   /** Live panes whose process tree serves this page's port, when the system can say. */
   servingPanes?: (url: string) => Promise<SessionInfo[]>
+  /** Every open project, used only to make same named projects distinct in the refusal. */
+  projects?: () => string[]
   emit: (fix: SpotFix) => void
 }
 
@@ -330,7 +332,7 @@ export class SpotFixEngine {
     const wrong = serving.filter((pane) => canonical(pane.project ?? pane.cwd) !== canonical(cwd))
     if (wrong.length > 0) {
       const target = wrong[0]!.project ?? wrong[0]!.cwd
-      const names = [cwd, ...serving.map((pane) => pane.project ?? pane.cwd)]
+      const names = [...new Set([...(this.deps.projects?.() ?? []), cwd, ...serving.map((pane) => pane.project ?? pane.cwd)])]
       throw new Error(`This page is served by a pane in ${projectLabel(target, names)}, so a Spot fix would have to change that project.`)
     }
     if (this.activeFor(cwd)) {

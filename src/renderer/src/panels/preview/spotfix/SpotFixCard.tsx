@@ -21,6 +21,8 @@ import {
 
 export interface SpotFixCardProps {
   fix: SpotFix
+  /** The project the card changes, already made distinct among the open projects. */
+  projectName?: string
   /** Why main refused the last card action, or empty. */
   error?: string
   onKeep: () => void
@@ -31,7 +33,7 @@ export interface SpotFixCardProps {
   onClose: () => void
 }
 
-export function SpotFixCard({ fix, error, onKeep, onUndo, onRefine, onStop, onRemove, onClose }: SpotFixCardProps): React.JSX.Element {
+export function SpotFixCard({ fix, projectName, error, onKeep, onUndo, onRefine, onStop, onRemove, onClose }: SpotFixCardProps): React.JSX.Element {
   const [before, setBefore] = useState<string | null>(null)
   const [after, setAfter] = useState<string | null>(null)
   const [confirmUndo, setConfirmUndo] = useState(false)
@@ -147,7 +149,7 @@ export function SpotFixCard({ fix, error, onKeep, onUndo, onRefine, onStop, onRe
 
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         <p data-testid="spotfix-project" className="mb-2 truncate text-[11.5px] text-faint" title={fix.cwd}>
-          Changes {basename(fix.cwd)}
+          Changes {projectName ?? basename(fix.cwd)}
         </p>
         <div className="grid grid-cols-2 gap-2">
           <figure className="m-0">

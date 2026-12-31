@@ -436,6 +436,7 @@ else if (!isFirst) {
     runChecks: (specs, cwd, env, opts) => runChecks(specs, cwd, env, opts),
     emit: (fix) => send('spotfix:changed', fix),
     servingPanes: (url) => panesServingUrl(url, s.list()),
+    projects: () => [...new Set([root(), ...s.list().map((pane) => pane.project ?? pane.cwd)])],
     // A Spot fix refuses to start while another agent may be changing the same folder: a pane there that is
     // working, waiting or quiet, a running Chat turn there, or a flow run that works in the project itself.
     // Folders are compared canonically (realpath, same/inside/holding), so a pane in a subfolder of the
