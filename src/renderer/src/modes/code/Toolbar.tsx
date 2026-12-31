@@ -21,7 +21,7 @@ import { useSessions } from '../../store/sessions'
 import { useUi, type Density, type SidePanel } from '../../store/ui'
 import { AgentBadge } from '../../components/marks'
 import { toggleDictation } from '../../dictation/controller'
-import { basename } from '../../lib/format'
+import { basename, projectLabel } from '../../lib/format'
 import { Button, IconButton, MenuDivider, MenuItem, MenuLabel, Popover, cx } from '../../components/ui'
 
 const PANELS: { id: SidePanel; label: string; icon: React.JSX.Element }[] = [
@@ -166,7 +166,7 @@ function NewPaneMenuItems({ close }: { close: () => void }): React.JSX.Element {
           key={path}
           testId="pane-project-choice"
           icon={<FolderOpen size={14} />}
-          label={<span className="block truncate" title={path}>{basename(path)}</span>}
+          label={<span className="block truncate" title={path}>{projectLabel(path, choices)}</span>}
           hint={target === path ? 'chosen' : undefined}
           pressed={target === path}
           onClick={() => setFolder(path === projectRoot ? null : path)}

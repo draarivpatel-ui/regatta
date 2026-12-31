@@ -3,7 +3,7 @@ import type { SessionInfo, SessionState } from '@shared/types'
 import { useSessions } from '../../store/sessions'
 import { useUi } from '../../store/ui'
 import { useNow } from '../../lib/useNow'
-import { STATE_COLOR, ago, basename } from '../../lib/format'
+import { STATE_COLOR, ago, projectLabel } from '../../lib/format'
 import { AgentBadge, StatusDot } from '../../components/marks'
 import { IconButton, cx } from '../../components/ui'
 import { agentDefinition } from '@shared/agents'
@@ -17,11 +17,10 @@ const GROUPS: { title: string; states: SessionState[]; empty?: string }[] = [
   { title: 'Finished', states: ['done', 'failed'] }
 ]
 
-function FleetRow({ s, now }: { s: SessionInfo; now: number }): React.JSX.Element {
+function FleetRow({ s, now, project, projectTitle }: { s: SessionInfo; now: number; project: string; projectTitle: string }): React.JSX.Element {
   const focus = useSessions((st) => st.focus)
   const focused = useSessions((st) => st.focusedId === s.id)
   const name = agentDefinition(s.agent).name
-  const cwd = basename(s.cwd)
   return (
     <button
       type="button"
@@ -41,7 +40,7 @@ function FleetRow({ s, now }: { s: SessionInfo; now: number }): React.JSX.Elemen
         <span className="mt-0.5 block truncate text-[11.5px]" style={{ color: STATE_COLOR[s.status.state] }} title={s.status.reason}>
           {s.status.reason}
         </span>
-        <span className="block truncate text-[11px] text-faint" title={cwd}>{cwd}</span>
+        <span className="block truncate text-[11px] text-faint" title={projectTitle}>{project}</span>
       </span>
     </button>
   )
@@ -54,8 +53,9 @@ export function FleetSidebar(): React.JSX.Element {
   const sessions = order.map((id) => byId[id]).filter((s): s is SessionInfo => Boolean(s))
   const workspace = useSessions((s) => s.workspace)
   const { sidebarTab, setSidebarTab, setSidebarOpen, sidebarOpen } = useUi()
-  const projects = new Set(sessions.map((s) => s.cwd)).size
-  const agentsIn = `${sessions.length === 1 ? '1 agent' : `${sessions.length} agents`} in ${projects <= 1 ? (workspace?.name ?? '1 folder') : `${projects} folders`}`
+  const projectPaths = sessions.map((s) => s.project ?? s.cwd)
+  const projects = new Set(projectPaths).size
+  const agentsIn = `${sessions.length === 1 ? '1 agent' : `${sessions.length} agents`} in ${projects <= 1 ? (workspace?.name ?? '1 project') : `${projects} projects`}`
 
   return (
     <aside className={cx('flex w-[300px] min-w-0 shrink flex-col overflow-hidden border-l border-line bg-chrome', !sidebarOpen && 'hidden')} data-testid="fleet-sidebar">
@@ -107,7 +107,13 @@ export function FleetSidebar(): React.JSX.Element {
                       <span className="text-faint">{rows.length}</span>
                     </div>
                     {rows.map((s) => (
-                      <FleetRow key={s.id} s={s} now={now} />
+                      <FleetRow
+                        key={s.id}
+                        s={s}
+                        now={now}
+                        project={projectLabel(s.project ?? s.cwd, projectPaths)}
+                        projectTitle={s.project && s.project !== s.cwd ? `${s.project}\nRuns in ${s.cwd}` : s.cwd}
+                      />
                     ))}
                   </div>
                 )

@@ -56,7 +56,7 @@ export default async function twoProjects() {
   const fixture = mkdtempSync(join(tmpdir(), 'regatta-e2e-two-projects-'))
   const outer = makeRepo(join(fixture, 'outer'))
   const inner = makeRepo(join(outer, 'inner-project'))
-  const plain = join(fixture, 'plain-project')
+  const plain = join(fixture, 'plain', 'inner-project')
   const gone = join(fixture, 'gone-project')
   mkdirSync(plain, { recursive: true })
   mkdirSync(gone, { recursive: true })
@@ -66,7 +66,7 @@ export default async function twoProjects() {
     join(profile, 'regatta-settings.json'),
     JSON.stringify({
       workspaceRoot: outer,
-      recent: [inner],
+      recent: [plain, inner],
       prefs: {
         welcomeSeen: true,
         projectSetupCommands: {
@@ -87,16 +87,16 @@ export default async function twoProjects() {
       await t.waitForState(0, 'idle', 12000)
 
       await win.click('[data-testid=new-pane-button]')
-      const choice = win.locator('[data-testid=pane-project-choice]', { hasText: 'inner-project' }).first()
+      const choice = win.locator('[data-testid=pane-project-choice]', { hasText: 'outer/inner-project' }).first()
       await choice.waitFor({ timeout: 5000 })
       await choice.click()
       await win.waitForFunction(
-        () => [...document.querySelectorAll('[data-testid=pane-project-choice]')].some((row) => row.textContent?.includes('inner-project') && row.textContent.includes('chosen')),
+        () => [...document.querySelectorAll('[data-testid=pane-project-choice]')].some((row) => row.textContent?.includes('outer/inner-project') && row.textContent.includes('chosen')),
         undefined,
         { timeout: 5000 }
       )
-      const chosen = await win.locator('[data-testid=pane-project-choice]', { hasText: 'inner-project' }).first().innerText()
-      t.check('the chosen project is visible before the agent starts', chosen.includes('chosen'), chosen.replace(/\n/g, ' | '))
+      const chosen = await win.locator('[data-testid=pane-project-choice]', { hasText: 'outer/inner-project' }).first().innerText()
+      t.check('the chosen project is visible before the agent starts', chosen.includes('outer/inner-project') && chosen.includes('chosen'), chosen.replace(/\n/g, ' | '))
       await win.locator('[data-testid=new-pane-menu] button', { hasText: 'Test Agent' }).first().click()
       await win.waitForFunction(() => document.querySelectorAll('[data-testid=pane]').length === 2, undefined, { timeout: 10000 })
       await t.waitForState(1, 'idle', 12000)
@@ -151,7 +151,7 @@ export default async function twoProjects() {
 
     await t.step('an isolated pane uses the nested project, its branch and its setup command', async () => {
       await win.click('[data-testid=new-pane-button]')
-      await win.locator('[data-testid=pane-project-choice]', { hasText: 'inner-project' }).first().click()
+      await win.locator('[data-testid=pane-project-choice]', { hasText: 'outer/inner-project' }).first().click()
       await win.click('[data-testid=pane-isolate-choice]')
       await win.locator('[data-testid=new-pane-menu] button', { hasText: 'Test Agent' }).first().click()
       await win.waitForFunction(() => document.querySelectorAll('[data-testid=pane]').length === 3, undefined, { timeout: 10000 })
@@ -223,6 +223,18 @@ export default async function twoProjects() {
         'project labels stay visible in the smaller panes',
         projectLabels.length === 4 && projectLabels.every((label) => label.text.length > 0 && label.box.width > 18 && label.box.height > 8),
         JSON.stringify(projectLabels)
+      )
+      const labelTexts = projectLabels.map((label) => label.text)
+      t.check(
+        'same named projects use enough of their path in pane headers',
+        labelTexts.includes('outer/inner-project') && labelTexts.includes('plain/inner-project'),
+        labelTexts.join('|')
+      )
+      const fleetText = await win.locator('[data-testid=fleet-sidebar]').innerText()
+      t.check(
+        'the Fleet uses the same project names',
+        fleetText.includes('outer/inner-project') && fleetText.includes('plain/inner-project'),
+        fleetText.replace(/\n/g, ' | ')
       )
       const narrowChip = await t.pane(0).locator('[data-testid=status-chip]').innerText()
       t.check('a smaller pane gives the status time to its project name', !narrowChip.includes('·'), narrowChip)
