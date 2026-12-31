@@ -54,7 +54,13 @@ describe('headlessArgs', () => {
 
     it('returns correct args with allowCommands', () => {
       const args = headlessArgs('codex', 'fix the bug', cwd, true)
-      expect(args).toEqual(['exec', '--json', '--approve-for-me', 'fix the bug'])
+      expect(args).toEqual([
+        'exec', '--json',
+        '-c', 'approvals_reviewer="auto_review"',
+        '-c', 'approval_policy="on-request"',
+        '-c', 'sandbox_mode="workspace-write"',
+        'fix the bug'
+      ])
     })
   })
 

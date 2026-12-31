@@ -93,7 +93,7 @@ every gate passed and it finished in 28 s, outside the 20% band of Codex (46 s).
 | Agent | Command |
 |---|---|
 | Claude Code | `claude -p <prompt> --output-format stream-json --verbose --permission-mode acceptEdits` (`bypassPermissions` when commands are allowed). Tokens from the final `result` event's usage. |
-| Codex | `codex exec --json -s workspace-write <prompt>` (`--approve-for-me` instead of the sandbox flag when commands are allowed). Tokens from token count events. |
+| Codex | `codex exec --json -s workspace-write <prompt>` (when commands are allowed, `-c approvals_reviewer="auto_review" -c approval_policy="on-request" -c sandbox_mode="workspace-write"` instead of the sandbox flag; these are the settings `--approve-for-me` expands to in Codex 0.180.0, in a form Codex 0.132.0 also accepts). Tokens from token count events. |
 | Grok | `grok --cwd <dir> <prompt>` (add `--always-approve` when commands are allowed). |
 | OpenCode | `opencode run <prompt>` in the lane folder (add `--auto` when commands are allowed). |
 | Gemini CLI | `gemini -p <prompt> --approval-mode auto_edit` (`yolo` when commands are allowed). |
