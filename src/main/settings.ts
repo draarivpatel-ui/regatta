@@ -1,6 +1,6 @@
 // Small JSON settings file in the app's user data folder.
 
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import { isCustomAgentKind } from '../shared/agents'
