@@ -401,7 +401,7 @@ export class PaneReturn {
   /** Whether a waiting pane could continue its own chat now. Only such a pane keeps the same chat from another one. */
   private canContinueChat(id: string, pane: SavedPane): boolean {
     const agent = this.deps.agents().find((a) => a.kind === pane.agent)
-    return Boolean(agent?.installed) && !this.missing.has(id) && pane.setupDone && pane.agent !== 'shell' && !this.signInMissing(pane) && pane.chat !== null
+    return Boolean(agent?.installed) && !this.missing.has(id) && !this.errors.has(id) && pane.setupDone && pane.agent !== 'shell' && !this.signInMissing(pane) && pane.chat !== null
   }
 
   private kindOf(id: string, pane: SavedPane): ReturnedKind {
