@@ -95,6 +95,7 @@ function addHugeIndexLane(withSubmodule: boolean): { worktreesDir: string; lane:
   sh(['worktree', 'add', '--no-checkout', '-b', `regatta/${name}`, lane, 'HEAD'], repo)
   sh(['update-index', '--index-info'], lane, indexInput)
   sh(['update-index', '--skip-worktree', '-z', '--stdin'], lane, skip.join(''))
+  sh(['config', 'core.sparseCheckout', 'true'], lane)
 
   if (withSubmodule) {
     const checkedOut = join(lane, submodulePath)
@@ -556,10 +557,36 @@ describe('scanStorage worktree state', () => {
       'assume-unchanged': 'unsaved',
       'assume-unchanged-same': 'merged',
       accent: 'unsaved',
-      'flagged-gone': 'merged',
+      'flagged-gone': 'unsaved',
       bisect: 'unsaved',
       merge: 'unsaved'
     })
+  }, 60000)
+
+  it('counts an unwatched deletion, mode or type change but allows an absent sparse path', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-unwatched-')
+    mkdirSync(join(repo, 'other'))
+    writeFileSync(join(repo, 'other', 'file'), 'tracked')
+    sh(['add', '.'], repo)
+    sh([...IDENTITY, 'commit', '-m', 'a nested file'], repo)
+    for (const flag of ['assume-unchanged', 'skip-worktree']) {
+      for (const change of ['mode', 'link', 'removed']) {
+        const lane = addWorktree(repo, worktreesDir, 'proj', flag + change)
+        const file = join(lane, 'README.md')
+        sh(['update-index', '--' + flag, 'README.md'], lane)
+        if (change === 'mode') chmodSync(file, 0o755)
+        else {
+          rmSync(file)
+          if (change === 'link') symlinkSync(join(repo, 'README.md'), file)
+        }
+      }
+    }
+    const sparse = addWorktree(repo, worktreesDir, 'proj', 'sparse')
+    sh(['sparse-checkout', 'set', '--cone', '--sparse-index', 'src'], sparse)
+    expect(existsSync(join(sparse, 'other', 'file'))).toBe(false)
+    const { leftovers } = await scanStorage(deps({ worktreesDir }))
+    expect(leftovers.map((l) => l.state)).toEqual([...Array(6).fill('unsaved'), 'merged'])
   }, 60000)
 
   it('sees new files when git is told not to show untracked ones', async () => {

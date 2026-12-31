@@ -5,7 +5,7 @@
 
 import { execFile, spawn } from 'node:child_process'
 import { lstat, opendir, type Dirent } from 'node:fs'
-import { lstat as lstatLater, readdir, readFile, realpath } from 'node:fs/promises'
+import { lstat as lstatLater, readdir, readFile, readlink, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type { EmptyTrashResult, TrashSelection, WorktreeSelection, LeftoverWorktree, LeftoverWorktreeState, LicenseNotice, StorageItem, StorageMeasurement, StorageReport } from '../shared/types'
 import { COULD_NOT_CHECK, TRASH_DIR_NAME, TRASH_LOCK_REASON, countCommitsOnlyOnBranch, emptyTrash, inUseInside, listTrash, mapLimit, operationInProgress, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity } from './heats/git-ops'
@@ -296,7 +296,7 @@ async function gitCommandParts(cwd: string): Promise<GitCommandParts> {
 }
 
 /** Runs git with an argument list (never a shell string) in `cwd`, with replace refs, hooks and filters switched off. */
-async function runGit(args: string[], cwd: string, input = '', timeout = GIT_TIMEOUT_MS): Promise<GitResult> {
+async function runGit(args: string[], cwd: string, input: string | Buffer = '', timeout = GIT_TIMEOUT_MS): Promise<GitResult> {
   let parts: GitCommandParts
   try {
     parts = await gitCommandParts(cwd)
@@ -556,8 +556,8 @@ function ignoredBudgetLeft(deadline: number): number {
 interface IndexNotes {
   /** Paths the index holds as submodules (mode 160000). */
   submodules: string[]
-  /** Per folder, the object id of each file marked skip-worktree or assume-unchanged: git status never says that one changed. */
-  unwatched: Map<string, Map<string, string>>
+  /** Per folder, the index entry of each file marked skip-worktree or assume-unchanged: git status never says that one changed. */
+  unwatched: Map<string, Map<string, { oid: string; mode: string; skip: boolean }>>
 }
 
 /**
@@ -570,14 +570,14 @@ async function indexNotes(real: string): Promise<IndexNotes> {
     await streamGitZ(['ls-files', '-z', '--stage', '-v'], real, GIT_TIMEOUT_MS, (row) => {
       const tab = row.indexOf('\t')
       const [tag, mode, oid] = row.slice(0, tab).split(' ')
-      if (tab === -1 || !tag || !oid) throw new Error('git gave an index line Regatta could not read')
+      if (tab === -1 || !tag || !mode || !oid) throw new Error('git gave an index line Regatta could not read')
       const path = row.slice(tab + 1)
       if (mode === '160000') notes.submodules.push(path)
       // -v: S is skip-worktree, a small letter is assume-unchanged.
       else if (tag === 'S' || tag !== tag.toUpperCase()) {
         const folder = dirname(path)
         if (!notes.unwatched.has(folder)) notes.unwatched.set(folder, new Map())
-        notes.unwatched.get(folder)!.set(path, oid)
+        notes.unwatched.get(folder)!.set(path, { oid, mode, skip: tag.toUpperCase() === 'S' })
       }
     })
   } catch (err) {
@@ -615,23 +615,45 @@ async function hasCheckedOutSubmodule(real: string, submodules: string[]): Promi
 }
 
 /**
- * True when a file git status was told not to watch is there with other content than the index has. Each
+ * True when a file git status was told not to watch differs from its index entry. Each
  * folder is read once, so a sparse checkout, whose marked files are not on disk, costs no look per file.
  */
 async function unwatchedFileChanged(real: string, unwatched: IndexNotes['unwatched']): Promise<boolean> {
   // The disk may spell a name with other capitals or accents than the index; the content decides below.
   const spelling = (name: string): string => name.normalize('NFC').toLowerCase()
   const here: [path: string, oid: string][] = []
+  let sparse: boolean | undefined
   for (const [folder, files] of unwatched) {
     let onDisk: Set<string>
     try {
       onDisk = new Set((await readdir(join(real, folder))).map(spelling))
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
-      if (code === 'ENOENT' || code === 'ENOTDIR') continue
-      throw err
+      if (code !== 'ENOENT') throw err
+      onDisk = new Set()
     }
-    for (const file of files) if (onDisk.has(spelling(basename(file[0])))) here.push(file)
+    for (const [path, { oid, mode, skip }] of files) {
+      if (!onDisk.has(spelling(basename(path)))) {
+        if (!skip) return true
+        if (sparse === undefined) {
+          const config = await runGit(['config', '--bool', '--get', 'core.sparseCheckout'], real)
+          sparse = !config.failed && config.stdout.trim() === 'true'
+        }
+        if (!sparse) return true
+        continue
+      }
+      const file = join(real, path)
+      const st = await lstatLater(file)
+      if (mode === '120000') {
+        if (!st.isSymbolicLink()) return true
+        // The index stores the link text. Never hash the file it points to.
+        const hash = await runGit(['hash-object', '--stdin'], real, await readlink(file, { encoding: 'buffer' }))
+        if (hash.failed || hash.stdout.trim() !== oid) return true
+      } else {
+        if (!st.isFile() || mode !== (st.mode & 0o100 ? '100755' : '100644')) return true
+        here.push([path, oid])
+      }
+    }
   }
   if (here.length === 0) return false
   // hash-object reads one name a line and unquotes one that starts with a quote; such a name counts as changed.
