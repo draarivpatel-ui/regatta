@@ -27,6 +27,8 @@ export function returnedText(pane: ReturnedPane, now: number): ReturnedText {
       return say(`${lastUsed(pane.lastUsed, now)} A saved goal or timed task may start again and use your plan.`.trim(), 'Continue chat')
     case 'new':
       return say('Regatta cannot reopen this chat. This starts a new one.', start)
+    case 'unused':
+      return say('This starts a new chat.', start)
     case 'open':
       return say('This chat is open in another pane.', 'Start a new chat')
     case 'terminal':
@@ -37,6 +39,8 @@ export function returnedText(pane: ReturnedPane, now: number): ReturnedText {
       return say('Setup did not finish. Starting now skips it.', start)
     case 'no-folder':
       return say('Regatta cannot find this folder. It may be moved or deleted, or its disk is unplugged.', 'Look again', true)
+    case 'unlooked':
+      return say('Regatta could not look at this folder yet. Its disk may be slow or not connected.', 'Look again', true)
     case 'not-installed':
       return say(`${name} is not installed.`, 'Look again', true)
     case 'no-agent':

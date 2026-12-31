@@ -78,7 +78,9 @@ export function FleetSidebar(): React.JSX.Element {
   const workspace = useSessions((s) => s.workspace)
   const { sidebarTab, setSidebarTab, setSidebarOpen, sidebarOpen } = useUi()
   const projects = new Set(sessions.map((s) => s.cwd)).size
-  const agentsIn = `${sessions.length === 1 ? '1 agent' : `${sessions.length} agents`} in ${projects <= 1 ? (workspace?.name ?? '1 folder') : `${projects} folders`}`
+  const count = sessions.length === 1 ? '1 agent' : `${sessions.length || (returned.length > 0 ? 'No' : 0)} agents`
+  // Panes from last time stand below it too, and they can be in other folders.
+  const agentsIn = returned.length > 0 ? `${count} running` : `${count} in ${projects <= 1 ? (workspace?.name ?? '1 folder') : `${projects} folders`}`
 
   return (
     <aside className={cx('flex w-[300px] min-w-0 shrink flex-col overflow-hidden border-l border-line bg-chrome', !sidebarOpen && 'hidden')} data-testid="fleet-sidebar">

@@ -144,11 +144,9 @@ export function CodeMode(): React.JSX.Element {
     return () => ro.disconnect()
   }, [])
 
-  // Says that the panes from last time are on screen, and that the window still answers a moment later.
+  // Says that the panes from last time are in the window. This does not run when showing them went wrong.
   useEffect(() => {
-    if (returnAttempt === 0) return
-    const timer = setTimeout(() => void bridge.invoke('panes:drawn'), 500)
-    return () => clearTimeout(timer)
+    if (returnAttempt > 0) void bridge.invoke('panes:drawn')
   }, [returnAttempt])
 
   const layout = getLayout(layoutId)

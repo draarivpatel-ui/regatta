@@ -18,6 +18,8 @@ describe('what a pane from before a restart says', () => {
 
   it('has a button that says what it does', () => {
     expect(text('new', { agent: 'gemini' })).toEqual({ line: 'Regatta cannot reopen this chat. This starts a new one.', button: 'Start Gemini CLI', looks: false })
+    expect(text('unused')).toEqual({ line: 'This starts a new chat.', button: 'Start Claude Code', looks: false })
+    expect(text('unlooked')).toEqual({ line: 'Regatta could not look at this folder yet. Its disk may be slow or not connected.', button: 'Look again', looks: true })
     expect(text('open')).toMatchObject({ line: 'This chat is open in another pane.', button: 'Start a new chat' })
     expect(text('sign-in')).toMatchObject({ line: 'The sign-in for this chat was removed. A new chat uses your default sign-in.', button: 'Start a new chat' })
     expect(text('terminal', { agent: 'shell' })).toEqual({ line: `Last used yesterday, ${clock(at(30, 18))}.`, button: 'Open a new terminal', looks: false })

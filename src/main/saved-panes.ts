@@ -3,7 +3,7 @@
 //
 // The file names folders, agents and chats by their ids. No arguments, commands, prompts or screen text ever go in.
 
-import { closeSync, constants, fstatSync, openSync, readSync, readdirSync, rmSync } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, openSync, readSync, readdirSync, rmSync } from 'node:fs'
 import { open, readdir } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
 import { isBuiltInAgentKind, isCustomAgentKind } from '../shared/agents'
@@ -14,9 +14,11 @@ import { writePrivateFile } from './atomic'
 export const PANES_FILE = 'regatta-panes.json'
 /** Every file of this feature: the panes, those that were set aside, the counter of starts, and what a crash left half written. */
 const OWN_FILE = /^regatta-panes[-.]/
-const PANES_FILES = /^regatta-panes(\.aside(-\d+)?)?\.json$/
-const MAX_PANES = 64
-const MAX_BYTES = 256 * 1024
+/** Panes that were left out of a start. */
+export const ASIDE_FILE = /^regatta-panes\.aside(-\d+)?\.json$/
+export const START_FILE = 'regatta-panes-start.json'
+const MAX_PANES = 256
+const MAX_BYTES = 1024 * 1024
 const SAVE_MS = 500
 /** Chats a Codex pane named that were not looked at yet. A helper of the agent can report under an id of its own. */
 const MAX_UNCHECKED = 20
@@ -29,6 +31,8 @@ export interface SavedPane {
   account: string | null
   /** The id the agent itself gave the chat. Only Claude Code and Codex tell us. */
   chat: string | null
+  /** Whether anything was sent to the agent, so that there is a chat it could have gone on with. */
+  begun: boolean
   lastUsed: number | null
   /** False while the folder of an isolated pane is still being set up. */
   setupDone: boolean
@@ -49,6 +53,23 @@ export function resumeArgs(agent: AgentKind, chat: string): string[] {
   return agent === 'claude' ? ['--resume', chat] : agent === 'codex' ? ['resume', chat] : []
 }
 
+/** What opens another chat in Codex 0.180.0, or a copy of this one with an id of its own. */
+const CODEX_OPENS = ['new', 'clear', 'resume', 'fork', 'side', 'agents', 'worktree', 'cd', 'archive', 'delete']
+
+/**
+ * Can Enter on this line take a Codex pane to another chat? Codex runs the first command that begins like the line. `edited`:
+ * other keys were pressed too, so the line can be another one, chosen in a menu or, once there was a command (`before`), made
+ * from that. When it is not sure the answer is yes: Codex names the chat again after its next turn.
+ */
+export function opensOtherChat(line: string, edited: boolean, before: boolean): boolean {
+  if (edited && (line === '' || before)) return true
+  return [...line.matchAll(/\/([^\s/]*)(\s?)/g)].some(
+    ({ index, 1: name = '', 2: more }) =>
+      // Keys such as Ctrl-U can have removed what stands before the command.
+      (index === 0 || edited) && CODEX_OPENS.some((command) => (more ? command === name : command.startsWith(name)))
+  )
+}
+
 /** Text that is safe to show: no control characters and none that turn the direction of the text. */
 function plainText(value: unknown, maxBytes: number): value is string {
   return typeof value === 'string' && value !== '' && Buffer.byteLength(value) <= maxBytes && !/[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(value)
@@ -58,9 +79,14 @@ function isFolder(value: unknown): value is string {
   return plainText(value, 1024) && isAbsolute(value) && resolve(value) === value
 }
 
+/** Whether a pane can be saved: one in a folder with a name that is not safe to show is not read again. */
+function canSave({ cwd, worktree }: SavedPane): boolean {
+  return isFolder(cwd) && (worktree === null || isFolder(worktree))
+}
+
 function readPane(raw: unknown, now: number): SavedPane | null {
   if (typeof raw !== 'object' || raw === null) return null
-  const { agent, cwd, worktree, branch, account, chat, lastUsed, setupDone } = raw as Record<string, unknown>
+  const { agent, cwd, worktree, branch, account, chat, begun, lastUsed, setupDone } = raw as Record<string, unknown>
   if (typeof agent !== 'string' || !(isBuiltInAgentKind(agent) || isCustomAgentKind(agent)) || !isFolder(cwd)) return null
   if (worktree !== null && !(isFolder(worktree) && (cwd === worktree || cwd.startsWith(`${worktree}/`)))) return null
   return {
@@ -70,6 +96,7 @@ function readPane(raw: unknown, now: number): SavedPane | null {
     branch: plainText(branch, 255) ? branch : null,
     account: typeof account === 'string' && /^(claude|codex):[\w-]{1,80}$/.test(account) ? account : null,
     chat: isChatId(chat) && resumeArgs(agent, chat).length > 0 ? chat : null,
+    begun: begun === true,
     lastUsed: typeof lastUsed === 'number' && lastUsed > 0 && lastUsed <= now ? lastUsed : null,
     setupDone: setupDone === true
   }
@@ -94,9 +121,9 @@ export function readOwnFile(file: string): string {
 
 /**
  * Reads a file of panes. Null when there is none; throws when it cannot be used. A pane with something wrong in it is left out
- * and the others stay.
+ * and the others stay. `lost` says how many are not here, also those that could not be saved.
  */
-export function readPanesFile(file: string, now = Date.now()): { panes: SavedPane[]; layout: SavedLayout | null } | null {
+export function readPanesFile(file: string, now = Date.now()): { panes: SavedPane[]; layout: SavedLayout | null; lost: number } | null {
   let text: string
   try {
     text = readOwnFile(file)
@@ -104,24 +131,42 @@ export function readPanesFile(file: string, now = Date.now()): { panes: SavedPan
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw err
   }
-  const stored = JSON.parse(text) as { version?: unknown; layout?: { id?: unknown; pinned?: unknown } | null; panes?: unknown } | null
+  const stored = JSON.parse(text) as { version?: unknown; layout?: { id?: unknown; pinned?: unknown } | null; panes?: unknown; lost?: unknown } | null
   if (stored?.version !== 1 || !Array.isArray(stored.panes)) throw new Error('The file is from another version.')
   const layout = LAYOUTS.find((l) => l.id === stored.layout?.id)
+  const panes = stored.panes.slice(0, MAX_PANES).map((pane) => readPane(pane, now)).filter((pane) => pane !== null)
   return {
-    panes: stored.panes.slice(0, MAX_PANES).map((pane) => readPane(pane, now)).filter((pane) => pane !== null),
+    panes,
+    lost: stored.panes.length - panes.length + (Number.isSafeInteger(stored.lost) && (stored.lost as number) > 0 ? (stored.lost as number) : 0),
     layout: layout ? { id: layout.id, pinned: stored.layout?.pinned === true } : null
   }
 }
 
-/** Every folder that a file of panes names, also one that was set aside or is of a newer version. Read only. */
-export function savedFolders(dir: string): string[] {
-  let names: string[] = []
+export interface Starts {
+  /** Starts in a row that brought panes back and did not go well. */
+  starts: number
+  /** In how many of them the window failed, and not all of Regatta. */
+  windows: number
+  /** The files with panes that were left out, until the person brings them back or closes the note about them. */
+  aside: string[]
+  /** Why they were left out. */
+  why?: string
+}
+
+export function readStarts(dir: string): Starts {
+  const count = (value: unknown): number => (typeof value === 'number' && value > 0 ? value : 0)
   try {
-    names = readdirSync(dir).filter((name) => PANES_FILES.test(name))
+    const { starts, windows, aside, why } = JSON.parse(readOwnFile(join(dir, START_FILE))) as Record<string, unknown>
+    const known = (Array.isArray(aside) ? aside : []).filter((name): name is string => typeof name === 'string' && ASIDE_FILE.test(name) && existsSync(join(dir, name)))
+    return { starts: count(starts), windows: count(windows), aside: known, why: typeof why === 'string' ? why : undefined }
   } catch {
-    // No app data folder, no files.
+    return { starts: 0, windows: 0, aside: [] }
   }
-  return names.flatMap((name) => {
+}
+
+/** Every folder of the saved panes, and of those that were left out while the window still offers them. Read only. */
+export function savedFolders(dir: string): string[] {
+  return [PANES_FILE, ...readStarts(dir).aside].flatMap((name) => {
     try {
       const { panes } = JSON.parse(readOwnFile(join(dir, name))) as { panes: Record<string, unknown>[] }
       return panes.flatMap((pane) => [pane['cwd'], pane['worktree']]).filter(isFolder)
@@ -174,6 +219,10 @@ interface Slot {
   info: SessionInfo | null
   unchecked: string[]
   checking?: boolean
+  /** Goes up when the pane may be in another chat, so that nothing from before counts any more. */
+  moves: number
+  /** A line that began with a slash was sent. */
+  commands?: boolean
 }
 
 export interface PaneListDeps {
@@ -198,7 +247,7 @@ export class PaneList {
   /** A pane was opened, or one from before the restart was started and keeps its place and its chat. */
   opened(info: SessionInfo, setupDone: boolean, chat: string | null): void {
     const { agent, worktree, branch, account } = info
-    const slot: Slot = { id: info.id, info, unchecked: [], pane: { agent, cwd: resolve(info.cwd), worktree, branch, account, chat, lastUsed: Date.now(), setupDone } }
+    const slot: Slot = { id: info.id, info, unchecked: [], moves: 0, pane: { agent, cwd: resolve(info.cwd), worktree, branch, account, chat, begun: chat !== null, lastUsed: Date.now(), setupDone } }
     const at = this.slots.findIndex((s) => s.id === info.id)
     if (at === -1) this.slots.push(slot)
     else this.slots[at] = slot
@@ -209,13 +258,23 @@ export class PaneList {
     this.patch(id, { setupDone: true })
   }
 
-  prompted(id: string): void {
-    this.patch(id, { lastUsed: Date.now() })
+  /** Enter was pressed. `edited`: the agent may have got another line than this one. */
+  submitted(id: string, line: string, edited: boolean): void {
+    this.patch(id, { begun: true, lastUsed: Date.now() })
+    const slot = this.find(id)
+    if (slot?.pane.agent !== 'codex') return
+    const other = opensOtherChat(line, edited, slot.commands === true)
+    slot.commands ||= line.startsWith('/')
+    if (!other) return
+    // It is not known which chat it is now.
+    slot.unchecked = []
+    slot.moves++
+    if (slot.pane.chat !== null) this.patch(id, { chat: null }, true)
   }
 
   /** Claude Code names its chat. `empty`: this one has just begun, so it only says that the one before is over. */
   learned(id: string, chat: string, empty = false): void {
-    if (this.find(id)?.pane.chat !== chat) this.patch(id, { chat: empty ? null : chat }, true)
+    if (this.find(id)?.pane.chat !== chat) this.patch(id, empty ? { chat: null, begun: false } : { chat, begun: true }, true)
   }
 
   /** Codex names the chat a turn ended in. While nothing is saved, nothing is looked up either. */
@@ -236,7 +295,7 @@ export class PaneList {
 
   /** Puts panes from before a restart in the list, behind those that are there. Nothing is started. */
   bringBack(panes: { id: string; pane: SavedPane }[]): void {
-    this.slots.push(...panes.map(({ id, pane }) => ({ id, pane, info: null, unchecked: [] })))
+    this.slots.push(...panes.map(({ id, pane }) => ({ id, pane, info: null, unchecked: [], moves: 0 })))
     this.touch(true)
   }
 
@@ -293,7 +352,10 @@ export class PaneList {
     slot.checking = true
     while (slot.unchecked.length > 0) {
       for (const chat of slot.unchecked.splice(0).reverse()) {
-        if (!(await isOwnCodexChat(this.deps.codexHome(slot.pane.account), chat))) continue
+        const { moves } = slot
+        const own = await isOwnCodexChat(this.deps.codexHome(slot.pane.account), chat)
+        if (slot.moves !== moves) break
+        if (!own) continue
         this.learned(slot.id, chat)
         break
       }
@@ -314,7 +376,8 @@ export class PaneList {
   /** Saves now what waits to be saved. False when the file does not hold the list of panes. */
   saveNow(): boolean {
     if (!this.saving) return false
-    const text = JSON.stringify({ version: 1, layout: this.view, panes: this.slots.slice(0, MAX_PANES).map((slot) => slot.pane) })
+    const panes = this.slots.map((slot) => slot.pane).filter(canSave).slice(0, MAX_PANES)
+    const text = JSON.stringify({ version: 1, layout: this.view, panes, lost: this.slots.length - panes.length })
     if (text === this.written) return true
     try {
       writePrivateFile(join(this.deps.dir, PANES_FILE), text)

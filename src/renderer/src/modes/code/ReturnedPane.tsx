@@ -43,6 +43,7 @@ export function ReturnedPane({ pane, focused }: { pane: ReturnedPaneInfo; focuse
     <section
       ref={section}
       tabIndex={-1}
+      aria-label={`${agentDefinition(agent).name}, ${basename(cwd)}, from last time`}
       data-testid="returned-pane"
       data-session={id}
       data-kind={pane.kind}
@@ -75,13 +76,15 @@ export function ReturnedPane({ pane, focused }: { pane: ReturnedPaneInfo; focuse
       </header>
       <div className="flex min-h-0 flex-1 overflow-y-auto p-4">
         <div className="m-auto flex max-w-[380px] flex-col items-center gap-3 text-center">
-          <p className="text-[12.5px] leading-relaxed text-muted" data-testid="returned-line">
+          {/* A screen reader reads the line with the button, and says it when it changes, for example to why a start failed. */}
+          <p id={`returned-line-${id}`} aria-live="polite" className="text-[12.5px] leading-relaxed text-muted" data-testid="returned-line">
             {line}
           </p>
           {button && (
             <Button
               variant="outline"
               data-testid="returned-start"
+              aria-describedby={`returned-line-${id}`}
               aria-label={`${button}, ${agentDefinition(agent).name}, ${basename(cwd)}`}
               disabled={busy}
               onClick={() => void press()}

@@ -31,6 +31,7 @@ export default async function panesReturnStarts() {
       .waitForFunction((count) => document.querySelectorAll('[data-testid=returned-pane]').length === count && !document.querySelector('[data-testid=pane]'), n, { timeout: 8000 })
       .then(() => true)
       .catch(() => false)
+  const noteText = (t) => t.win.locator('[data-testid=return-notice]').innerText({ timeout: 5000 }).catch(() => '')
   // The window has said by then that it showed the panes.
   const drawn = (t) => t.win.waitForTimeout(900)
 
@@ -59,17 +60,39 @@ export default async function panesReturnStarts() {
     await quit(t)
     t.check('and they stay', saved().length === 3 && files() === 'regatta-panes.json', files())
 
-    // The window goes blank and the person quits: that is no good start.
-    t = await open('blank')
+    const count = join(profile, 'regatta-panes-start.json')
+    const failed = () => JSON.parse(readFileSync(count, 'utf8')).windows
+    // A window that was only slow is fine again once it answers, and so is a quit right after the panes came.
+    t = await open('slow')
     await shows(t, 3)
-    await drawn(t)
-    await t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer())
-    await new Promise((resolve) => setTimeout(resolve, 500))
+    const tell = (event) => t.app.evaluate(({ BrowserWindow }, name) => void BrowserWindow.getAllWindows()[0].emit(name), event)
+    await tell('unresponsive')
+    t.check('a window that does not answer is noted', failed() === 1)
+    await tell('responsive')
+    t.check('and not any more when it answers', failed() === 0)
     await quit(t)
-    t.check('a window that crashed leaves the start counted, also after a normal quit', existsSync(join(profile, 'regatta-panes-start.json')) && saved().length === 3, files())
+    t.check('that was a good start', !existsSync(count))
 
-    plant(Array.from({ length: 18 }, () => pane('shell')))
+    // The window goes blank and the person quits: that is no good start.
+    for (const n of [1, 2]) {
+      t = await open(`blank-${n}`)
+      await shows(t, 3)
+      await t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer())
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      await quit(t)
+      t.check('a window that crashed leaves the start counted, also after a normal quit', existsSync(count) && failed() === n && saved().length === 3, files())
+    }
+    t = await open('after-blank')
+    const note = t.win.locator('[data-testid=return-notice]')
+    await note.waitFor({ timeout: 5000 })
+    t.check('the note says that it was the window', (await note.innerText()).includes('The window stopped working twice with your panes in it, so Regatta left them out this time.'))
+    await t.win.click('[data-testid=return-notice-close]')
+    t.check('closing the note keeps the file', (await note.waitFor({ state: 'detached', timeout: 5000 }).then(() => true, () => false)) && files().includes('regatta-panes.aside.json') && !existsSync(count), files())
+    await quit(t)
+
+    plant([...Array.from({ length: 18 }, () => pane('shell')), { ...pane('shell'), cwd: '/a/../b' }])
     t = await open('many')
+    t.check('a pane that could not be kept is said to be so', (await noteText(t)).includes('1 pane from last time could not be kept.'))
     t.check('of 18 panes the grid shows 16 and the Fleet all', (await shows(t, 16)) && (await t.win.locator('[data-testid=fleet-returned-row]').count()) === 18)
     t.check('and no terminal was made for them', (await t.win.locator('.xterm').count()) === 0 && (await t.win.evaluate(() => window.regatta.invoke('session:list'))).length === 0)
     await drawn(t)
@@ -77,7 +100,7 @@ export default async function panesReturnStarts() {
 
     writeFileSync(file, '{"version":1,"pan')
     t = await open('broken')
-    t.check('a file that cannot be read is said to be so, and kept', (await t.win.locator('[data-testid=return-notice]').innerText()).includes('Your panes from last time could not be read.') && readFileSync(join(profile, 'regatta-panes.aside.json'), 'utf8') === '{"version":1,"pan')
+    t.check('a file that cannot be read is said to be so, and kept', (await t.win.locator('[data-testid=return-notice]').innerText()).includes('Your panes from last time could not be read.') && readFileSync(join(profile, 'regatta-panes.aside-2.json'), 'utf8') === '{"version":1,"pan')
     await t.win.evaluate(() => window.regatta.invoke('prefs:set', { returnPanes: false }))
     t.check('turned off, every file of it is gone', files() === '', files())
     await quit(t)

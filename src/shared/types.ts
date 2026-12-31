@@ -323,11 +323,13 @@ export interface MemorySample {
 export type ReturnedKind =
   | 'chat'
   | 'new' // the agent did not tell us which chat it was
+  | 'unused' // nothing was ever sent to the agent
   | 'open' // another pane has this chat open
   | 'terminal'
   | 'sign-in' // the sign-in of the chat was removed
   | 'setup' // the folder of an isolated pane was not finished
   | 'no-folder'
+  | 'unlooked' // the disk of the folder gave no answer
   | 'no-agent' // removed from Settings
   | 'not-installed'
 

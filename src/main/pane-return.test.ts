@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AGENTS } from '../shared/agents'
 import type { DetectedAgent, ReturnedPanes } from '../shared/types'
 
-const disk = vi.hoisted(() => ({ calls: [] as string[], full: false, hang: '' }))
+const disk = vi.hoisted(() => ({ calls: [] as string[], full: false, hang: '', refuse: '', ends: [] as (() => void)[] }))
 vi.mock('node:fs', async (original) => {
   const real = await original<typeof import('node:fs')>()
   const watched = Object.fromEntries(
@@ -29,7 +29,10 @@ vi.mock('node:fs/promises', async (original) => {
   // At once, because the clock of these tests is set by hand and would run ahead of the disk.
   return {
     ...real,
-    stat: async (path: string) => (disk.hang && path.startsWith(disk.hang) ? new Promise(() => undefined) : statSync(path)),
+    stat: async (path: string) => {
+      if (disk.refuse && path.startsWith(disk.refuse)) throw Object.assign(new Error('not allowed'), { code: 'EPERM' })
+      return disk.hang && path.startsWith(disk.hang) ? new Promise((_, end) => disk.ends.push(() => end(new Error('EIO')))) : statSync(path)
+    },
     lstat: async (path: string) => lstatSync(path)
   }
 })
@@ -52,6 +55,9 @@ const { SessionManager } = await import('./sessions')
 const CHAT = '550e8400-e29b-41d4-a716-446655440000'
 const COUNT = 'regatta-panes-start.json'
 const ASIDE = 'regatta-panes.aside.json'
+const SECOND = 'regatta-panes.aside-2.json'
+const WINDOW = 'The window stopped working twice with your panes in it, so Regatta left them out this time.'
+const BOTH = 'Regatta closed once and its window stopped working once while opening your panes, so it left them out this time.'
 const TWICE = 'Regatta closed twice while opening your panes, so it left them out this time.'
 let dir = ''
 let work = ''
@@ -67,7 +73,8 @@ beforeEach(() => {
 })
 afterEach(() => {
   disk.full = terminal.broken = false
-  disk.hang = ''
+  disk.hang = disk.refuse = ''
+  disk.ends.length = 0
   for (const end of open.splice(0)) end()
   vi.useRealTimers()
   vi.restoreAllMocks()
@@ -77,7 +84,7 @@ afterEach(() => {
 const wait = async (ms: number): Promise<void> => void (await vi.advanceTimersByTimeAsync(ms))
 const until = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: 5000 })
 const agent = (kind: 'claude' | 'codex' | 'gemini' | 'shell', installed = true): DetectedAgent => ({ ...AGENTS[kind], installed, path: installed ? `/bin/${kind}` : null, version: null })
-const pane = (patch: object = {}): object => ({ agent: 'claude', cwd: work, worktree: null, branch: null, account: 'claude:system', chat: CHAT, lastUsed: 5, setupDone: true, ...patch })
+const pane = (patch: object = {}): object => ({ agent: 'claude', cwd: work, worktree: null, branch: null, account: 'claude:system', chat: CHAT, begun: true, lastUsed: 5, setupDone: true, ...patch })
 const plant = (...panes: object[]): void => writeFileSync(join(dir, PANES_FILE), JSON.stringify({ version: 1, layout: { id: 'six', pinned: true }, panes }), { mode: 0o600 })
 const files = (): string[] => readdirSync(dir).filter((name) => name.startsWith('regatta-panes')).sort()
 const saved = (name = PANES_FILE): Record<string, unknown>[] => JSON.parse(readFileSync(join(dir, name), 'utf8')).panes
@@ -85,6 +92,7 @@ const saved = (name = PANES_FILE): Record<string, unknown>[] => JSON.parse(readF
 /** The app from its start on. `kill` is a crash, `quit` the normal way out. */
 function app({ on = true, locked = true, slow = false, agents = [agent('claude'), agent('codex'), agent('gemini'), agent('shell')] } = {}) {
   let last: ReturnedPanes | null = null
+  const said: (string | null | undefined)[] = []
   const list = new PaneList({ dir, codexHome: () => dir, changed: () => back.changed() })
   const manager = new SessionManager({
     env: () => ({}),
@@ -108,7 +116,10 @@ function app({ on = true, locked = true, slow = false, agents = [agent('claude')
       if (slow) await new Promise((r) => setTimeout(r, 100))
       return manager.create(...args)
     },
-    emit: (state) => (last = state)
+    emit: (state) => {
+      last = state
+      said.push(state.panes[0]?.error)
+    }
   })
   if (on) back.open()
   let ended = false
@@ -125,7 +136,7 @@ function app({ on = true, locked = true, slow = false, agents = [agent('claude')
     const { id, kind } = back.state().panes[i]!
     await back.start(id, kind, 80, 24)
   }
-  return { back, list, manager, quit, kill, kinds, press, agents, last: () => last }
+  return { back, list, manager, quit, kill, kinds, press, agents, said, last: () => last }
 }
 
 describe('with the setting off', () => {
@@ -212,10 +223,11 @@ describe('panes that came back', () => {
       pane({ account: 'claude:work' }),
       pane({ account: 'codex:system' }),
       pane({ setupDone: false, chat: null }),
-      pane({ chat: null })
+      pane({ chat: null }),
+      pane({ chat: null, begun: false })
     )
     const { kinds } = app({ agents: [agent('claude'), agent('codex', false)] })
-    await until(() => expect(kinds()).toEqual(['no-folder', 'no-folder', 'no-agent', 'not-installed', 'sign-in', 'sign-in', 'setup', 'new']))
+    await until(() => expect(kinds()).toEqual(['no-folder', 'no-folder', 'no-agent', 'not-installed', 'sign-in', 'sign-in', 'setup', 'new', 'unused']))
     writeFileSync(join(lane, '.git'), 'gitdir: elsewhere')
     expect(spawned).toEqual([])
   })
@@ -248,10 +260,14 @@ describe('panes that came back', () => {
 
   it('stay and say why when the start fails', async () => {
     plant(pane())
-    const { back, press, quit } = app()
+    const { back, press, quit, said } = app()
     terminal.broken = true
     await press()
     expect(back.state().panes).toMatchObject([{ kind: 'chat', error: 'no terminal left' }])
+    // The words go away and come again, so that a screen reader says them at every try.
+    said.length = 0
+    await press()
+    expect(said).toEqual([null, 'no terminal left'])
     terminal.broken = false
     await press()
     expect(spawned).toHaveLength(1)
@@ -282,8 +298,38 @@ describe('panes that came back', () => {
     expect(spawned).toHaveLength(1)
     await wait(2000)
     await wait(2000)
-    await until(() => expect(kinds()).toEqual(Array(6).fill('no-folder')))
+    // Not one of them is said to be gone, as nobody could look.
+    await until(() => expect(kinds()).toEqual(Array(6).fill('unlooked')))
     expect(back.state().panes).toHaveLength(6)
+    // Once the disk answers they are looked at.
+    disk.hang = ''
+    for (const end of disk.ends) end()
+    await wait(0)
+    await back.lookAgain(back.state().panes[0]!.id)
+    expect(kinds()).toEqual(Array(6).fill('no-folder'))
+  })
+
+  it('do not take a disk that hangs, or that may not be looked at, for a folder that is gone', async () => {
+    disk.hang = '/Volumes/net'
+    disk.refuse = join(dir, 'locked')
+    plant(pane({ cwd: '/Volumes/net/a' }), pane({ cwd: '/Volumes/net/b' }), pane({ cwd: '/Volumes/net/c' }), pane({ cwd: join(dir, 'locked') }), pane({ cwd: join(dir, 'gone') }), pane({ chat: null }))
+    const { kinds, press } = app()
+    await wait(2000)
+    // The panes of one dead disk do not keep the others from being looked at.
+    await until(() => expect(kinds()).toEqual(['unlooked', 'unlooked', 'unlooked', 'unlooked', 'no-folder', 'new']))
+    await press(5)
+    expect(spawned).toHaveLength(1)
+  })
+
+  it('say how many could not be kept, once', async () => {
+    plant(pane(), pane({ cwd: 'nowhere' }), pane({ cwd: '/a/../b' }))
+    const first = app()
+    expect(first.back.state().notice).toEqual({ text: '2 panes from last time could not be kept.', again: false })
+    first.back.dismiss()
+    expect(first.back.state().notice).toBe(null)
+    first.back.drawn()
+    first.quit()
+    expect(app().back.state().notice).toBe(null)
   })
 })
 
@@ -342,7 +388,44 @@ describe('starts that go wrong', () => {
       await wait(30_000)
       a.quit()
     }
-    expect(app().back.state().panes).toEqual([])
+    expect(app().back.state()).toMatchObject({ panes: [], notice: { text: WINDOW, again: true } })
+  })
+
+  it('say what happened when it was one of each, also after more starts', () => {
+    plant(pane())
+    app().kill()
+    const second = app()
+    second.back.drawn()
+    second.back.windowFailed()
+    second.kill()
+    app().quit()
+    expect(app().back.state().notice?.text).toBe(BOTH)
+  })
+
+  it('do not count when the window was only slow', async () => {
+    plant(pane())
+    for (let i = 0; i < 3; i++) {
+      const a = app()
+      await shown(a, 5000)
+      a.back.windowFailed()
+      await wait(30_000)
+      expect(files()).toContain(COUNT)
+      a.back.windowAnswers()
+      await wait(19_000)
+      expect(files()).toContain(COUNT)
+      await wait(1000)
+      expect(files()).toEqual([PANES_FILE])
+      a.kill()
+    }
+    // Slow before it showed anything, and quit at once after it did.
+    app().kill()
+    const slow = app()
+    slow.back.windowFailed()
+    slow.back.windowAnswers()
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+    slow.back.drawn()
+    slow.quit()
+    expect(files()).toEqual([PANES_FILE])
   })
 
   it('are forgotten after 20 seconds, or at a normal quit once the panes were shown', async () => {
@@ -369,20 +452,60 @@ describe('starts that go wrong', () => {
     app().quit()
     const fourth = app()
     expect(fourth.back.state().notice).toEqual({ text: TWICE, again: true })
+    // Its folders count as in use as long as the window says why.
+    expect(savedFolders(dir)).toContain(work)
     fourth.back.dismiss()
+    expect(savedFolders(dir)).toEqual([])
     fourth.quit()
     const fifth = app()
     expect(fifth.back.state().notice).toBe(null)
     expect(files()).toEqual([ASIDE, PANES_FILE])
   })
 
+  it('offer everything that was left out, and keep only the newest file after the note is closed', async () => {
+    const leaveOut = (cwd: string): void => {
+      plant(pane({ cwd }))
+      app().kill()
+      app().kill()
+      app().quit()
+    }
+    const other = join(dir, 'other')
+    mkdirSync(other)
+    leaveOut(work)
+    leaveOut(other)
+    expect(savedFolders(dir)).toEqual(expect.arrayContaining([work, other]))
+    const { back, quit } = app()
+    back.tryAgain()
+    expect(back.state()).toMatchObject({ notice: null, panes: [{ cwd: work }, { cwd: other }] })
+    expect(files()).toEqual([COUNT, PANES_FILE])
+    back.drawn()
+    quit()
+
+    leaveOut(work)
+    app().back.dismiss()
+    expect(files()).toEqual([ASIDE, PANES_FILE])
+    leaveOut(other)
+    app().back.dismiss()
+    expect(files()).toEqual([SECOND, PANES_FILE])
+    expect(saved(SECOND)[0]).toMatchObject({ cwd: other })
+  })
+
   it('never write over a file that was set aside', () => {
     writeFileSync(join(dir, ASIDE), 'from before')
     writeFileSync(join(dir, PANES_FILE), '{"version":2,"panes":[]}', { mode: 0o600 })
     const { back, quit } = app()
-    expect(back.state().notice).toEqual({ text: 'Your panes from last time could not be read.', again: false })
+    const unread = { text: 'Your panes from last time could not be read.', again: true }
+    expect(back.state().notice).toEqual(unread)
     expect(readFileSync(join(dir, ASIDE), 'utf8')).toBe('from before')
-    expect(readFileSync(join(dir, 'regatta-panes.aside-2.json'), 'utf8')).toContain('"version":2')
+    expect(readFileSync(join(dir, SECOND), 'utf8')).toContain('"version":2')
+    // A newer Regatta may have written it, so it stays until it can be read or the note is closed.
+    back.tryAgain()
+    expect(back.state().notice).toEqual(unread)
+    plant(pane())
+    renameSync(join(dir, PANES_FILE), join(dir, SECOND))
+    back.tryAgain()
+    expect(back.state()).toMatchObject({ notice: null, panes: [{ kind: 'chat' }] })
+    back.close(back.state().panes[0]!.id)
     quit()
     expect(saved()).toEqual([])
   })

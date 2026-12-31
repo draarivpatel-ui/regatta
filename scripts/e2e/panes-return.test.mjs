@@ -29,11 +29,16 @@ if (name === 'codex' && !chat) {
   writeFileSync(day + '/rollout-x-' + chat + '.jsonl', JSON.stringify({ type: 'session_meta', payload: { id: chat, source: 'cli' } }) + '\\n')
 }
 process.stdin.setRawMode?.(true)
+let line = ''
 process.stdout.write(name + (resumed && chat === resumed ? ' continues ' + chat : ' is new') + '\\r\\n> ')
 process.stdin.on('data', (data) => {
   appendFileSync(log + '/bytes', JSON.stringify([name, String(data)]) + '\\n')
   process.stdout.write(String(data).replace(/\\r/g, '\\r\\n'))
-  if (!String(data).includes('\\r')) return
+  line += data
+  if (!line.includes('\\r')) return
+  const fresh = line.startsWith('/new')
+  line = ''
+  if (fresh) return
   hook('UserPromptSubmit', { prompt: 'words' })
   hook('Stop')
   const notify = args.find((a) => a.startsWith('notify='))
@@ -123,8 +128,12 @@ export default async function panesReturn() {
       await create(t, { agent: 'shell', cwd: notes })
       await create(t, { agent: 'gemini', isolate: true })
       await until(t, () => starts().length === 4)
-      for (const i of [0, 1]) await t.typeInto(i, 'words of a prompt')
+      for (const i of [0, 1, 2]) await t.typeInto(i, 'words of a prompt')
       t.check('the chats of Claude Code and Codex are saved after a prompt', await until(t, () => existsSync(file) && saved().filter((p) => p.chat).length === 2))
+      await t.typeInto(1, '/new')
+      t.check('after /new in Codex its chat is not known until a turn has finished', await until(t, () => saved()[1].chat === null))
+      await t.typeInto(1, 'words of a prompt')
+      t.check('and then it is', await until(t, () => saved()[1].chat !== null))
       await t.win.click('[data-testid=layout-button]')
       await t.win.click('[data-testid=layout-nine]')
       await t.win.waitForTimeout(700)
@@ -138,7 +147,7 @@ export default async function panesReturn() {
     const calls = starts().length
     const bytes = lines('bytes').length
     const setups = readFileSync(join(worldEnv.HOME, 'setup-ran'), 'utf8')
-    const places = ['chat claude', 'chat codex', 'new my-agent', 'terminal shell', 'new gemini']
+    const places = ['chat claude', 'chat codex', 'new my-agent', 'terminal shell', 'unused gemini']
 
     t = await open('back')
     await t.step('back', async () => {
@@ -147,7 +156,13 @@ export default async function panesReturn() {
       t.check('and so is the layout', (await t.win.locator('[data-testid=pane-grid]').getAttribute('data-layout')) === 'nine')
       t.check('each says its folder', (await returned(t, 1).locator('header').innerText()).includes('notes'))
       t.check('the chat warns before the press', /^Last used today, .*\. A saved goal or timed task may start again and use your plan\.$/.test(await returned(t, 0).locator('[data-testid=returned-line]').innerText()))
-      t.check('they are listed in the Fleet, but not as agents', (await t.win.locator('[data-testid=fleet-returned-row]').count()) === 5 && /^0 agents/.test(await t.win.locator('[data-testid=fleet-sidebar] .truncate.border-b').innerText()))
+      t.check('they are listed in the Fleet, but not as agents that run', (await t.win.locator('[data-testid=fleet-returned-row]').count()) === 5 && /^No agents running$/.test(await t.win.locator('[data-testid=fleet-sidebar] .truncate.border-b').innerText()))
+      const read = await returned(t, 0).evaluate((pane) => {
+        const button = pane.querySelector('[data-testid=returned-start]')
+        const line = document.getElementById(button.getAttribute('aria-describedby'))
+        return [pane.getAttribute('aria-label'), button.getAttribute('aria-label'), line?.textContent, line?.getAttribute('aria-live')]
+      })
+      t.check('a screen reader says the pane, and the warning with the button', read[0] === 'Claude Code, shop, from last time' && read[1] === 'Continue chat, Claude Code, shop' && /use your plan\.$/.test(read[2] ?? '') && read[3] === 'polite', JSON.stringify(read))
       t.check('no button has the focus', await t.win.evaluate(() => document.activeElement?.tagName !== 'BUTTON'))
       await t.shot('back')
 
@@ -207,6 +222,7 @@ export default async function panesReturn() {
       await t.win.waitForTimeout(2000)
       const [claude, ...more] = starts().slice(calls)
       t.check('a double click starts one agent, with its chat', more.length === 0 && claude?.[1] === '--resume' && claude[2] === panes[0].chat, JSON.stringify([claude?.slice(0, 3), more.length]))
+      t.check('the Fleet counts the one that runs', (await t.win.locator('[data-testid=fleet-sidebar] .truncate.border-b').innerText()) === '1 agent running')
       t.check('it stands in its old place', (await shown(t))[0] === 'live claude' && (await sessions(t)).length === 1)
       t.check('nobody typed a word to it', lines('bytes').length === bytes, JSON.stringify(lines('bytes').slice(bytes)))
 

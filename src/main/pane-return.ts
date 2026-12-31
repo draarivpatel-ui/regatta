@@ -5,15 +5,14 @@
 // After two starts that did not get that far, the third opens without them and says so.
 
 import { randomUUID } from 'node:crypto'
-import { existsSync, renameSync, rmSync } from 'node:fs'
+import { existsSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { lstat, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AgentKind, DetectedAgent, ReturnedKind, ReturnedPane, ReturnedPanes } from '../shared/types'
 import { writePrivateFile } from './atomic'
-import { PANES_FILE, readOwnFile, readPanesFile, removePanesFiles, type PaneList, type SavedLayout, type SavedPane } from './saved-panes'
+import { ASIDE_FILE, PANES_FILE, START_FILE, readPanesFile, readStarts, removePanesFiles, type Starts, type PaneList, type SavedLayout, type SavedPane } from './saved-panes'
 import type { SessionManager } from './sessions'
 
-const START_FILE = 'regatta-panes-start.json'
 const BAD_STARTS = 2
 /** How long the window must live on after it showed the panes. */
 const GOOD_AFTER_MS = 20_000
@@ -22,10 +21,12 @@ const LOOK_MS = 2000
 /** Each look that never ends keeps one of the few threads all file work shares, so not more than this many at a time. */
 const MAX_HANGING = 2
 
-interface Starts {
-  starts: number
-  /** The file with the panes that were left out, until the person tried again or closed the note about it. */
-  aside?: string
+/** Why panes were left out. */
+const WHY = {
+  closed: 'Regatta closed twice while opening your panes, so it left them out this time.',
+  window: 'The window stopped working twice with your panes in it, so Regatta left them out this time.',
+  both: 'Regatta closed once and its window stopped working once while opening your panes, so it left them out this time.',
+  unread: 'Your panes from last time could not be read.'
 }
 
 export interface PaneReturnDeps {
@@ -42,16 +43,29 @@ export interface PaneReturnDeps {
 
 export class PaneReturn {
   private used = false
-  private notice: ReturnedPanes['notice'] = null
-  private aside: string | undefined
+  /** Why nothing is brought back or saved this time. */
+  private out: string | null = null
+  /** Files with panes that were left out and can be asked for, the oldest first. */
+  private aside: string[] = []
+  private why: keyof typeof WHY = 'closed'
+  /** Saving failed after they were brought back, so they are in the window and in their file. The next start asks again. */
+  private asked = false
+  /** Panes that could not be kept. */
+  private lost = 0
+  private starts = 0
+  private windows = 0
   /** Panes were brought back and it is not known yet whether that went well. */
   private trying = false
+  private shown = false
+  private failed = false
   private drawnTimer: NodeJS.Timeout | null = null
   private attempt = 0
-  private readonly missing = new Set<string>()
+  /** The panes whose folder is not there, and those where nobody could look. */
+  private readonly missing = new Map<string, 'no-folder' | 'unlooked'>()
   private readonly errors = new Map<string, string>()
   private readonly starting = new Set<string>()
-  private hanging = 0
+  /** The disk of each look that did not end. Null for the one of the system. */
+  private readonly hanging: (string | null)[] = []
 
   constructor(private readonly deps: PaneReturnDeps) {}
 
@@ -59,19 +73,19 @@ export class PaneReturn {
   open(): void {
     this.used = true
     if (!this.deps.locked()) return this.sitOut('Regatta cannot tell whether another copy of it is open. Your panes stay closed this time and are not saved.')
-    const { starts, aside } = this.readStarts()
+    const { starts, windows, aside, why } = readStarts(this.deps.dir)
+    this.aside = aside
+    if (why && Object.hasOwn(WHY, why)) this.why = why as keyof typeof WHY
     try {
       if (starts >= BAD_STARTS) {
-        this.aside = this.setAside() ?? aside
+        this.setAside(windows === 0 ? 'closed' : windows >= starts ? 'window' : 'both')
         this.writeStarts(0)
-        this.askAgain()
       } else {
-        this.aside = aside
+        this.windows = windows
         this.writeStarts(starts + 1)
         this.trying = true
-        this.bringBack(PANES_FILE, true)
+        if (!this.bringBack(PANES_FILE, true)) this.setAside('unread')
         if (!this.trying) this.writeStarts(0)
-        if (aside) this.askAgain()
       }
     } catch (err) {
       console.error('[panes] the panes did not come back:', err)
@@ -84,11 +98,12 @@ export class PaneReturn {
   /** The person turned the setting on or off. */
   set(on: boolean): void {
     this.used = true
-    this.notice = null
+    this.out = null
+    this.lost = 0
     if (!on) {
       this.deps.list.setSaving(false)
       this.trying = false
-      this.aside = undefined
+      this.aside = []
       this.stopTimer()
       try {
         if (this.deps.locked()) removePanesFiles(this.deps.dir)
@@ -102,11 +117,14 @@ export class PaneReturn {
 
   state(): ReturnedPanes {
     const slots = this.deps.list.list()
+    const again = !this.out && !this.asked && this.aside.length > 0
+    const lost = this.lost === 1 ? '1 pane from last time could not be kept.' : `${this.lost} panes from last time could not be kept.`
+    const text = this.out ?? [this.lost > 0 && lost, again && WHY[this.why]].filter(Boolean).join(' ')
     return {
       panes: slots.filter((slot) => !slot.live).map(({ id, pane }) => this.describe(id, pane)),
       order: slots.map(({ id }) => id),
       layout: this.deps.list.layout(),
-      notice: this.notice,
+      notice: text ? { text, again } : null,
       attempt: this.attempt
     }
   }
@@ -122,12 +140,21 @@ export class PaneReturn {
 
   /** The window has shown the panes. */
   drawn(): void {
+    this.shown = true
+    this.windowAnswers()
     if (this.trying) this.drawnTimer ??= setTimeout(() => this.wentWell(), GOOD_AFTER_MS)
   }
 
   /** The window crashed or stopped answering, so what it showed does not count. */
   windowFailed(): void {
     this.stopTimer()
+    this.noteFailed(true)
+  }
+
+  /** It was only slow. Its time begins again. */
+  windowAnswers(): void {
+    if (this.failed && this.shown) this.drawnTimer ??= setTimeout(() => this.wentWell(), GOOD_AFTER_MS)
+    this.noteFailed(false)
   }
 
   /** The app quits: the last save, before the panes are closed. A quit counts as a good start only if the window had shown the panes. */
@@ -141,7 +168,8 @@ export class PaneReturn {
     const pane = this.find(id)
     if (!pane || this.starting.has(id)) return
     this.starting.add(id)
-    this.errors.delete(id)
+    // Said again when it fails again.
+    if (this.errors.delete(id)) this.changed()
     try {
       await this.look(id, pane)
       if (this.kindOf(id, pane) !== kind || !this.find(id)) return
@@ -159,7 +187,7 @@ export class PaneReturn {
   /** Looks for the folder again, and for those of the other panes, which may be on the same disk. Starts nothing. */
   async lookAgain(id: string): Promise<void> {
     this.errors.delete(id)
-    for (const other of [id, ...[...this.missing].filter((x) => x !== id)]) {
+    for (const other of [id, ...[...this.missing.keys()].filter((x) => x !== id)]) {
       const pane = this.find(other)
       if (!pane) continue
       await this.look(other, pane)
@@ -174,28 +202,34 @@ export class PaneReturn {
 
   /** Brings back the panes that were left out. That counts as a new attempt. */
   tryAgain(): void {
-    const { aside } = this
-    if (!aside) return
+    if (this.aside.length === 0 || this.asked) return
+    this.stopTimer()
+    this.shown = this.failed = false
+    this.windows = this.lost = 0
     this.writeStarts(1)
     this.trying = true
-    this.stopTimer()
-    this.notice = null
-    const back = this.bringBack(aside, false)
+    const back = this.aside.filter((name) => this.bringBack(name, false))
+    this.trying = this.deps.list.list().some((slot) => !slot.live)
     // They are in the file of the open panes from now on.
-    if (!back || this.deps.list.saveNow()) {
-      this.aside = undefined
-      this.writeStarts(back ? 1 : 0)
-      if (back) rmSync(join(this.deps.dir, aside), { force: true })
-    }
+    if (back.length === 0 || this.deps.list.saveNow()) {
+      this.aside = this.aside.filter((name) => !back.includes(name))
+      this.why = 'unread'
+      this.writeStarts(this.trying ? 1 : 0)
+      for (const name of back) rmSync(join(this.deps.dir, name), { force: true })
+    } else this.asked = true
     this.changed()
   }
 
-  /** Closes the note. The file it was about stays. */
+  /** Closes the note. Of the files that no note offers any more only the newest stays. */
   dismiss(): void {
-    this.notice = null
-    if (this.aside) {
-      this.aside = undefined
-      this.writeStarts(this.trying ? 1 : 0)
+    const offered = this.state().notice?.again
+    this.out = null
+    this.lost = 0
+    if (offered) {
+      const newest = this.aside.at(-1)
+      this.aside = []
+      this.writeStarts(this.starts)
+      for (const name of readdirSync(this.deps.dir)) if (ASIDE_FILE.test(name) && name !== newest) rmSync(join(this.deps.dir, name), { force: true })
     }
     this.changed()
   }
@@ -205,28 +239,24 @@ export class PaneReturn {
   }
 
   private sitOut(text: string): void {
-    this.notice = { text, again: false }
+    this.out = text
   }
 
-  private askAgain(): void {
-    if (this.aside) this.notice = { text: 'Regatta closed twice while opening your panes, so it left them out this time.', again: true }
-  }
-
-  /** Reads a file of panes into the list, if there are any. A file that cannot be used is set aside, so that nothing writes over it. */
+  /** Reads a file of panes into the list, if there are any. False when it cannot be used. */
   private bringBack(name: string, withLayout: boolean): boolean {
     let read: ReturnType<typeof readPanesFile>
     try {
       read = readPanesFile(join(this.deps.dir, name))
     } catch (err) {
       console.error('[panes] the saved panes could not be read:', err)
-      if (name === PANES_FILE) this.setAside()
-      this.notice = { text: 'Your panes from last time could not be read.', again: false }
-      read = null
+      if (name === PANES_FILE) this.trying = false
+      return false
     }
+    this.lost += read?.lost ?? 0
     const panes = (read?.panes ?? []).map((pane) => ({ id: randomUUID().slice(0, 8), pane }))
     if (panes.length === 0) {
-      this.trying = false
-      return false
+      if (name === PANES_FILE) this.trying = false
+      return true
     }
     this.attempt++
     if (withLayout && read?.layout) this.deps.list.setLayout(read.layout)
@@ -240,40 +270,46 @@ export class PaneReturn {
     return true
   }
 
-  /** Moves the file of panes out of the way, under a name that is not in use. Null when there is none. */
-  private setAside(): string | undefined {
+  /** Moves the file of panes out of the way, if there is one, under a name that is not in use. The note offers it from now on. */
+  private setAside(why: keyof typeof WHY): void {
     for (let n = 1; ; n++) {
       const name = `regatta-panes.aside${n === 1 ? '' : `-${n}`}.json`
       if (existsSync(join(this.deps.dir, name))) continue
       try {
         renameSync(join(this.deps.dir, PANES_FILE), join(this.deps.dir, name))
-        return name
+        this.aside.push(name)
+        this.why = why
+        return
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') return
         throw err
       }
     }
   }
 
-  private readStarts(): Starts {
-    try {
-      const { starts, aside } = JSON.parse(readOwnFile(join(this.deps.dir, START_FILE))) as Partial<Starts>
-      const known = typeof aside === 'string' && /^regatta-panes\.aside(-\d+)?\.json$/.test(aside) && existsSync(join(this.deps.dir, aside))
-      return { starts: typeof starts === 'number' && starts > 0 ? starts : 0, aside: known ? aside : undefined }
-    } catch {
-      return { starts: 0 }
-    }
-  }
-
   private writeStarts(starts: number): void {
     const file = join(this.deps.dir, START_FILE)
-    if (starts === 0 && !this.aside) rmSync(file, { force: true })
-    else writePrivateFile(file, JSON.stringify({ starts, aside: this.aside } satisfies Starts))
+    this.starts = starts
+    if (starts === 0) this.windows = 0
+    const { windows, aside, why } = this
+    if (starts === 0 && aside.length === 0) rmSync(file, { force: true })
+    else writePrivateFile(file, JSON.stringify({ starts, windows: windows + (this.failed ? 1 : 0), aside, why } satisfies Starts))
+  }
+
+  /** Writes down at once whether this start failed because of the window, as nothing may come after it. */
+  private noteFailed(failed: boolean): void {
+    if (!this.trying || this.failed === failed) return
+    this.failed = failed
+    try {
+      this.writeStarts(this.starts)
+    } catch (err) {
+      console.error('[panes] what happened to the window could not be saved:', err)
+    }
   }
 
   private wentWell(): void {
     this.stopTimer()
-    this.trying = false
+    this.trying = this.failed = false
     try {
       this.writeStarts(0)
     } catch (err) {
@@ -294,12 +330,13 @@ export class PaneReturn {
   private kindOf(id: string, pane: SavedPane): ReturnedKind {
     const agent = this.deps.agents().find((a) => a.kind === pane.agent)
     if (!agent) return 'no-agent'
-    if (this.missing.has(id)) return 'no-folder'
+    const missing = this.missing.get(id)
+    if (missing) return missing
     if (!agent.installed) return 'not-installed'
     if (!pane.setupDone) return 'setup'
     if (pane.agent === 'shell') return 'terminal'
     if ((pane.agent === 'claude' || pane.agent === 'codex') && !this.deps.hasAccount(pane.agent, pane.account)) return 'sign-in'
-    if (!pane.chat) return 'new'
+    if (!pane.chat) return pane.begun ? 'new' : 'unused'
     // Two panes in one chat would write over each other.
     const slots = this.deps.list.list()
     const at = slots.findIndex((slot) => slot.id === id)
@@ -308,24 +345,29 @@ export class PaneReturn {
 
   private async look(id: string, pane: SavedPane): Promise<void> {
     // A worktree whose .git file is gone is only what was left of it, and git would take its files for ones of another folder.
-    const there = (await this.ask(async () => (await stat(pane.cwd)).isDirectory())) && (!pane.worktree || (await this.ask(async () => Boolean(await lstat(join(pane.worktree!, '.git'))))))
+    let there = await this.ask(pane.cwd, async (path) => (await stat(path)).isDirectory())
+    if (there && pane.worktree) there = await this.ask(join(pane.worktree, '.git'), async (path) => Boolean(await lstat(path)))
     if (there) this.missing.delete(id)
-    else this.missing.add(id)
+    else this.missing.set(id, there === false ? 'no-folder' : 'unlooked')
   }
 
-  /** The answer, or false when it takes too long. */
-  private async ask(question: () => Promise<boolean>): Promise<boolean> {
-    if (this.hanging >= MAX_HANGING) return false
+  /** The answer, or null when there is none: it takes too long, or the disk does not let us look. */
+  private async ask(path: string, question: (path: string) => Promise<boolean>): Promise<boolean | null> {
+    // Not again on a disk that hangs already, so that it does not use up the looks at the others.
+    const disk = /^\/Volumes\/[^/]+/.exec(path)?.[0] ?? null
+    if (this.hanging.length >= MAX_HANGING || (disk && this.hanging.includes(disk))) return null
     let late: NodeJS.Timeout | undefined
     let over = false
-    const answer = question().catch(() => false).finally(() => {
-      if (over) this.hanging--
-    })
-    const limit = new Promise<false>((resolve) => {
+    const answer = question(path)
+      .catch((err: NodeJS.ErrnoException) => (err.code === 'ENOENT' || err.code === 'ENOTDIR' ? false : null))
+      .finally(() => {
+        if (over) this.hanging.splice(this.hanging.indexOf(disk), 1)
+      })
+    const limit = new Promise<null>((resolve) => {
       late = setTimeout(() => {
         over = true
-        this.hanging++
-        resolve(false)
+        this.hanging.push(disk)
+        resolve(null)
       }, LOOK_MS)
     })
     return Promise.race([answer, limit]).finally(() => clearTimeout(late))

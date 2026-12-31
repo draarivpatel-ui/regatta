@@ -227,7 +227,7 @@ export interface SessionDeps {
     envFor: (agent: AgentKind, account: string | null) => Record<string, string>
   }
   /** The list of panes that can come back after a restart. */
-  panes?: Pick<PaneList, 'opened' | 'prepared' | 'prompted' | 'learned' | 'notified' | 'closed'>
+  panes?: Pick<PaneList, 'opened' | 'prepared' | 'submitted' | 'learned' | 'notified' | 'closed'>
   /**
    * Told when an agent starts and stops a step, for checkpoints. `start` resolves once the opening
    * snapshot exists; submitted input is held back until then.
@@ -844,7 +844,7 @@ export class SessionManager {
     s.pty.write(job.data)
     if (s.asked && job.answers) s.asked.sent = true
     if (job.submit && isNotSent(s.info.notice?.text)) this.notify(s.info.id, null)
-    if (job.submit) this.deps.panes?.prompted(s.info.id)
+    if (job.submit) this.deps.panes?.submitted(s.info.id, job.submitted, job.edited)
     if (job.fromUser && job.submit) this.onUserSubmit?.(s.info.id, job.submitted, job.edited)
     this.applyStatus(s, s.tracker.onInput(job.data, job.submit))
     job.control?.delivered?.()

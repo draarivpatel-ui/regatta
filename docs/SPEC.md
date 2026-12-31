@@ -56,11 +56,15 @@ accounts and subscriptions.
   Settings, General. Then the panes that were open come back with their folder, agent, order and
   layout. They have the usual header, one line and one button: "Continue chat" for Claude Code and
   Codex, "Start Gemini CLI" and the like for a new chat with any other agent, "Open a new terminal"
-  for a terminal. Nothing starts and nothing is sent before the press, and the press sends no
-  prompt. Continuing a chat warns that a saved goal or timed task may start again. When the folder,
-  the agent or the sign-in is gone, the line says so. The Fleet sidebar shows these panes in grey.
-  The saved file holds no text of a chat and no key. After two starts that did not finish, Regatta
-  opens empty, says why and offers "Try again".
+  for a terminal. A pane whose agent was removed from Settings has no button. Nothing starts and
+  nothing is sent before the press, and the press sends no prompt. Continuing a chat warns that a
+  saved goal or timed task may start again. Codex's chat is known once a turn has finished: after
+  `/new`, `/resume` and the like the pane offers a new chat until then. When the folder, the agent or
+  the sign-in is gone, or the disk gives no answer, the line says so. The Fleet sidebar shows these
+  panes in grey. The saved file holds no text of a chat and no key. After two starts in a row where
+  Regatta closed before the panes were in the window, or the window stopped working, it opens empty,
+  says why and offers "Try again". The folders of those panes count as in use in Storage until the
+  note is closed. Closing it keeps the newest file with such panes and removes older ones.
 - **Settings:** sections General, Appearance, Agents, Skills, Services, MCP, Agent tools, Usage,
   Notifications, Dictation, Servers, Storage, Labs, About.
 - **Notifications:** when an agent starts needing you, or finishes, while Regatta is in the

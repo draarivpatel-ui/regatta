@@ -34,7 +34,7 @@ vi.mock('@lydell/node-pty', () => ({
   }
 }))
 
-const { PaneList, PANES_FILE, isOwnCodexChat, readPanesFile, removePanesFiles, savedFolders } = await import('./saved-panes')
+const { PaneList, PANES_FILE, isOwnCodexChat, opensOtherChat, readPanesFile, removePanesFiles, savedFolders } = await import('./saved-panes')
 const { SessionManager } = await import('./sessions')
 
 const CHAT = '550e8400-e29b-41d4-a716-446655440000'
@@ -174,7 +174,7 @@ describe('the list of panes', () => {
     const text = readFileSync(file, 'utf8')
     expect(text).toContain(CHAT)
     expect(text).not.toMatch(/key-in|words of|title-of|transcript|sleep 5|\/bin\/|notify/)
-    expect(Object.keys(saved()[0]!).sort()).toEqual(['account', 'agent', 'branch', 'chat', 'cwd', 'lastUsed', 'setupDone', 'worktree'])
+    expect(Object.keys(saved()[0]!).sort()).toEqual(['account', 'agent', 'begun', 'branch', 'chat', 'cwd', 'lastUsed', 'setupDone', 'worktree'])
   })
 
   it.each(['openSync', 'writeFileSync', 'fsyncSync', 'renameSync'])('keeps the file from before when a save stops at %s', async (step) => {
@@ -226,6 +226,69 @@ describe('the list of panes', () => {
   })
 })
 
+describe('panes that cannot be kept', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  const slot = (i: number, cwd = '/work/shop') => ({ id: `p${i}`, pane: { agent: 'shell' as const, cwd, worktree: null, branch: null, account: null, chat: null, begun: true, lastUsed: 1, setupDone: true } })
+
+  it('are none when there are 200 of them', () => {
+    const { list, quit } = app()
+    list.bringBack(Array.from({ length: 200 }, (_, i) => slot(i, `/work/${'a'.repeat(1000)}`)))
+    quit()
+    expect(readPanesFile(file)).toMatchObject({ lost: 0, panes: { length: 200 } })
+  })
+
+  it('are counted: more than 256, and folders with a name that is not safe to show', () => {
+    const { list, quit } = app()
+    list.bringBack([slot(0, '/work/a\nb'), ...Array.from({ length: 258 }, (_, i) => slot(i + 1))])
+    quit()
+    expect(saved()).toHaveLength(256)
+    expect(readPanesFile(file)!.lost).toBe(3)
+    // They are gone by the next start, so that one says it, and no other.
+    const next = app()
+    next.quit()
+    expect(readPanesFile(file)!.lost).toBe(0)
+  })
+})
+
+describe('a line that can take a Codex pane to another chat', () => {
+  it.each([
+    ['/new', false],
+    ['/clear', false],
+    ['/resume', false],
+    ['/fork', false],
+    ['/new boat list', false],
+    ['/', false],
+    ['/re', false],
+    ['/ne', false],
+    ['', true],
+    ['/', true],
+    ['some words/new', true],
+    ['/new a/b', true]
+  ])('%j, with other keys: %s', (line, edited) => {
+    expect(opensOtherChat(line, edited, false)).toBe(true)
+  })
+
+  it.each([
+    ['', false],
+    ['/newfoo bar', false],
+    ['/newer', false],
+    ['/ne boats', false],
+    ['/resumes the work', false],
+    ['/status', false],
+    ['/compact', false],
+    ['make a /new page', false],
+    ['new', false],
+    ['fix the list', true]
+  ])('is not %j, with other keys: %s', (line, edited) => {
+    expect(opensOtherChat(line, edited, false)).toBe(false)
+  })
+
+  it('can be a wrong one from before that was put right with other keys', () => {
+    expect(opensOtherChat('ew', true, true)).toBe(true)
+    expect(opensOtherChat('fix the list', false, true)).toBe(false)
+  })
+})
+
 describe('the chat of a pane', () => {
   it('continues only at the one launch it is asked for: a restart or another sign-in opens a new one', async () => {
     const { manager, list } = app()
@@ -261,6 +324,8 @@ describe('the chat of a pane', () => {
     manager.onHook(id, 'SessionStart', { session_id: OTHER, source: 'clear' })
     expect(chat()).toBe(null)
     manager.onHook(id, 'SessionStart', { session_id: OTHER, source: 'resume' })
+    // It says so itself, so what was typed does not matter.
+    for (const data of ['/resume', '\r']) manager.write(id, data)
     expect(chat()).toBe(OTHER)
   })
 
@@ -284,22 +349,76 @@ describe('the chat of a pane', () => {
     await vi.waitFor(() => expect(list.list()[0]!.pane.chat).toBe(own))
     await new Promise((r) => setTimeout(r, 50))
     expect(list.list()[0]!.pane.chat).toBe(own)
+
+    // Another chat opens. What Codex said about the one before does not count, also when it is still being looked at.
+    const type = (text: string): void => [text, '\r'].forEach((data) => manager.write(id, data))
+    const chat = (): string | null => list.list()[0]!.pane.chat
+    type('fix the list')
+    expect(chat()).toBe(own)
+    type('/new')
+    expect(chat()).toBe(null)
+    manager.onHook(id, 'notify', { 'thread-id': own })
+    type('/clear')
+    await new Promise((r) => setTimeout(r, 50))
+    expect(chat()).toBe(null)
+    // It counts again after the next turn in it.
+    manager.onHook(id, 'notify', { 'thread-id': own })
+    await vi.waitFor(() => expect(chat()).toBe(own))
+    // Codex does not know /nwe and leaves it there. The person goes to its end and puts it right.
+    type('/nwe')
+    expect(chat()).toBe(own)
+    for (const key of ['\x1b[F', '\x7f', '\x7f', 'ew', '\r']) manager.write(id, key)
+    expect(chat()).toBe(null)
+    manager.onHook(id, 'notify', { 'thread-id': own })
+    await vi.waitFor(() => expect(chat()).toBe(own))
+    // Chosen with the arrow keys, from the menu or the list of agents.
+    for (const key of ['\x1b[D', '\x1b[B', '\r']) manager.write(id, key)
+    expect(chat()).toBe(null)
+  })
+
+  it('is forgotten at /new in Codex also while the setting is off', async () => {
+    const own = '019b7000-0000-7000-8000-000000000001'
+    const { start, manager, list } = app(false)
+    const id = await start('codex')
+    manager.onHook(id, 'notify', { 'thread-id': own })
+    for (const data of ['/new', '\r']) manager.write(id, data)
+    const made = new Date(parseInt('019b70000000', 16))
+    const day = join(dir, 'codex', 'sessions', String(made.getFullYear()), String(made.getMonth() + 1).padStart(2, '0'), String(made.getDate()).padStart(2, '0'))
+    mkdirSync(day, { recursive: true })
+    writeFileSync(join(day, `rollout-x-${own}.jsonl`), JSON.stringify({ type: 'session_meta', payload: { id: own, source: 'cli' } }))
+    list.setSaving(true)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(list.list()[0]!.pane.chat).toBe(null)
+  })
+
+  it('is one that never began until something is sent, and again after /clear', async () => {
+    const { start, manager, list } = app()
+    const id = await start('claude')
+    const begun = (): boolean => list.list()[0]!.pane.begun
+    manager.onHook(id, 'SessionStart', { session_id: CHAT, source: 'startup' })
+    expect(begun()).toBe(false)
+    manager.write(id, 'hello\r')
+    expect(begun()).toBe(true)
+    manager.onHook(id, 'UserPromptSubmit', { session_id: CHAT })
+    manager.onHook(id, 'SessionStart', { session_id: OTHER, source: 'clear' })
+    expect(begun()).toBe(false)
   })
 })
 
 describe('a file of panes', () => {
-  const good = { agent: 'claude', cwd: '/work/shop', worktree: null, branch: null, account: 'claude:system', chat: CHAT, lastUsed: 5, setupDone: true }
+  const good = { agent: 'claude', cwd: '/work/shop', worktree: null, branch: null, account: 'claude:system', chat: CHAT, begun: true, lastUsed: 5, setupDone: true }
   const write = (panes: unknown, rest: object = {}): void => writeFileSync(file, JSON.stringify({ version: 1, layout: { id: 'four', pinned: true }, panes, ...rest }), { mode: 0o600 })
   const readOne = (patch: object): object | undefined => {
     write([{ ...good, ...patch }, good])
-    const { panes } = readPanesFile(file, 10)!
+    const { panes, lost } = readPanesFile(file, 10)!
     expect(panes.at(-1)).toEqual(good)
+    expect(lost).toBe(2 - panes.length)
     return panes.length === 2 ? panes[0] : undefined
   }
 
   it('gives back the panes and the layout', () => {
     write([good])
-    expect(readPanesFile(file, 10)).toEqual({ panes: [good], layout: { id: 'four', pinned: true } })
+    expect(readPanesFile(file, 10)).toEqual({ panes: [good], layout: { id: 'four', pinned: true }, lost: 0 })
     rmSync(file)
     expect(readPanesFile(file)).toBe(null)
   })
@@ -331,16 +450,18 @@ describe('a file of panes', () => {
     expect(readOne(patch)).toEqual({ ...good, ...expected })
   })
 
-  it('takes 64 panes at most, and no layout it does not know', () => {
-    write(Array.from({ length: 70 }, () => good), { layout: { id: 'hundred', pinned: true } })
-    expect(readPanesFile(file, 10)!.panes).toHaveLength(64)
-    expect(readPanesFile(file, 10)!.layout).toBe(null)
+  it('takes 256 panes at most and says how many are not there, and takes no layout it does not know', () => {
+    write(Array.from({ length: 260 }, () => good), { layout: { id: 'hundred', pinned: true }, lost: 2 })
+    const { panes, layout, lost } = readPanesFile(file, 10)!
+    expect(panes).toHaveLength(256)
+    expect(lost).toBe(6)
+    expect(layout).toBe(null)
   })
 
   it.each([
     ['half a file', () => writeFileSync(file, '{"version":1,"pan', { mode: 0o600 })],
     ['a newer version', () => write([good], { version: 2 })],
-    ['more than 256 KB', () => write([good], { more: 'x'.repeat(256 * 1024) })],
+    ['more than 1 MB', () => write([good], { more: 'x'.repeat(1024 * 1024) })],
     ['a file others can write', () => (write([good]), chmodSync(file, 0o620))],
     ['a link', () => (write([good]), renameSync(file, join(dir, 'elsewhere')), symlinkSync(join(dir, 'elsewhere'), file))],
     ['a folder', () => mkdirSync(file)],
@@ -350,7 +471,10 @@ describe('a file of panes', () => {
     expect(() => readPanesFile(file)).toThrow()
   })
 
-  it('names the folders that are in use, also when it was set aside or is of a newer version', () => {
+  it('names the folders that are in use, also when it was set aside or is of a newer version, but not once nothing offers it', () => {
+    write([{ ...good, cwd: '/lanes/old' }])
+    renameSync(file, join(dir, 'regatta-panes.aside-3.json'))
+    writeFileSync(join(dir, 'regatta-panes-start.json'), JSON.stringify({ starts: 0, aside: ['regatta-panes.aside.json', 'regatta-panes.aside-2.json', '../regatta-panes.aside.json'] }), { mode: 0o600 })
     write([{ ...good, cwd: '/lanes/a/app', worktree: '/lanes/a' }])
     renameSync(file, join(dir, 'regatta-panes.aside.json'))
     write([{ ...good, cwd: '/lanes/b', from: 'later' }], { version: 9 })

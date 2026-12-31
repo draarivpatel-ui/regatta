@@ -198,6 +198,7 @@ function createWindow(): void {
   win.once('closed', closeStorage)
   win.webContents.on('render-process-gone', () => returnedRef?.windowFailed())
   win.on('unresponsive', () => returnedRef?.windowFailed())
+  win.on('responsive', () => returnedRef?.windowAnswers())
   if (process.env['ELECTRON_RENDERER_URL']) win.loadURL(process.env['ELECTRON_RENDERER_URL'])
   else win.loadFile(join(__dirname, '../renderer/index.html'))
 }
