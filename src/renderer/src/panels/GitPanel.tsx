@@ -47,7 +47,7 @@ function busyBannerText(busy: string): string {
   return `A ${busy} is in progress. Finish it in a terminal.`
 }
 
-export function GitPanel(): React.JSX.Element {
+export function GitPanel({ onScope }: { onScope?: (scope: { text: string; title: string } | null) => void } = {}): React.JSX.Element {
   const focusedId = useSessions((s) => s.focusedId)
   const sessions = useSessions((s) => s.sessions)
   const focusedSession = focusedId ? sessions[focusedId] : undefined
@@ -223,10 +223,16 @@ export function GitPanel(): React.JSX.Element {
       : (overview.branch ?? 'No branch')
   const upstreamInfo = overview?.upstream ? `${overview.ahead} ahead, ${overview.behind} behind` : null
   const isPaneView = view === 'pane' && paneCwd !== null
-  // With one project open the name says nothing, and the branch needs the room.
-  const severalProjects = new Set([projectCwd, ...Object.values(sessions).map((session) => session.project ?? session.cwd)]).size > 1
-  const paneProjectName = focusedProject ? projectLabel(focusedProject, Object.values(sessions).map((session) => session.project ?? session.cwd)) : null
+  const projectPaths = [...new Set([...(projectCwd ? [projectCwd] : []), ...Object.values(sessions).map((session) => session.project ?? session.cwd)])]
+  const paneProjectName = focusedProject ? projectLabel(focusedProject, projectPaths) : null
   const paneScopeTitle = focusedProject && focusedProject !== folder ? `Pane project: ${focusedProject}\nRuns in ${folder}` : `Pane folder: ${folder}`
+  const scopeText = !folder ? null : isPaneView ? `Pane project: ${paneProjectName ?? basename(folder)}` : `Open project: ${basename(folder)}`
+  const scopeTitle = !folder ? null : isPaneView ? paneScopeTitle : `Open project: ${folder}`
+
+  useEffect(() => {
+    onScope?.(scopeText && scopeTitle ? { text: scopeText, title: scopeTitle } : null)
+    return () => onScope?.(null)
+  }, [onScope, scopeText, scopeTitle])
 
   return (
     <div className="flex h-full flex-col" data-testid="git-panel">
@@ -235,15 +241,6 @@ export function GitPanel(): React.JSX.Element {
         <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] font-medium" data-testid="git-branch">
           {branchDisplay}
         </span>
-        {severalProjects && (
-          <span
-            data-testid="git-scope"
-            className="max-w-[92px] shrink-0 truncate text-[10.5px] text-faint"
-            title={isPaneView ? paneScopeTitle : `Open project: ${folder}`}
-          >
-            {isPaneView ? 'Pane' : 'Project'}: {isPaneView ? paneProjectName : basename(folder)}
-          </span>
-        )}
         {upstreamInfo && <span className="shrink-0 text-[11px] text-faint">{upstreamInfo}</span>}
         <div className="flex items-center gap-1">
           {paneCwd && (
