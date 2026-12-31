@@ -25,6 +25,7 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
+import { emptyConfirmedTrash as emptyTrash } from '../../../test/confirm-trash'
 import { supportsRelativeWorktrees } from '../../../test/git-features'
 
 // Hooks on rmSync and openSync, so a test can make something happen at the exact moment Empty trash deletes a
@@ -84,7 +85,7 @@ import {
   addDetachedWorktree,
   addWorktree,
   commitAll,
-  emptyTrash,
+  emptyTrash as emptyWithoutConfirming,
   listTrash,
   LOST_ENTRY_RECORD,
   provideModules,
@@ -1005,6 +1006,12 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
     }
 
     try {
+      // The window does not send an entry that is in use. The person still reads why it stays.
+      const unsent = (await emptyWithoutConfirming(worktreesDir)).outcomes
+      expect(unsent.find((o) => o.branch === branchB)?.reason).toContain('in use by')
+      expect(unsent.find((o) => o.branch === branchA)?.reason).toContain('not selected for deletion')
+      expect(existsSync(trashedA.trashPath!)).toBe(true)
+
       const { outcomes } = await emptyTrash(worktreesDir)
       const outcomeA = outcomes.find((o) => o.branch === branchA)
       const outcomeB = outcomes.find((o) => o.branch === branchB)
@@ -1418,7 +1425,7 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
     expect(afterRemove.trash).toHaveLength(1)
     expect(afterRemove.trash[0]!.branch).toBeNull()
 
-    const emptied = await emptyStorageTrash(storageDeps)
+    const emptied = await emptyStorageTrash(storageDeps, {}, afterRemove.trash)
     expect(emptied.outcomes).toHaveLength(1)
     expect(emptied.outcomes[0]!.status).toBe('deleted')
     expect(sh(['branch', '--list', userBranch2], repo)).toContain(userBranch2)
@@ -1809,6 +1816,10 @@ describe('trash: the git folder, re-attached worktrees, the last check, keep ref
     const listed = await listTrash(worktreesDir)
     expect(listed).toHaveLength(1)
     expect(listed[0]!.note).toBe(REATTACHED)
+    // The window does not send this entry. The person still reads why it stays.
+    const unsent = await emptyWithoutConfirming(worktreesDir, withRepoLock)
+    expect(unsent.outcomes.map((o) => o.status)).toEqual(['skipped'])
+    expect(unsent.outcomes[0]!.reason).toContain(REATTACHED)
     const { outcomes } = await emptyTrash(worktreesDir, withRepoLock)
     expect(outcomes).toHaveLength(1)
     expect(outcomes[0]!.status).toBe('skipped')

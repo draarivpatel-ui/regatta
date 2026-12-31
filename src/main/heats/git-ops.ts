@@ -1805,8 +1805,33 @@ export interface TrashEntryMeta {
   folderDeleted?: string | null
 }
 
+function directoryId(path: string): string | null {
+  try {
+    const st = lstatSync(path, { bigint: true })
+    return st.isDirectory() ? `${st.dev}:${st.ino}:${st.birthtimeNs}` : null
+  } catch {
+    return null
+  }
+}
+
+/** Derived at scan time, so old trash and entries with a lost record need no migration. */
+export function trashEntryKey(entryPath: string): string | undefined {
+  try {
+    const entry = directoryId(entryPath)
+    if (!entry) return undefined
+    const children = readdirSync(entryPath).filter((name) => name !== 'entry.json' && name !== '.DS_Store').sort()
+    const folders = children.map((name) => directoryId(join(entryPath, name)))
+    if (folders.includes(null)) return undefined
+    const record = inspectEntryMetaFile(entryPath)
+    return JSON.stringify([entry, children, folders, record.kind === 'valid' ? record.meta.identity : null])
+  } catch {
+    return undefined
+  }
+}
+
 /** One trashed worktree entry as listed for Settings > Storage. */
 export interface ListedTrashEntry {
+  confirmation?: string
   entryId: string
   entryPath: string
   trashPath: string
@@ -2714,6 +2739,7 @@ export async function listTrash(worktreesDir: string, emptyErrors?: ReadonlyMap<
     const significant = children.filter((child) => child !== '.DS_Store').sort()
     const nonMeta = significant.filter((child) => child !== 'entry.json')
 
+    const confirmation = trashEntryKey(entryPath)
     // An Empty trash that stopped while deleting the worktree folder leaves it renamed to `.regatta-deleting`.
     const deletingLeft = nonMeta.length === 1 && nonMeta[0] === DELETING_FOLDER && isRealSubdirectoryOf(entryPath, join(entryPath, DELETING_FOLDER))
     if (nonMeta.length === 0 || deletingLeft) {
@@ -2725,6 +2751,7 @@ export async function listTrash(worktreesDir: string, emptyErrors?: ReadonlyMap<
         const emptyError = emptyErrors?.get(entryPath) ?? lastEmptyTrashErrors.get(entryPath) ?? meta.lastEmptyError ?? null
         out.push({
           entryId: name,
+          confirmation,
           entryPath,
           trashPath: join(entryPath, basename(meta.originalPath)),
           originalPath: meta.originalPath,
@@ -2897,6 +2924,7 @@ export async function listTrash(worktreesDir: string, emptyErrors?: ReadonlyMap<
 
     out.push({
       entryId: name,
+      confirmation,
       entryPath,
       trashPath,
       originalPath: meta?.originalPath ?? trashPath,
@@ -3282,8 +3310,16 @@ function recordEmptyError(entryPath: string, meta: TrashEntryMeta | null, msg: s
  */
 export async function emptyTrash(
   worktreesDir: string,
-  runWithLock?: <T>(root: string, fn: () => Promise<T>) => Promise<T>
+  runWithLock?: <T>(root: string, fn: () => Promise<T>) => Promise<T>,
+  confirmed: Pick<ListedTrashEntry, 'entryPath' | 'confirmation'>[] = []
 ): Promise<{ outcomes: EmptyTrashOutcome[]; errors: Map<string, string> }> {
+  // The button authorizes only the folders in its delete list. Rechecking use below
+  // may narrow that list but must never add a newly idle or newly arrived folder.
+  const selected = new Map<string, string>()
+  if (Array.isArray(confirmed)) {
+    for (const entry of confirmed) if (entry?.confirmation) selected.set(entry.entryPath, entry.confirmation)
+  }
+  const notConfirmed = 'This folder was not selected for deletion or has been replaced. Check the list again.'
   const outcomes: EmptyTrashOutcome[] = []
   const errors = new Map<string, string>()
 
@@ -3327,6 +3363,7 @@ export async function emptyTrash(
     const significant = children.filter((child) => child !== '.DS_Store').sort()
     const nonMeta = significant.filter((child) => child !== 'entry.json')
 
+    const key = selected.get(entryPath)
     let meta: TrashEntryMeta | null
     let childName: string
     // Where the worktree folder is: in the entry under its own name, renamed to `.regatta-deleting` by an Empty trash
@@ -3366,7 +3403,7 @@ export async function emptyTrash(
           continue
         }
         if (nonMeta.length === 0 && metadataOnlyEntryYoung(entryPath, rawMeta)) continue
-        cleanupOrphanEntryDir(entryPath)
+        if (key && key === trashEntryKey(entryPath)) cleanupOrphanEntryDir(entryPath)
         continue
       }
     } else {
@@ -3439,6 +3476,17 @@ export async function emptyTrash(
     const worktreeGitDir = idGit?.gitDir ?? recovered?.gitDir ?? ''
     const entryBranch = meta ? meta.branch : (recovered?.branch ?? null)
 
+    // Nothing was written so far, and an entry that was not confirmed ends here. The window sends no entry that it
+    // said will be skipped, so why it stays is said again: in use (above), or used from another place.
+    if (!key || key !== trashEntryKey(entryPath)) {
+      const usedFrom = worktreeGitDir ? attachedElsewhere(worktreeGitDir, trashPath, meta?.originalPath ?? join(realDir, childName), meta?.repaired === true) : null
+      const reason = usedFrom ? reattachedText(usedFrom, entryRoot, trashPath) : notConfirmed
+      outcomes.push({ entryId: name, entryPath, trashPath, originalPath, branch: entryBranch, status: 'skipped', reason })
+      continue
+    }
+    const entryId = directoryId(entryPath)
+    const childId = nonMeta.length === 1 ? directoryId(join(entryPath, nonMeta[0]!)) : null
+
     if (!entryRoot || !entryCommonDir || !worktreeGitDir) {
       const reason = meta
         ? 'Skipped: the repository or worktree git folder for this entry is gone, so git keeps nothing of it here. Unless ' +
@@ -3453,6 +3501,10 @@ export async function emptyTrash(
     const executeEntry = async (): Promise<void> => {
       const report = (status: EmptyTrashOutcome['status'], reason: string | null, branch = entryBranch): void => {
         outcomes.push({ entryId: name, entryPath, trashPath, originalPath, branch, status, reason })
+      }
+      if (key !== trashEntryKey(entryPath)) {
+        report('skipped', notConfirmed)
+        return
       }
       // Re-check the shape of the entry and whether it is in use, inside the repository lock.
       const shapeHolds =
@@ -3502,9 +3554,8 @@ export async function emptyTrash(
       // Asked right before every write into the entry and every delete, so nothing is written or deleted through a link.
       const entryStillOurs = (folder: string | null): boolean => {
         try {
-          const st = lstatSync(entryPath)
-          if (!st.isDirectory() || st.isSymbolicLink() || realpathSync(entryPath) !== realEntry) return false
-          return !folder || (isRealSubdirectoryOf(entryPath, folder) && realpathSync(folder) === join(realEntry, basename(folder)))
+          if (!entryId || directoryId(entryPath) !== entryId || realpathSync(entryPath) !== realEntry) return false
+          return !folder || (childId !== null && directoryId(folder) === childId && isRealSubdirectoryOf(entryPath, folder) && realpathSync(folder) === join(realEntry, basename(folder)))
         } catch {
           return false
         }

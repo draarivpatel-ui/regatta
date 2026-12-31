@@ -10,7 +10,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, re
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { addWorktree, commitAll, emptyTrash, setGitOpsHooksSandbox, trashOwnedWorktree, worktreeIdentity } from './git-ops'
+import { addWorktree, commitAll, emptyTrash, listTrash, setGitOpsHooksSandbox, trashOwnedWorktree, worktreeIdentity } from './git-ops'
 import type { OwnedWorktree } from './git-ops'
 import { withRepoLock } from './repo-lock'
 
@@ -114,7 +114,7 @@ describe('Empty trash never loses work', { timeout: 60000 }, () => {
 
     const res = await trashOwnedWorktree(record)
     expect(res.status).toBe('trashed')
-    await emptyTrash(worktreesDir, withRepoLock)
+    await emptyTrash(worktreesDir, withRepoLock, await listTrash(worktreesDir))
 
     expect(held()).toBe(true)
     expect(branchThere(repo, branch)).toBe(true)
@@ -135,7 +135,7 @@ describe('Empty trash never loses work', { timeout: 60000 }, () => {
     expectCopyStillWorks(path, repo, branch)
 
     // Then cleans up the old copy that is still in the trash.
-    await emptyTrash(worktreesDir, withRepoLock)
+    await emptyTrash(worktreesDir, withRepoLock, await listTrash(worktreesDir))
 
     expect(existsSync(gitDir)).toBe(true)
     expectCopyStillWorks(path, repo, branch)
@@ -156,7 +156,7 @@ describe('Empty trash never loses work', { timeout: 60000 }, () => {
     const away = `${path}-old`
     renameSync(path, away)
 
-    await emptyTrash(worktreesDir, withRepoLock)
+    await emptyTrash(worktreesDir, withRepoLock, await listTrash(worktreesDir))
     renameSync(away, path)
 
     expect(existsSync(gitDir)).toBe(true)

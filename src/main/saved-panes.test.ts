@@ -350,6 +350,16 @@ describe('the chat of a Codex pane', () => {
     expect(await looked()).toBe(own)
   })
 
+  it('does not let the title helper of Codex name another chat of the person', async () => {
+    const { type, ends, looked, manager, id } = await codex()
+    type('fix the list', '\r')
+    ends(own)
+    expect(await looked()).toBe(own)
+    const title = 'Generate a concise, single-line task title of at most 36 characters and under five words where possible. Start with an imperative verb. Do not answer the request.\n\nUser prompt:\n'
+    manager.onHook(id, 'notify', { type: 'agent-turn-complete', client: 'codex-tui', 'input-messages': [`${title}fix the list`], 'thread-id': second })
+    expect(await looked()).toBe(own)
+  })
+
   it('is unsure for good from the first key that may leave it, whatever Codex names after that', async () => {
     const { type, ends, looked, quit, manager, list, id } = await codex()
     type('fix the list', '\r')

@@ -5,9 +5,9 @@
 
 import { execFile, spawn } from 'node:child_process'
 import { lstat, opendir, type Dirent } from 'node:fs'
-import { lstat as lstatLater, readdir, readFile, realpath } from 'node:fs/promises'
+import { lstat as lstatLater, readdir, readFile, readlink, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
-import type { EmptyTrashResult, LeftoverWorktree, LeftoverWorktreeState, LicenseNotice, StorageItem, StorageMeasurement, StorageReport } from '../shared/types'
+import type { EmptyTrashResult, TrashSelection, WorktreeSelection, LeftoverWorktree, LeftoverWorktreeState, LicenseNotice, StorageItem, StorageMeasurement, StorageReport } from '../shared/types'
 import { COULD_NOT_CHECK, TRASH_DIR_NAME, TRASH_LOCK_REASON, countCommitsOnlyOnBranch, emptyTrash, inUseInside, listTrash, mapLimit, operationInProgress, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity } from './heats/git-ops'
 import { withRepoLock } from './heats/repo-lock'
 import { diskLooks } from './disk-looks'
@@ -305,7 +305,7 @@ async function gitCommandParts(cwd: string): Promise<GitCommandParts> {
 }
 
 /** Runs git with an argument list (never a shell string) in `cwd`, with replace refs, hooks and filters switched off. */
-async function runGit(args: string[], cwd: string, input = '', timeout = GIT_TIMEOUT_MS): Promise<GitResult> {
+async function runGit(args: string[], cwd: string, input: string | Buffer = '', timeout = GIT_TIMEOUT_MS): Promise<GitResult> {
   let parts: GitCommandParts
   try {
     parts = await gitCommandParts(cwd)
@@ -536,20 +536,21 @@ async function reallyIgnoredSet(real: string, paths: string[], deadline: number)
   for (let at = 0; at < paths.length; at += IGNORED_CHECK_BATCH) {
     const batch = paths.slice(at, at + IGNORED_CHECK_BATCH)
     if (batch.length === 0) continue
-    // Every character in the name is literal. `./` keeps a leading colon away from pathspec magic,
-    // and backslashes quote the glob characters. Git answers with this same spelling, so it maps back
-    // to the exact name here.
-    const spelled = batch.map((path) => `./${path.replace(/[\\*?\[]/g, '\\$&')}`)
-    const check = await runGit(['check-ignore', '-z', '--no-index', '--stdin'], real, `${spelled.join('\0')}\0`, ignoredBudgetLeft(deadline))
-    if (check.failed) {
-      if (check.exitCode === 1) continue
+    // check-ignore reads names, not globs. Only protect a leading colon from pathspec magic.
+    // Ask for non-matches too: a parent printed by ls-files may itself be visible, but a
+    // missing answer must never be taken to mean that a file is safe to discard.
+    const spelled = batch.map((path) => `./${path}`)
+    const check = await runGit(['check-ignore', '-z', '--no-index', '--verbose', '--non-matching', '--stdin'], real, `${spelled.join('\0')}\0`, ignoredBudgetLeft(deadline))
+    if (check.failed && check.exitCode !== 1) {
       throw new Error(`git could not check an ignore rule${firstLine(check.stderr) ? ` (${firstLine(check.stderr)})` : ''}`)
     }
-    const asked = new Map(batch.map((path, index) => [spelled[index]!, path]))
-    for (const answer of splitZ(check.stdout)) {
-      const path = asked.get(answer)
-      if (path === undefined) throw new Error('git gave an ignore answer Regatta could not read')
-      out.add(path)
+    // Each answer is source, line, pattern, pathname. Non-matches have three empty fields.
+    const fields = check.stdout.split('\0')
+    if (fields.pop() !== '' || fields.length !== batch.length * 4) throw new Error('git did not answer for every ignored name')
+    for (let i = 0; i < batch.length; i++) {
+      if (fields[i * 4 + 3] !== spelled[i]) throw new Error('git gave an ignore answer for another name')
+      const pattern = fields[i * 4 + 2]!
+      if (pattern && !pattern.startsWith('!')) out.add(batch[i]!)
     }
   }
   return out
@@ -564,8 +565,8 @@ function ignoredBudgetLeft(deadline: number): number {
 interface IndexNotes {
   /** Paths the index holds as submodules (mode 160000). */
   submodules: string[]
-  /** Per folder, the object id of each file marked skip-worktree or assume-unchanged: git status never says that one changed. */
-  unwatched: Map<string, Map<string, string>>
+  /** Per folder, the index entry of each file marked skip-worktree or assume-unchanged: git status never says that one changed. */
+  unwatched: Map<string, Map<string, { oid: string; mode: string; skip: boolean }>>
 }
 
 /**
@@ -578,14 +579,14 @@ async function indexNotes(real: string): Promise<IndexNotes> {
     await streamGitZ(['ls-files', '-z', '--stage', '-v'], real, GIT_TIMEOUT_MS, (row) => {
       const tab = row.indexOf('\t')
       const [tag, mode, oid] = row.slice(0, tab).split(' ')
-      if (tab === -1 || !tag || !oid) throw new Error('git gave an index line Regatta could not read')
+      if (tab === -1 || !tag || !mode || !oid) throw new Error('git gave an index line Regatta could not read')
       const path = row.slice(tab + 1)
       if (mode === '160000') notes.submodules.push(path)
       // -v: S is skip-worktree, a small letter is assume-unchanged.
       else if (tag === 'S' || tag !== tag.toUpperCase()) {
         const folder = dirname(path)
         if (!notes.unwatched.has(folder)) notes.unwatched.set(folder, new Map())
-        notes.unwatched.get(folder)!.set(path, oid)
+        notes.unwatched.get(folder)!.set(path, { oid, mode, skip: tag.toUpperCase() === 'S' })
       }
     })
   } catch (err) {
@@ -623,23 +624,45 @@ async function hasCheckedOutSubmodule(real: string, submodules: string[]): Promi
 }
 
 /**
- * True when a file git status was told not to watch is there with other content than the index has. Each
+ * True when a file git status was told not to watch differs from its index entry. Each
  * folder is read once, so a sparse checkout, whose marked files are not on disk, costs no look per file.
  */
 async function unwatchedFileChanged(real: string, unwatched: IndexNotes['unwatched']): Promise<boolean> {
   // The disk may spell a name with other capitals or accents than the index; the content decides below.
   const spelling = (name: string): string => name.normalize('NFC').toLowerCase()
   const here: [path: string, oid: string][] = []
+  let sparse: boolean | undefined
   for (const [folder, files] of unwatched) {
     let onDisk: Set<string>
     try {
       onDisk = new Set((await readdir(join(real, folder))).map(spelling))
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
-      if (code === 'ENOENT' || code === 'ENOTDIR') continue
-      throw err
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err
+      onDisk = new Set()
     }
-    for (const file of files) if (onDisk.has(spelling(basename(file[0])))) here.push(file)
+    for (const [path, { oid, mode, skip }] of files) {
+      if (!onDisk.has(spelling(basename(path)))) {
+        if (!skip) return true
+        if (sparse === undefined) {
+          const config = await runGit(['config', '--bool', '--get', 'core.sparseCheckout'], real)
+          sparse = !config.failed && config.stdout.trim() === 'true'
+        }
+        if (!sparse) return true
+        continue
+      }
+      const file = join(real, path)
+      const st = await lstatLater(file)
+      if (mode === '120000') {
+        if (!st.isSymbolicLink()) return true
+        // The index stores the link text. Never hash the file it points to.
+        const hash = await runGit(['hash-object', '--stdin'], real, await readlink(file, { encoding: 'buffer' }))
+        if (hash.failed || hash.stdout.trim() !== oid) return true
+      } else {
+        if (!st.isFile() || mode !== (st.mode & 0o100 ? '100755' : '100644')) return true
+        here.push([path, oid])
+      }
+    }
   }
   if (here.length === 0) return false
   // hash-object reads one name a line and unquotes one that starts with a quote; such a name counts as changed.
@@ -907,14 +930,15 @@ async function describeLeftover(candidate: Candidate, unknownUse: boolean, defer
     if (unknownUse) {
       return { ...shown, repo, branch, state, ignoredFiles, removable: false, reason: 'Regatta could not tell which worktrees are open, so it was kept.' }
     }
-    if (worktreeIdentity(real) === null) {
+    const identity = worktreeIdentity(real)
+    if (identity === null) {
       return { ...shown, repo, branch, state, ignoredFiles, removable: false, reason: 'Regatta cannot tell whether it is the worktree it made, so it was kept.' }
     }
     if (stateError !== null) throw stateError
     if (state === 'unknown') {
       return { ...shown, repo, branch, state, ignoredFiles, removable: false, reason: 'It holds a submodule, and git cannot see from here what is inside, so it was kept.' }
     }
-    return { ...shown, repo, branch, state, ignoredFiles, removable: true, reason: null }
+    return { ...shown, repo, branch, identity, state, ignoredFiles, removable: true, reason: null }
   } catch (err) {
     const said = err instanceof Error ? firstLine(err.message) : ''
     return { ...shown, repo, branch, state: 'unknown', ignoredFiles: [], removable: false, reason: `Regatta could not check it${said ? ` (${said})` : ''}, so it was kept. Scan again to try once more.` }
@@ -936,7 +960,7 @@ async function findLeftovers(deps: StorageDeps, kept: Map<string, string>, defer
 }
 
 /** What the newest list said about each lane. A window sends what it showed itself, since another list can come in between. */
-export type ShownStates = Record<string, LeftoverWorktreeState>
+export type ShownStates = Record<string, WorktreeSelection>
 let listedStates: ShownStates = {}
 
 /** True when a lane holds a kind of work now that the person was not shown when they chose it. */
@@ -955,7 +979,7 @@ async function report(deps: StorageDeps, kept: Map<string, string>, emptyErrors:
   ])
   const scanId = ++scanSequence
   const next = { scanId, items, leftovers, trash, scannedAt: Date.now() }
-  listedStates = Object.fromEntries(leftovers.map((leftover) => [leftover.path, leftover.state]))
+  listedStates = Object.fromEntries(leftovers.map(({ path, state, repo, identity }) => [path, { state, repo, identity }]))
   if (deferred && closedBefore === timesClosed) {
     const lanes = leftovers.map((leftover) => leftover.path)
     startMeasurements(scanId, [...lanes, ...items.map((item) => item.path)], new Set([...lanes, ...itemsThere]), options.onMeasured)
@@ -993,7 +1017,7 @@ function keptReason(reason: string | null, real: string): string {
  * Moves one chosen leftover worktree to Regatta's trash through trashOwnedWorktree (removeOwnedWorktree),
  * or keeps it and notes why in `kept`.
  */
-async function removeOne(deps: StorageDeps, requested: string, base: string | null, kept: Map<string, string>, moved: string[], shown: LeftoverWorktreeState | undefined): Promise<void> {
+async function removeOne(deps: StorageDeps, requested: string, base: string | null, kept: Map<string, string>, moved: string[], shown: WorktreeSelection | null | undefined): Promise<void> {
   const real = await safeRealpath(requested)
   if (real === null) return skipped(requested, 'no such folder')
   // Strictly inside: worktreesDir itself is never a candidate.
@@ -1012,6 +1036,11 @@ async function removeOne(deps: StorageDeps, requested: string, base: string | nu
     return
   }
   const repo = lookup.repo
+  const identity = worktreeIdentity(real)
+  if (shown !== undefined && (!shown?.identity || shown.repo !== repo || shown.identity !== identity)) {
+    kept.set(real, shown?.identity ? 'A different worktree is here now. Check the list again.' : 'The list did not show this worktree. Check the list again.')
+    return
+  }
   const branch = await branchOf(real)
 
   try {
@@ -1025,9 +1054,9 @@ async function removeOne(deps: StorageDeps, requested: string, base: string | nu
       }
       const usedNow = await realPathsInUse(deps)
       if (usedNow === null || usedBy(usedNow, real)) return skipped(requested, 'still in use')
-      if (shown !== undefined) {
+      if (shown) {
         const { state } = await leftoverState(real, repo, branch)
-        if (state === 'unknown' || hasUnshownWork(shown, state)) {
+        if (state === 'unknown' || hasUnshownWork(shown.state, state)) {
           kept.set(real, state === 'unknown' ? 'Regatta can no longer tell whether it holds work, so it was kept.' : 'It holds work the list did not show when it was chosen, so it was kept.')
           return
         }
@@ -1036,7 +1065,7 @@ async function removeOne(deps: StorageDeps, requested: string, base: string | nu
         root: repo,
         path: real,
         branch: branch && branch.startsWith('regatta/') ? branch : null,
-        identity: worktreeIdentity(real),
+        identity,
         dir: base
       })
       if (result.status === 'trashed') moved.push(requested)
@@ -1059,8 +1088,8 @@ export async function removeWorktrees(deps: StorageDeps, paths: string[], option
     if (typeof requested !== 'string' || requested.length === 0 || asked.has(requested)) continue
     asked.add(requested)
     try {
-      // A path the window left out counts as shown without work.
-      await removeOne(deps, requested, base, kept, moved, shown ? (shown[requested] ?? 'merged') : listed[requested])
+      // Missing entries from a window, including one that predates identity checks, stay put.
+      await removeOne(deps, requested, base, kept, moved, shown ? (shown[requested] ?? null) : listed[requested])
     } catch (err) {
       skipped(requested, err instanceof Error ? firstLine(err.message) : String(err))
     }
@@ -1068,10 +1097,10 @@ export async function removeWorktrees(deps: StorageDeps, paths: string[], option
   return { ...await report(deps, kept, undefined, options, closedBefore), moved }
 }
 
-export async function emptyStorageTrash(deps: StorageDeps, options: StorageScanOptions = {}): Promise<EmptyTrashResult> {
+export async function emptyStorageTrash(deps: StorageDeps, options: StorageScanOptions = {}, confirmed: TrashSelection[] = []): Promise<EmptyTrashResult> {
   cancelStorageMeasurements()
   const closedBefore = timesClosed
-  const { outcomes, errors } = await emptyTrash(deps.worktreesDir, withRepoLock)
+  const { outcomes, errors } = await emptyTrash(deps.worktreesDir, withRepoLock, confirmed)
   const nextReport = await report(deps, new Map(), errors, options, closedBefore)
   return { report: nextReport, outcomes }
 }

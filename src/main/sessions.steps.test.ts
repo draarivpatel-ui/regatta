@@ -808,6 +808,64 @@ describe('finding 16: Claude Code steps follow hooks, not status changes', () =>
     expect(steps.start).toHaveBeenCalledTimes(2)
   })
 
+  describe('helpers that go on after the answer (the payloads of Claude Code 2.1.358)', () => {
+    const helper = (id: string) => ({ id, type: 'subagent', status: 'running', description: 'Helper task', agent_type: 'general-purpose' })
+    const note = (id: string) => `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>\n</task-notification>`
+    async function answered(...helpers: string[]) {
+      const made = setup(agent('claude', 'hooks'), () => {})
+      const { id } = await made.manager.create({ agent: 'claude', cols: 80, rows: 24 })
+      await made.manager.onHook(id, 'UserPromptSubmit', { prompt: 'write it with helpers', prompt_id: 'one' })
+      await made.manager.onHook(id, 'Stop', { prompt_id: 'one', background_tasks: helpers.map(helper) })
+      return { ...made, id, state: () => made.manager.get(id)?.status.state }
+    }
+
+    it('keeps the pane working and their files in the step of the prompt, until the last one is done', async () => {
+      const { manager, steps, calls, id, state } = await answered('a', 'b')
+      expect([state(), calls]).toEqual(['working', ['start']])
+      await manager.onHook(id, 'SubagentStop', { prompt_id: 'one', agent_id: 'a', background_tasks: [helper('a'), helper('b')] })
+      await manager.onHook(id, 'UserPromptSubmit', { prompt: note('a'), prompt_id: 'two' })
+      await manager.onHook(id, 'Stop', { prompt_id: 'two', background_tasks: [helper('b')] })
+      expect([state(), calls]).toEqual(['working', ['start']])
+      await manager.onHook(id, 'UserPromptSubmit', { prompt: note('b'), prompt_id: 'three' })
+      await manager.onHook(id, 'Stop', { prompt_id: 'three', background_tasks: [] })
+      expect([state(), calls]).toEqual(['idle', ['start', 'end']])
+      // What Claude Code tells itself is not what the person asked for.
+      expect(manager.lastPrompt(id)).toBe('write it with helpers')
+      for (const call of steps.relabel.mock.calls) expect(call[1]).toBe('write it with helpers')
+    })
+
+    it('gives the next prompt of the person a step of its own', async () => {
+      const { manager, steps, calls, id, state } = await answered('a')
+      await manager.onHook(id, 'UserPromptSubmit', { prompt: 'something else', prompt_id: 'two' })
+      expect(calls).toEqual(['start', 'end', 'start'])
+      expect(steps.start.mock.calls[1]?.[3]).toBe('something else')
+      // One more that is sent while Claude Code is at work stays in the same step, as before.
+      await manager.onHook(id, 'UserPromptSubmit', { prompt: 'and this', prompt_id: 'three' })
+      expect(calls).toEqual(['start', 'end', 'start'])
+      await manager.onHook(id, 'Stop', { prompt_id: 'three', background_tasks: [] })
+      expect([state(), calls]).toEqual(['idle', ['start', 'end', 'start', 'end']])
+    })
+
+    it('closes the step when the person compacts the chat or presses Escape, because the pane is ready then', async () => {
+      for (const events of [[['PreCompact', { trigger: 'manual' }], ['SessionStart', { source: 'compact' }]], [['Interrupt', { reason: 'stop' }]]] as const) {
+        const { manager, calls, id, state } = await answered('a')
+        for (const [event, payload] of events) await manager.onHook(id, event, payload)
+        expect([state(), calls]).toEqual(['idle', ['start', 'end']])
+        // The helper is done: Claude Code goes on, in a step of its own.
+        await manager.onHook(id, 'UserPromptSubmit', { prompt: note('a'), prompt_id: 'two' })
+        await manager.onHook(id, 'Stop', { prompt_id: 'two', background_tasks: [] })
+        expect([state(), calls]).toEqual(['idle', ['start', 'end', 'start', 'end']])
+      }
+    })
+
+    it('does not wait for a command in the background, which may be a server that never ends', async () => {
+      const { manager, calls, id, state } = await answered()
+      await manager.onHook(id, 'UserPromptSubmit', { prompt: 'start the server', prompt_id: 'two' })
+      await manager.onHook(id, 'Stop', { prompt_id: 'two', background_tasks: [{ id: 'c', type: 'shell', status: 'running', command: 'npm run dev' }] })
+      expect([state(), calls]).toEqual(['idle', ['start', 'end', 'start', 'end']])
+    })
+  })
+
   it.each([
     ['Interrupt', { source: 'user', reason: 'stop' }, 'idle', 'interrupted'],
     ['StopFailure', { error: 'server_error', last_assistant_message: 'API Error: Overloaded' }, 'waiting', 'API Error: Overloaded'],
@@ -1466,5 +1524,63 @@ describe('the question Claude Code asks before its hooks run', () => {
     expect(ptys[0]!.write.mock.calls).toEqual([['build it\r']])
     await manager.onHook(id, 'UserPromptSubmit', { prompt: 'build it' })
     expect(calls).toEqual(['start', 'end', 'start'])
+  })
+})
+
+describe('the end of a turn of Codex (as 0.180.0 reports and paints it)', () => {
+  const BUSY = '\x1b[2J\x1b[H• Working (2s • esc to interrupt)\r\n\r\n› Ask Codex to do anything\r\n'
+  const DONE = '\x1b[2J\x1b[H• Wrote a.txt.\r\n\r\n› Ask Codex to do anything\r\n'
+  const TITLE =
+    'Generate a concise, single-line task title of at most 36 characters and under five words where possible. Start with an imperative verb. Do not answer the request.\n\nUser prompt:\n'
+  const end = (messages: string[], client: object = { client: 'codex-tui' }) => ({ type: 'agent-turn-complete', ...client, 'input-messages': messages })
+
+  async function atWork() {
+    const made = setup(agent('codex', 'notify'), () => {})
+    const { id } = await made.manager.create({ agent: 'codex', cols: 80, rows: 24 })
+    const pty = ptys[0]!
+    made.manager.write(id, 'write a.txt\r')
+    await flush()
+    pty.data(BUSY)
+    await vi.waitUntil(() => made.manager.get(id)!.status.reason.startsWith('busy'))
+    return { ...made, id, pty, state: () => made.manager.get(id)!.status.state }
+  }
+
+  it.each([
+    ['the one that thinks of a title', end([`${TITLE}write a.txt`])],
+    // Regatta knows the prompt from the keys only: an arrow, a completed file name or an older prompt makes it another one.
+    ['the one that thinks of a title, when Codex got another text than the keys say', end([`${TITLE}write @src/a.txt\nand b.txt`])],
+    ['the one that thinks of a title, in other words', end(['Name this task.\nUser prompt:\nwrite a.txt'])],
+    ['a helper agent', end([], {})]
+  ])('is not the end of %s', async (_, payload) => {
+    const { manager, calls, id, state } = await atWork()
+    manager.onHook(id, 'notify', payload)
+    await flush()
+    expect([state(), calls]).toEqual(['working', ['start']])
+    manager.onHook(id, 'notify', end(['write a.txt']))
+    await flush()
+    expect([state(), calls]).toEqual(['idle', ['start', 'end']])
+  })
+
+  it('stays the end while the screen is painted for the last time, so what the person changes then is in no step', async () => {
+    const { manager, calls, id, pty, state } = await atWork()
+    manager.onHook(id, 'notify', end(['write a.txt']))
+    pty.data(BUSY)
+    await new Promise((r) => setTimeout(r, 200)) // the screen is read with the old line on it
+    pty.data(DONE)
+    await new Promise((r) => setTimeout(r, 200))
+    expect([state(), calls]).toEqual(['idle', ['start', 'end']])
+  })
+
+  it('is over when Codex goes on with a prompt that waited, or with the next one', async () => {
+    const { manager, calls, id, pty, state } = await atWork()
+    manager.onHook(id, 'notify', end(['write a.txt']))
+    await new Promise((r) => setTimeout(r, 600))
+    pty.data(BUSY)
+    await vi.waitUntil(() => state() === 'working')
+    expect(calls).toEqual(['start', 'end', 'start'])
+    manager.onHook(id, 'notify', end(['write a.txt', 'the one that waited']))
+    manager.write(id, 'next\r')
+    await vi.waitUntil(() => state() === 'working')
+    expect(calls).toEqual(['start', 'end', 'start', 'end', 'start'])
   })
 })

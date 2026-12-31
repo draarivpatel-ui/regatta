@@ -16,7 +16,7 @@ import { runShell, tail } from './heats/checks'
 import { ModulesSupply } from './heats/modules-supply'
 import { detectLimit, formatResetTime } from './relay'
 import { readRows } from './status/rows'
-import { StatusTracker } from './status/tracker'
+import { helpersGoOn, StatusTracker } from './status/tracker'
 import { canAnswer, editsLine, enterDelay, heldGap, isTerminalReport, typedText, type HeldKey } from './typed-text'
 
 const execFile = promisify(execFileCb)
@@ -55,10 +55,30 @@ const TURN_ENDS = ['Stop', 'StopFailure', 'Interrupt', 'SessionEnd']
  */
 const LATE_ENDS = ['StopFailure', 'Interrupt']
 
+/** Claude Code tells itself in a prompt like this that a helper or a command in the background is done. Nobody typed it. */
+const isOwnNote = (prompt: unknown) => typeof prompt === 'string' && prompt.startsWith('<task-notification>')
+
 /** Whether this end is known to be about another turn or a helper. */
 function isOfAnotherTurn(event: string, payload: Record<string, unknown>, promptId: unknown): boolean {
   if (!LATE_ENDS.includes(event)) return false
   return Boolean(payload['agent_id'] || (promptId && payload['prompt_id'] && payload['prompt_id'] !== promptId))
+}
+
+/** How Codex asks for the title of a task (tui/src/app/thread_title.rs of 0.180.0). The person's prompt follows. */
+const CODEX_TITLE = /^Generate a concise, single-line task title\b.*\n\nUser prompt:\n/
+
+/**
+ * Codex reports the turns of its own helpers like those of the person: a helper agent has no messages and no client, and
+ * the one that thinks of a title gets the prompt behind words of its own. The words come first here, because Regatta only
+ * knows a prompt from the keys, which is not always what Codex got. The prompt is for versions with other words.
+ */
+function isOfCodexHelper(payload: Record<string, unknown>, lastPrompt: string): boolean {
+  const messages = payload['input-messages']
+  if (!Array.isArray(messages)) return false
+  if (messages.length === 0) return !payload['client']
+  if (messages.length > 1) return false
+  const message = String(messages[0])
+  return CODEX_TITLE.test(message) || (lastPrompt !== '' && message.endsWith(`User prompt:\n${lastPrompt}`))
 }
 
 /** Extra control for input that must not reach the pane after it was cancelled. */
@@ -160,6 +180,8 @@ interface Session {
   missedEnd?: boolean
   /** Prompts that hooks reported in the open step. */
   promptsInStep?: number
+  /** The last prompt has its answer, and the open step only goes on for the helpers of Claude Code. */
+  onlyHelpers?: boolean
   /** Input held back until the opening checkpoint exists, in order. */
   inputQueue: QueuedInput[]
   draining: boolean
@@ -252,7 +274,7 @@ export interface SessionDeps {
 
 /** The visible rows of a session's hidden screen, joined into one string, and the row the cursor is on. */
 function readScreen(session: Session): { screen: string; cursorRow: number } {
-  const { rows, cursorRow } = readRows(session.screen.buffer.active, session.screen.rows, session.info.agent === 'aider')
+  const { rows, cursorRow } = readRows(session.screen.buffer.active, session.screen.rows, session.info.agent === 'aider', session.screen.cols)
   return { screen: rows.join('\n'), cursorRow }
 }
 
@@ -1134,6 +1156,7 @@ export class SessionManager {
       if (typeof transcript === 'string' && transcript) s.info.transcriptPath = transcript
     }
     const fields = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>
+    if (event === 'notify' && isOfCodexHelper(fields, s.lastPrompt)) return
     this.noteChat(s.info, event, fields)
     if (isOfAnotherTurn(event, fields, s.promptId)) {
       if (!fields['agent_id'] && s.stepPrompts?.has(fields['prompt_id'])) s.missedEnd = true
@@ -1147,7 +1170,7 @@ export class SessionManager {
     if (event === 'UserPromptSubmit' && typeof payload === 'object' && payload !== null) {
       s.promptId = fields['prompt_id']
       const prompt = (payload as Record<string, unknown>)['prompt']
-      if (typeof prompt === 'string' && prompt.trim()) s.lastPrompt = prompt.trim().slice(0, MAX_PROMPT)
+      if (typeof prompt === 'string' && prompt.trim() && !isOwnNote(prompt)) s.lastPrompt = prompt.trim().slice(0, MAX_PROMPT)
     }
     // The first hook proves the hooks work; from then on they, not status changes, mark the steps.
     const firstHook = s.hookCapable && !s.hookSeen
@@ -1158,6 +1181,9 @@ export class SessionManager {
     this.applyStatus(s, s.tracker.onHook(event, payload))
     if (!this.usesHooks(s) || !this.deps.steps || s.info.agent === 'shell') return
     if (event === 'UserPromptSubmit') {
+      // The prompt before has its answer and only its helpers go on, so this one gets a step of its own.
+      if (s.onlyHelpers && !isOwnNote(fields['prompt'])) void this.endStep(s)
+      s.onlyHelpers = false
       // Answer only once the baseline exists, whether this hook opened the step or an Enter already did.
       const wasOpen = s.stepOpen
       s.stepUnnamed = false
@@ -1166,10 +1192,18 @@ export class SessionManager {
       s.promptsInStep = (s.promptsInStep ?? 0) + 1
       if (wasOpen && s.lastPrompt) this.deps.steps.relabel?.(s.info.id, s.lastPrompt.slice(0, STEP_LABEL))
       return ready
-    } else if (TURN_ENDS.includes(event)) return this.endStep(s)
+    } else if (TURN_ENDS.includes(event)) {
+      // What the helpers change belongs to the prompt they were started for.
+      s.onlyHelpers = helpersGoOn(event, payload)
+      return s.onlyHelpers ? undefined : this.endStep(s)
+    }
     // Claude Code is only ready now, so a step from before is of its question whether to trust the folder. Left open, it would
     // take in what the user changes until the first prompt. Later ones come in the middle of a turn too, after a compact.
-    else if (event === 'SessionStart' && firstHook) void this.endStep(s)
+    // While only helpers go on, a compact makes the pane ready, so what the user changes from now on must stay out as well.
+    else if (event === 'SessionStart' && (firstHook || s.onlyHelpers)) {
+      s.onlyHelpers = false
+      void this.endStep(s)
+    }
   }
 
   private tickAll(): void {
