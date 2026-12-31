@@ -13,7 +13,7 @@ function git(args, cwd) {
 function makeRepo() {
   const repo = mkdtempSync(join(tmpdir(), 'regatta-e2e-mixed-'))
   git(['init', '-b', 'main'], repo)
-  for (const name of ['a', 'c', 'basket']) writeFileSync(join(repo, name), 'old')
+  for (const name of ['a', 'c', 'basket', 'ok']) writeFileSync(join(repo, name), 'old')
   git(['add', '.'], repo)
   git(
     ['-c', 'user.name=Regatta Test', '-c', 'user.email=test@regatta.local', '-c', 'commit.gpgsign=false', 'commit', '-m', 'first commit'],
@@ -57,6 +57,7 @@ export default async function checkpointMixedShot() {
       await win.waitForTimeout(1200)
       writeFileSync(join(repo, 'a'), 'new')
       writeFileSync(join(repo, 'c'), 'new')
+      writeFileSync(join(repo, 'ok'), 'new')
       rmSync(join(repo, 'basket'))
       mkdirSync(join(repo, 'basket'))
       writeFileSync(join(repo, 'basket', 'inner'), 'made')
