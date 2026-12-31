@@ -54,6 +54,7 @@ import { bootDevice, listDevices, openSimulator, screenshotDevice, shutdownDevic
 import { readThread } from './thread'
 import { Notifier } from './notifier'
 import { runSearch } from './search'
+import { PaneList, removePanesFiles, savedFolders } from './saved-panes'
 import { SessionManager } from './sessions'
 import { SettingsStore } from './settings'
 import { inTurn } from './start-turn'
@@ -316,7 +317,16 @@ else if (!isFirst) {
   // and video: the budget guard around a run that also gets the agent tools that are on.
   const runWithAccount = (opts: RunOptions): ReturnType<typeof runAgent> =>
     runAgent({ ...opts, env: { ...opts.env, ...accounts.envFor(opts.agent, null) } })
+  const dataDir = app.getPath('userData')
+  /** Without the lock another copy may write the same file, so nothing is saved. */
+  const returnPanes = (): boolean => settings.prefs().returnPanes === true && app.hasSingleInstanceLock()
+  const panes = new PaneList({
+    dir: dataDir,
+    codexHome: (account) => accounts.envFor('codex', account)['CODEX_HOME'] ?? shellEnv['CODEX_HOME'] ?? join(app.getPath('home'), '.codex'),
+    log: (message) => console.error(`[panes] ${message}`)
+  })
   sessions = new SessionManager({
+    panes,
     extraArgs: (agent) => agentTools.argsFor(agent),
     accounts: { resolve: (agent, account) => accounts.resolve(agent, account), envFor: (agent, account) => accounts.envFor(agent, account) },
     env: () => shellEnv,
@@ -554,7 +564,12 @@ else if (!isFirst) {
   handle('git:worktrees', (cwd) => gitWorktrees(gitCwd(cwd)))
   handle('worktree:create', (name) => createWorktree(root(), name))
   handle('prefs:set', (patch) => {
+    const before = settings.prefs().returnPanes === true
     const prefs = settings.setPrefs(patch)
+    if (before !== (prefs.returnPanes === true)) {
+      panes.setSaving(returnPanes())
+      if (before && app.hasSingleInstanceLock()) removePanesFiles(dataDir)
+    }
     anywhereRef?.apply(prefs)
     send('prefs:changed', prefs)
     return prefs
@@ -620,6 +635,9 @@ else if (!isFirst) {
         // A pane's folder, not only the worktree it was made with: one opened from the Git panel, or
         // restarted, runs in a worktree without that field.
         ...s.list().flatMap((x) => [x.worktree, x.cwd]),
+        // Those of panes that wait to be started again, also in a file that could not be used.
+        ...(settings.prefs().returnPanes === true ? savedFolders(dataDir) : []),
+        ...panes.list().flatMap(({ pane }) => [pane.worktree, pane.cwd]),
         // A heat that finished and kept something (its leftovers flag) runs nothing in its lanes any
         // more, so they are not claimed: Storage may list what was kept, and its own checks decide.
         ...heats.list().filter((h) => !h.leftovers).flatMap((h) => h.lanes.map((l) => l.worktree)),
@@ -878,6 +896,8 @@ else if (!isFirst) {
     void mcp.stop()
     memory.stop()
     agentTools.dispose()
+    // Before the panes are closed, or the list would be saved empty.
+    panes.finish()
     s.disposeAll()
     hooks.stop()
     // First the engines stop starting new work (a check begun now would outlive the app). Then their
@@ -893,6 +913,7 @@ else if (!isFirst) {
     })
   })
 
+  if (returnPanes()) panes.setSaving(true)
   started()
 }).catch(startFailed)
 

@@ -11,6 +11,7 @@ import { isCustomAgentKind } from '../shared/agents'
 import type { EventChannels } from '../shared/ipc'
 import type { AgentKind, CreateSessionOptions, DetectedAgent, ForegroundProgram, LaunchSetOptions, LimitInfo, PaneNotice, SessionInfo, SessionState, SessionStatus, WorktreeInfo } from '../shared/types'
 import type { HookServer } from './hooks'
+import { isChatId, resumeArgs, type PaneList } from './saved-panes'
 import { runShell, tail } from './heats/checks'
 import { ModulesSupply } from './heats/modules-supply'
 import { detectLimit, formatResetTime } from './relay'
@@ -225,6 +226,8 @@ export interface SessionDeps {
     resolve: (agent: AgentKind, account: string | null) => string | null
     envFor: (agent: AgentKind, account: string | null) => Record<string, string>
   }
+  /** The list of panes that can come back after a restart. */
+  panes?: Pick<PaneList, 'opened' | 'prepared' | 'prompted' | 'learned' | 'notified' | 'closed'>
   /**
    * Told when an agent starts and stops a step, for checkpoints. `start` resolves once the opening
    * snapshot exists; submitted input is held back until then.
@@ -287,14 +290,16 @@ export class SessionManager {
     return this.sessions.get(id)?.info
   }
 
-  async create(opts: CreateSessionOptions, project?: string, restartPreparation: PanePreparation | null = null): Promise<SessionInfo> {
+  /** `returned` starts a pane from before a restart in its old place: under its id, and with its chat if it has one. */
+  async create(opts: CreateSessionOptions, project?: string, restartPreparation: PanePreparation | null = null, returned?: { id: string; chat: string | null }): Promise<SessionInfo> {
     if (this.disposed) throw new Error('Regatta is quitting, so no new pane was started.')
     const agent = this.deps.agents().find((a) => a.kind === opts.agent)
     if (!agent) throw new Error(`Unknown agent: ${opts.agent}`)
     this.knownAgentNames.set(agent.kind, agent.name)
     if (!agent.installed || !agent.path) throw new Error(`${agent.name} is not installed (could not find "${agent.command}" on PATH)`)
 
-    const id = randomUUID().slice(0, 8)
+    const id = returned?.id ?? randomUUID().slice(0, 8)
+    const chat = returned?.chat ?? null
     // A pane with a folder of its own does not need the project, which may be gone.
     const root = opts.cwd && !opts.isolate ? opts.cwd : (project ?? this.deps.workspaceRoot())
     let cwd = opts.cwd || root
@@ -363,18 +368,21 @@ export class SessionManager {
     }
     if (session.preparation && !session.preparation.done) {
       this.sessions.set(id, session)
+      this.deps.panes?.opened(info, false, null)
       this.deps.emit('session:created', info)
       session.preparation.ended = this.prepareAndLaunch(session, agent)
       return info
     }
     try {
-      this.launch(session, agent)
+      // Not in the options of the pane: a restart or another sign-in opens a new chat.
+      this.launch(session, agent, chat ? resumeArgs(agent.kind, chat) : [])
     } catch (err) {
       session.pty?.kill()
       session.screen.dispose()
       throw err
     }
     this.sessions.set(id, session)
+    this.deps.panes?.opened(info, true, chat)
     this.deps.emit('session:created', info)
     if (info.agent !== 'shell') this.deps.steps?.prepare?.(info.id, info.cwd)
     return info
@@ -427,6 +435,7 @@ export class SessionManager {
         return
       }
       preparation.done = true
+      this.deps.panes?.prepared(session.info.id)
       // The agent starts only now: how long the setup took says nothing about it.
       session.tracker = new StatusTracker(agent.kind, agent.signals, { quietAfterMs: this.deps.quietAfterSec() * 1000 })
       try {
@@ -477,9 +486,9 @@ export class SessionManager {
     this.onSessionExit?.(session.info.id)
   }
 
-  private launch(session: Session, agent: DetectedAgent): void {
+  private launch(session: Session, agent: DetectedAgent, resume: string[] = []): void {
     const { info, opts } = session
-    const args = [...agent.args, ...(opts.args ?? [])]
+    const args = [...agent.args, ...resume, ...(opts.args ?? [])]
     if (agent.kind === 'shell') args.push('-l')
     if (agent.signals === 'hooks' && agent.kind === 'claude') args.push('--settings', this.deps.hooks.claudeSettings(info.id, agent.version))
     if (agent.signals === 'notify' && agent.kind === 'codex') args.push(...this.deps.hooks.codexArgs(info.id))
@@ -835,6 +844,7 @@ export class SessionManager {
     s.pty.write(job.data)
     if (s.asked && job.answers) s.asked.sent = true
     if (job.submit && isNotSent(s.info.notice?.text)) this.notify(s.info.id, null)
+    if (job.submit) this.deps.panes?.prompted(s.info.id)
     if (job.fromUser && job.submit) this.onUserSubmit?.(s.info.id, job.submitted, job.edited)
     this.applyStatus(s, s.tracker.onInput(job.data, job.submit))
     job.control?.delivered?.()
@@ -1036,6 +1046,7 @@ export class SessionManager {
     if (s.screenTimer) clearTimeout(s.screenTimer)
     s.screen.dispose()
     this.sessions.delete(id)
+    this.deps.panes?.closed(id)
     this.deps.emit('session:removed', { id })
     this.onSessionRemoved?.(id)
   }
@@ -1099,6 +1110,18 @@ export class SessionManager {
     return started
   }
 
+  /** Notes which chat is open in the pane. Only its id is taken: the reports also hold what was said. */
+  private noteChat({ id, agent }: SessionInfo, event: string, fields: Record<string, unknown>): void {
+    const { panes } = this.deps
+    if (!panes || fields['agent_id']) return
+    if (agent === 'codex' && event === 'notify' && isChatId(fields['thread-id'])) panes.notified(id, fields['thread-id'])
+    const chat = fields['session_id']
+    if (agent !== 'claude' || !isChatId(chat)) return
+    // An empty chat cannot be opened again, so a new one counts from its first prompt.
+    if (event === 'UserPromptSubmit') panes.learned(id, chat)
+    else if (event === 'SessionStart') panes.learned(id, chat, fields['source'] !== 'resume' && fields['source'] !== 'compact')
+  }
+
   onHook(id: string, event: string, payload: unknown): Promise<void> | void {
     const s = this.sessions.get(id)
     if (!s) return
@@ -1107,6 +1130,7 @@ export class SessionManager {
       if (typeof transcript === 'string' && transcript) s.info.transcriptPath = transcript
     }
     const fields = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>
+    this.noteChat(s.info, event, fields)
     if (isOfAnotherTurn(event, fields, s.promptId)) {
       if (!fields['agent_id'] && s.stepPrompts?.has(fields['prompt_id'])) s.missedEnd = true
       return

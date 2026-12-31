@@ -308,6 +308,8 @@ export interface Prefs {
   welcomeSeen: boolean
   /** One shell command per project folder, run in isolated panes before the agent starts. */
   projectSetupCommands?: Record<string, string>
+  /** Saves the open panes and shows them again when Regatta opens. Absent means off. */
+  returnPanes?: boolean
 }
 
 export interface MemorySample {
