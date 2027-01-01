@@ -306,7 +306,7 @@ export class StatusTracker {
     if (!questionSeen && this.question !== null) {
       markPresence(this.question.presence, false, t)
       // An answer ends its question. Only an unanswered one is held through a torn repaint.
-      if (this.question.answered) this.question = null
+      if (this.question.answered && this.question.dialog) this.question = null
     }
     const questionMissing = !questionSeen && this.question !== null && !this.question.presence.shown
 
