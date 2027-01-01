@@ -11,7 +11,7 @@
 //   Qwen Code 0.35.1     screens, ToolConfirmationMessage.tsx and LoadingIndicator.tsx
 //   OpenCode 2.7.0       packages/tui/src/routes/session/permission.tsx and form.tsx
 //   Aider 0.86.2         aider/io.py, confirm_ask
-// Those of Grok 2.0.31 are from its screen.
+// Those of Grok 2.0.31 and Claude Code 2.1.358 are from their screens.
 
 import type { AgentKind } from '../../shared/types'
 import { inputBoxOpen } from './input-box'
@@ -158,6 +158,18 @@ function openCodeDialog(rows: string[]): { label: string; rows: string[] } | nul
   return null
 }
 
+/**
+ * The key hints under every question and menu of Claude Code, as the end of the screen. A narrow pane breaks them in two.
+ * At work and when it is ready, the row with its mode stands there.
+ */
+const CLAUDE_HINTS = /(?:^|· )esc to cancel$/
+const CLAUDE_ASKS_TO = /^\s*Do you want to .+\?\s*$/
+
+function claudeDialog(rows: string[]): string | null {
+  if (!CLAUDE_HINTS.test(rows.slice(-2).map((row) => row.trim()).join(' ')) && !CLAUDE_HINTS.test(rows[rows.length - 1]!.trim())) return null
+  return rows.some((row) => CLAUDE_ASKS_TO.test(row)) ? PERMISSION : QUESTION
+}
+
 /** The key hints in the last row of Grok, below a question or its input box. */
 const GROK_HINTS = /^\s*(?:Tab|Enter|Esc|\d+\/\d+):\S/u
 /** Grok draws a question beside a line. An error has that line too, but the input box stands below it. */
@@ -212,6 +224,9 @@ export function openDialog(agent: AgentKind, rows: string[]): Dialog | null {
   let label: string | null = null
   let typed = 0
   switch (agent) {
+    case 'claude':
+      label = claudeDialog(rows)
+      break
     case 'codex':
       if (CODEX_CONFIRM.test(last)) label = PERMISSION
       else if (codexForm(rows) || codexModelMenu(rows)) label = QUESTION

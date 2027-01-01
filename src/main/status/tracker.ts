@@ -81,6 +81,8 @@ export class StatusTracker {
   /** The same for a dialog that is known row by row (dialogs.ts). */
   private liveDialog: string | null = null
   private answeredDialog: string | null = null
+  /** That dialog stands in a turn that the hooks reported, so the work goes on once it is gone. */
+  private hooked = false
   private readonly now: () => number
   private readonly quietAfterMs: number
   private readonly submitWindowMs: number
@@ -187,13 +189,21 @@ export class StatusTracker {
     }
 
     // A dialog can stay on screen for a moment after the answer. Once it is gone, the same words are a new question.
-    const dialog = openDialog(
-      this.agent,
-      (this.agent === 'qwen' || this.agent === 'grok' ? filled.slice(-13) : recent).map((r) => r.text)
-    )
+    // Claude Code has menus that look the same. They only count while its hooks say that it is at work.
+    const asks = this.agent !== 'claude' || (this.lastHookAt > 0 && (this.status.state === 'working' || this.status.state === 'waiting'))
+    const dialog = asks
+      ? openDialog(this.agent, (['claude', 'qwen', 'grok'].includes(this.agent) ? filled.slice(-13) : recent).map((r) => r.text))
+      : null
     this.liveDialog = dialog?.text ?? null
     if (!dialog) this.answeredDialog = null
-    else if (dialog.text !== this.answeredDialog) return this.set('waiting', dialog.label, 'output')
+    else if (dialog.text !== this.answeredDialog) {
+      // Claude Code says the same by a hook about six seconds later. What it says stays, but the screen tells when it is over.
+      const told = this.status.state === 'waiting' && this.status.source === 'hook'
+      const hooked = told || this.hooked || (this.agent === 'claude' && this.status.source === 'hook')
+      const status = told ? null : this.set('waiting', dialog.label, 'output')
+      this.hooked = hooked
+      return status
+    }
 
     if (matchWorking(screen) !== null || SPINS.test(screen)) this.awaitsWork = false
     else this.restful = !dialog
@@ -216,9 +226,9 @@ export class StatusTracker {
       break
     }
 
-    if (this.status.state === 'waiting' && this.status.source === 'output') {
+    if (this.status.state === 'waiting' && (this.status.source === 'output' || this.hooked)) {
       // The question left the screen or was answered.
-      return this.set('working', 'answered', 'output')
+      return this.set('working', 'answered', this.hooked ? 'hook' : 'output')
     }
 
     const t = this.now()
@@ -291,6 +301,8 @@ export class StatusTracker {
           case 'agent_needs_input':
           case 'quota_auto_resume_stale':
           case 'quota_auto_resume_disabled':
+            // The screen has said so already.
+            if (this.hooked && this.liveDialog !== null) return null
             return this.set('waiting', message || 'needs you', 'hook')
           case 'auth_success':
           case 'auth_storage_failure':
@@ -312,6 +324,7 @@ export class StatusTracker {
       case 'Interrupt':
         return this.set('idle', 'interrupted', 'hook')
       case 'StopFailure': {
+        this.hooked = false
         // It does not go on by itself. At its usage limit the screen has said so already, with the time it ends.
         if (this.status.state === 'waiting') return null
         const said = String(p['last_assistant_message'] ?? '').trim().split('\n')[0]!.slice(0, 200)
@@ -382,6 +395,7 @@ export class StatusTracker {
 
   private set(state: SessionState, reason: string, source: SessionStatus['source']): SessionStatus | null {
     this.echo = false
+    this.hooked = false
     if (this.status.state === state && this.status.reason === reason) return null
     const since = this.status.state === state ? this.status.since : this.now()
     this.status = { state, since, reason, source }
