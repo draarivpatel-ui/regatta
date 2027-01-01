@@ -378,8 +378,9 @@ export class SessionManager {
     if (returned && repository && this.deps.repositoryIdentity) {
       const projectRepository = belongsTo === cwd ? repository : await this.deps.repositoryIdentity(belongsTo)
       if (projectRepository && !sameRepository(repository, projectRepository)) {
-        belongsTo = await this.projectFor(cwd)
-        if (preparation) preparation.root = belongsTo
+        const corrected = await this.projectFor(cwd)
+        if (preparation && preparation.root === belongsTo) preparation.root = corrected
+        belongsTo = corrected
       }
     }
     if (this.disposed) throw new Error('Regatta is quitting, so no new pane was started.')
