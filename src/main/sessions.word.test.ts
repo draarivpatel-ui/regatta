@@ -7,16 +7,20 @@ import { CODEX, QWEN_HELPER, TURNS, type Recorded, type Turn } from './status/wo
 
 let print: (data: string) => void = () => {}
 let typed = ''
+let spawned = 0
 
 vi.mock('@lydell/node-pty', () => ({
-  spawn: () => ({
-    pid: 4242,
-    write: (data: string) => void (typed += data),
-    resize: () => undefined,
-    kill: () => undefined,
-    onData: (listener: (data: string) => void) => void (print = listener),
-    onExit: () => undefined
-  })
+  spawn: () => {
+    spawned++
+    return {
+      pid: 4242,
+      write: (data: string) => void (typed += data),
+      resize: () => undefined,
+      kill: () => undefined,
+      onData: (listener: (data: string) => void) => void (print = listener),
+      onExit: () => undefined
+    }
+  }
 }))
 
 const { SessionManager } = await import('./sessions')
@@ -24,6 +28,7 @@ let manager: InstanceType<typeof SessionManager> | undefined
 
 beforeEach(() => {
   typed = ''
+  spawned = 0
   vi.useFakeTimers()
 })
 afterEach(() => {
@@ -344,6 +349,28 @@ it('keeps one timer for a pane when reports arrive in a flood', async () => {
 
 it('does not mistake an object property for a reported state', () => {
   expect(readWord('codex', 'state=constructor:app=codex')).toBeNull()
+})
+
+it('does not spend the answer to Grok before its pane exists', async () => {
+  const agent = { kind: 'grok', name: 'grok', short: 'grok', command: 'grok', args: [], monogram: 'AG', color: '#000000', installed: true, path: '/bin/grok', version: null, signals: 'output' } as DetectedAgent
+  const m = (manager = new SessionManager({
+    env: () => ({}),
+    agents: () => [agent],
+    hooks: { claudeSettings: () => '{}', codexArgs: () => [] } as never,
+    workspaceRoot: () => '/tmp',
+    emit: () => undefined,
+    quietAfterSec: () => 8,
+    createWorktree: async () => ({ path: '/tmp', cwd: '/tmp', branch: 'proof-test' }),
+    projectSetup: () => "printf '\\033]7501;?\\033\\\\'",
+    steps: { start: () => undefined, end: () => undefined }
+  }))
+  await m.create({ agent: 'grok', cwd: '/tmp', isolate: true, cols: 100, rows: 30 })
+  for (let i = 0; i < 100 && spawned === 0; i++) await vi.advanceTimersByTimeAsync(20)
+  expect(spawned).toBe(1)
+  typed = ''
+  print('\x1b]7501;?\x1b\\')
+  await vi.advanceTimersByTimeAsync(150)
+  expect(typed).toBe(LISTENS)
 })
 
 it('tells Grok once that somebody listens, and no other agent', async () => {
