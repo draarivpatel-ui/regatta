@@ -322,8 +322,19 @@ export class PaneList {
   /** A pane was opened, or one from before the restart was started and keeps its place and its chat. `choosing`: it is picked in Codex. */
   opened(info: SessionInfo, setupDone: boolean, chat: string | null, choosing = false, project?: string): void {
     const { agent, worktree, branch, account } = info
-    const pane: SavedPane = { agent, cwd: resolve(info.cwd), worktree, branch, account, chat, unsure: false, begun: chat !== null || choosing, lastUsed: Date.now(), setupDone }
-    if (project !== undefined && isFolder(project)) pane.project = project
+    const pane: SavedPane = {
+      agent,
+      cwd: resolve(info.cwd),
+      worktree,
+      ...(project !== undefined && isFolder(project) ? { project } : {}),
+      branch,
+      account,
+      chat,
+      unsure: false,
+      begun: chat !== null || choosing,
+      lastUsed: Date.now(),
+      setupDone
+    }
     const slot: Slot = { id: info.id, info, unchecked: [], keys: new CodexKeys(), choosing, usedChats: new Set(chat ? [chat] : []), pane }
     const at = this.slots.findIndex((s) => s.id === info.id)
     if (at === -1) this.slots.push(slot)

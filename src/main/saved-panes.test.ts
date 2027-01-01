@@ -97,6 +97,7 @@ describe('the list of panes', () => {
     await first.start('gemini')
     first.quit()
     const before = saved()
+    const beforeText = readFileSync(file, 'utf8')
     expect(before.map((p) => p.agent)).toEqual(['claude', 'shell', 'gemini'])
     for (let i = 0; i < 2; i++) {
       const next = app()
@@ -105,6 +106,7 @@ describe('the list of panes', () => {
       next.quit()
       await wait(600)
       expect(saved()).toEqual(before)
+      expect(readFileSync(file, 'utf8')).toBe(beforeText)
     }
     expect(app().list.list().map((s) => [s.pane.agent, s.live])).toEqual([['claude', false], ['shell', false], ['gemini', false]])
     expect(spawned).toHaveLength(3)
