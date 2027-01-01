@@ -1173,12 +1173,11 @@ function enqueueScanReport(
   const inUseNow = inUseSignature(deps)
   if (reusable) {
     const existing = [activeScanJob, ...scanQueue].find((job) => {
-      if (!job?.reusable || job.deps !== deps || job.background !== background) return false
+      if (!job?.reusable || job.closedBefore !== closedBefore || job.deps !== deps || job.background !== background) return false
       return job !== activeScanJob || job.inUseAtStart === inUseNow
     })
     if (existing) {
       if (options.onMeasured) existing.callbacks.add(options.onMeasured)
-      existing.closedBefore = closedBefore
       return existing.promise
     }
   }

@@ -676,27 +676,27 @@ describe('scanStorage scan sharing', () => {
     }
   }, 30000)
 
-  it('measures again for a request that reopens Storage during a running scan', async () => {
+  it('reopens Storage with fresh commits and sizes during a running scan', async () => {
     const repo = makeRepo()
     const worktreesDir = temp('regatta-storage-reopen-scan-')
-    addWorktree(repo, worktreesDir, 'proj', 'one')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'one')
     const d = deps({ worktreesDir })
     const gateDir = temp('regatta-storage-reopen-gate-')
     const gate = join(gateDir, 'go')
-    const shim = logGit(`if [ "$sub" = worktree ] && [ "$sub2" = list ]; then n=0; while [ ! -e '${gate}' ] && [ $n -lt 100 ]; do n=$((n+1)); sleep 0.1; done; fi`)
+    const shim = wrapGit(gitWaitsBySignal('[ "$sub" = rev-list ]', gate))
     const events: StorageMeasurement[] = []
     try {
       const first = scanStorage(d, { background: true, onMeasured: (event) => events.push(event) })
-      await vi.waitUntil(() => shim.calls().some(([cmd, sub]) => cmd === 'worktree' && sub === 'list'), { timeout: 10_000, interval: 10 })
+      await vi.waitUntil(() => existsSync(`${gate}.once`), { timeout: 10_000, interval: 10 })
       closeStorage()
+      sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], lane)
       const second = scanStorage(d, { background: true, onMeasured: (event) => events.push(event) })
       writeFileSync(gate, 'go\n')
       const [one, two] = await Promise.all([first, second])
-      expect(two.scanId).toBe(one.scanId)
       await waitForStorageMeasurements()
-      const seen = new Set(events.map((event) => event.path))
-      for (const row of one.leftovers) expect(seen.has(row.path)).toBe(true)
-      for (const item of one.items) expect(seen.has(item.path)).toBe(true)
+      expect(rowOf(two, 'one').state).toBe('unpublished')
+      expect(two.scanId).not.toBe(one.scanId)
+      expectEverySize(two, events.filter((event) => event.scanId === two.scanId))
     } finally {
       writeFileSync(gate, 'go\n')
       shim.stop()
