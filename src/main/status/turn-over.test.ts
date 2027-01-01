@@ -156,3 +156,34 @@ it('an agent that was not measured keeps the long wait', () => {
   p.silent(1000)
   expect(p.state()).toBe('quiet')
 })
+
+// Ink sends a long screen in parts. The screen was read between two of them, 85 ms apart, at 44 columns.
+describe('a screen of which only the upper part is there yet', () => {
+  const upper = `  > T:slow 6 x
+
+  ⠴ (4s · esc to cancel)
+
+  ${'─'.repeat(40)}
+  >`
+  const mid = `  saved prompts.
+  > T:slow 6 x
+  ◆︎ Slow
+  >`
+
+  it('is no prompt of Qwen Code, which has a rule below its box', () => {
+    for (const screen of [upper, mid]) {
+      const s = new StatusTracker('qwen', 'output')
+      s.onInput('T:slow 6 x\r')
+      s.onScreen(screen)
+      expect(s.get().state).toBe('working')
+      expect(s.atBarePrompt()).toBe(false)
+    }
+  })
+
+  it('leaves the bare prompt of other agents as it is', () => {
+    const s = new StatusTracker('aider', 'output')
+    s.onInput('go\r')
+    s.onScreen('Done.\n>')
+    expect(s.get().state).toBe('idle')
+  })
+})

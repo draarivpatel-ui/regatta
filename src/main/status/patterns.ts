@@ -46,7 +46,10 @@ export function looksLikeShellPrompt(agent: AgentKind, lastLine: string): boolea
   return agent === 'shell' && SHELL_PROMPT.test(lastLine.trimEnd() + ' ')
 }
 
-/** An agent's own input prompt with nothing typed yet, for example a bare "> " line. */
+/**
+ * An agent's own input prompt with nothing typed yet, for example a bare "> " line. Qwen Code always has a rule below its
+ * box (input-box.ts), so there it is the upper part of a screen of which the rest is still to come.
+ */
 export function looksLikeAgentPrompt(agent: AgentKind, lastLine: string): boolean {
-  return agent !== 'shell' && /^\s*[>❯›]\s*$/u.test(lastLine)
+  return agent !== 'shell' && agent !== 'qwen' && /^\s*[>❯›]\s*$/u.test(lastLine)
 }
