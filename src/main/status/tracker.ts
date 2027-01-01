@@ -507,7 +507,8 @@ export class StatusTracker {
     const label = text.trim()
     const known = this.limit !== null && this.status.state === 'working'
     this.limit = label ? `hit its usage limit (${label})` : 'hit its usage limit'
-    return this.busy || known ? null : this.set('waiting', this.limit, 'output')
+    const retriesVisibly = this.busy && this.holdsLimit()
+    return retriesVisibly || known ? null : this.set('waiting', this.limit, 'output')
   }
 
   /** The message about the limit is no longer on the screen. */
@@ -534,7 +535,6 @@ export class StatusTracker {
     if (this.isFinal()) return null
     const t = this.now()
     const s = this.status.state
-    if (this.status.source === 'hook' && this.hookAuthority(t)) return null
     if (s === 'waiting' && (this.status.source === 'output' || this.hooked) && this.questionIsMissing() && !this.questionHolds(t)) {
       this.clearQuestion()
       if (!this.waitingOnLimit() || this.busy) {
@@ -542,6 +542,7 @@ export class StatusTracker {
         return this.set('working', 'answered', this.hooked ? 'hook' : 'output')
       }
     }
+    if (this.status.source === 'hook' && this.hookAuthority(t)) return null
     const said = this.goesByWord(t)
     if (said) return said
     if (s !== 'working' && s !== 'starting' && !(s === 'quiet' && this.boxOpen)) return null

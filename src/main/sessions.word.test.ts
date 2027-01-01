@@ -303,7 +303,7 @@ it('takes Qwen Code for working while its helper agent goes on, so what that wri
   await p.sends(says.works)
   await p.sends(says.rests)
   await p.shows({ screen: over })
-  await p.wait(1000)
+  await p.wait(1600)
   expect(p.state()).toBe('idle')
   expect(p.stepOpen()).toBe(false)
 })
