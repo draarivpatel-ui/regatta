@@ -382,8 +382,9 @@ it('does not spend the answer to Grok before its pane exists', async () => {
     projectSetup: () => "printf '\\033]7501;?\\033\\\\'",
     steps: { start: () => undefined, end: () => undefined }
   }))
-  await m.create({ agent: 'grok', cwd: '/tmp', isolate: true, cols: 100, rows: 30 })
-  for (let i = 0; i < 100 && spawned === 0; i++) await vi.advanceTimersByTimeAsync(20)
+  const info = await m.create({ agent: 'grok', cwd: '/tmp', isolate: true, cols: 100, rows: 30 })
+  const sessions = (m as unknown as { sessions: Map<string, { preparation?: { ended: Promise<void> } }> }).sessions
+  await sessions.get(info.id)?.preparation?.ended
   expect(spawned).toBe(1)
   typed = ''
   print('\x1b]7501;?\x1b\\')
