@@ -331,7 +331,12 @@ describe('the chat of a Codex pane', () => {
     const type = (...keys: string[]): void => keys.forEach((key) => manager.write(id, key))
     const ends = (chat: string): void => void manager.onHook(id, 'notify', { type: 'agent-turn-complete', 'thread-id': chat })
     const looked = async (): Promise<string | null> => {
-      await new Promise((r) => setTimeout(r, 40))
+      // Looking up the chat files is asynchronous. Wait for the queue itself, not for a fixed number of
+      // milliseconds that a loaded CI machine can exceed.
+      const inside = list as unknown as { slots?: { checking?: boolean; unchecked: string[] }[] }
+      for (let n = 0; n < 200 && inside.slots?.some((slot) => slot.checking || slot.unchecked.length > 0); n++) {
+        await new Promise((r) => setTimeout(r, 5))
+      }
       const { chat, unsure } = list.list()[0]!.pane
       return unsure ? `unsure${chat ?? ''}` : chat
     }
