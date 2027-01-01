@@ -60,7 +60,7 @@ const SAME_WORD_MS: Partial<Record<AgentKind, number>> = { codex: 3000 }
  * "○ Helper task (Shell …) ▶ 8s · 60 tokens" (packages/cli/src/ui/components/background-view/LiveAgentPanel.tsx of 0.35.1).
  */
 const HELPER_RUNS: Partial<Record<AgentKind, RegExp>> = { qwen: /^\s*(?:[▸↳]\s*)*○.* ▶ \d/mu }
-const HELPER_GONE_MS = 1500
+const HELPER_GONE_MS = 500
 const QUESTION_GONE_MS = 1000
 
 interface Presence { shown: boolean; missingAt: number }
