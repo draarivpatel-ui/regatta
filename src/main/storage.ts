@@ -847,9 +847,9 @@ async function nestedRepositoryProblem(modules: string, candidate: string, repoP
       if (!missingGitRef(tipOut)) return cannot
       return null
     }
-    // Refs inside the nested repository go away with the lane, so they cannot prove that a copy survives.
-    // A remote-tracking ref is evidence of a copy outside it, the same evidence Storage accepts for a lane.
-    const uniqueOut = await runGit(['rev-list', '--count', tip, '--not', '--remotes'], repoPath, '', ignoredBudgetLeft(deadline), ceiling)
+    // Refs inside the nested repository go away with the lane; only a remote-tracking ref is evidence
+    // of a copy outside it. Count HEAD and every local ref, since a unique side branch is work too.
+    const uniqueOut = await runGit(['rev-list', '--count', tip, '--all', '--not', '--remotes'], repoPath, '', ignoredBudgetLeft(deadline), ceiling)
     if (uniqueOut.failed || !/^\d+$/.test(uniqueOut.stdout.trim())) return cannot
     return Number(uniqueOut.stdout.trim()) > 0 ? problem('has commits that exist nowhere else') : null
   } catch {
@@ -907,12 +907,15 @@ async function ignoredWorkFiles(real: string): Promise<IgnoredWorkAnswer> {
 
   const names: string[] = []
   let nestedProblem: string | null = null
-  for (let at = 0; at < entries.length && names.length < IGNORED_NAMES_AT_MOST; at += IGNORED_CHECK_BATCH) {
+  for (let at = 0; at < entries.length; at += IGNORED_CHECK_BATCH) {
     ignoredBudgetLeft(deadline)
     const chunk = entries.slice(at, at + IGNORED_CHECK_BATCH)
     const chunkCandidates = [...new Set(chunk.map(candidateFor).filter((path): path is string => path !== null))]
+    // Two names are enough for the row, but they are never a reason to skip a later node_modules
+    // folder: a repository in it can still be the only copy of someone's work.
+    if (names.length >= IGNORED_NAMES_AT_MOST && chunkCandidates.length === 0) continue
     const toAsk = new Set<string>()
-    for (const path of chunk) toAsk.add(path)
+    if (names.length < IGNORED_NAMES_AT_MOST) for (const path of chunk) toAsk.add(path)
     for (const candidate of chunkCandidates) toAsk.add(candidate)
     const ignoredPaths = toAsk.size === 0 ? new Set<string>() : await reallyIgnoredSet(real, [...toAsk], deadline)
     for (let index = 0; index < chunk.length; index++) {
@@ -925,9 +928,8 @@ async function ignoredWorkFiles(real: string): Promise<IgnoredWorkAnswer> {
         if (nestedProblem !== null) return { names, nestedProblem }
         if (inspection.derived) continue
       }
-      if (!ignoredPaths.has(path)) continue
+      if (names.length >= IGNORED_NAMES_AT_MOST || !ignoredPaths.has(path)) continue
       names.push(path)
-      if (names.length === IGNORED_NAMES_AT_MOST) break
     }
   }
   ignoredBudgetLeft(deadline)
