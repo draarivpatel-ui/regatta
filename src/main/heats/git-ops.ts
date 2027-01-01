@@ -135,12 +135,12 @@ function hooksSandbox(): string {
   return dir
 }
 
-function queryConfigRegexp(pattern: string, cwd: string, env: NodeJS.ProcessEnv, sandbox: string): Promise<string> {
+function queryConfigRegexp(pattern: string, cwd: string, env: NodeJS.ProcessEnv, sandbox: string, timeoutMs = GIT_TIMEOUT_MS): Promise<string> {
   return new Promise((done, fail) => {
     execFile(
       'git',
       [...GIT_SETTINGS, '-c', `core.hooksPath=${sandbox}`, 'config', '-z', '--get-regexp', pattern],
-      { cwd, env, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_BUFFER },
+      { cwd, env, timeout: timeoutMs, maxBuffer: MAX_BUFFER },
       (err, stdout, stderr) => {
         const outText = String(stdout ?? '')
         const errText = String(stderr ?? '')
@@ -194,12 +194,12 @@ function queryConfigRegexp(pattern: string, cwd: string, env: NodeJS.ProcessEnv,
  * The `-c` flags that keep a git command from running any user-configured hook, filter driver,
  * file-system monitor, background maintenance or signing helper.
  */
-export async function sandboxGitArgs(cwd: string, env?: NodeJS.ProcessEnv, skipConfigLookup = false): Promise<string[]> {
+export async function sandboxGitArgs(cwd: string, env?: NodeJS.ProcessEnv, skipConfigLookup = false, timeoutMs = GIT_TIMEOUT_MS): Promise<string[]> {
   const sandbox = hooksSandbox()
   const base = [...GIT_SETTINGS, '-c', `core.hooksPath=${sandbox}`]
   if (skipConfigLookup) return base
   const runEnv = { ...withoutRepoRouting({ ...process.env }), ...(env ?? {}), ...SANDBOX_ENV_OVERRIDES }
-  const configOut = await queryConfigRegexp(SANDBOX_CONFIG_PATTERN, cwd, runEnv, sandbox)
+  const configOut = await queryConfigRegexp(SANDBOX_CONFIG_PATTERN, cwd, runEnv, sandbox, timeoutMs)
   const drivers = new Set<string>()
   const hooks = new Set<string>()
   for (const { key } of parseConfigRecords(configOut)) {
@@ -367,7 +367,11 @@ export async function mergeHeadExists(cwd: string): Promise<boolean> {
  * Throws when git cannot say.
  */
 export async function operationInProgress(cwd: string): Promise<string | null> {
-  const dir = await gitDirOf(cwd)
+  return operationInGitDir(await gitDirOf(cwd))
+}
+
+/** The same markers when git already supplied the worktree's private directory. */
+export function operationInGitDir(dir: string): string | null {
   const markers: [string, string][] = [
     ['MERGE_HEAD', 'merge'],
     ['rebase-merge', 'rebase'],
@@ -868,18 +872,38 @@ async function otherRefContaining(root: string, ref: string, tip: string): Promi
 export async function countCommitsOnlyOnBranch(root: string, name: string, tip?: string): Promise<number> {
   const ref = `refs/heads/${name}`
   const start = tip ?? (await git(['rev-parse', '--verify', '--quiet', ref], root)).trim()
+  return countCommitsOnlyOnBranches(root, [{ branch: name, tip: start }])
+}
+
+/**
+ * Commits reachable from these tips but from no independent branch or tag outside this group.
+ * Zero proves that every lane in the group has another copy. A positive count alone says
+ * nothing about any particular lane: two of the lanes may cover one another.
+ * With `mustExist`, a lane's branch that is no longer listed throws: under its new name it would
+ * look like an independent copy of its own commits.
+ */
+export async function countCommitsOnlyOnBranches(root: string, lanes: { branch: string | null; tip: string }[], mustExist = false): Promise<number> {
   // A symbolic ref is only another name (perhaps for this very branch), so its line stays empty.
   const { stdout, stderr } = await gitFull(['for-each-ref', '--format=%(if)%(symref)%(then)%(else)%(refname)%(end)', 'refs/heads', 'refs/remotes', 'refs/tags'], root)
   if (stderr.trim()) throw new Error(stderr.trim())
   const refs = stdout.split('\n').filter((line) => line.length > 0)
   // On a disk that folds capitals a checkout of Fix on branch fix works on the one ref listed as fix.
   const fold = (text: string): string => text.normalize('NFC').toLowerCase()
-  const own = refs.includes(ref) ? ref : refs.find((line) => fold(line) === fold(ref))
-  const negative = refs.filter((line) => line !== own)
-  const input = [start, ...negative.map((other) => `^${other}`)].join('\n') + '\n'
+  const names = new Set(refs)
+  const own = new Set<string>()
+  for (const { branch } of lanes) {
+    if (branch === null) continue
+    const ref = `refs/heads/${branch}`
+    const match = names.has(ref) ? ref : refs.find((line) => fold(line) === fold(ref))
+    if (match) own.add(match)
+    else if (mustExist) throw new Error('a branch was renamed or deleted while Regatta looked')
+  }
+  const negative = refs.filter((line) => !own.has(line))
+  const tips = new Set(lanes.map(({ tip }) => tip))
+  const input = [...tips, ...negative.map((other) => `^${other}`)].join('\n') + '\n'
   const out = await git(['rev-list', '--count', '--stdin'], root, { input })
   const count = Number(out.trim())
-  if (!Number.isSafeInteger(count) || count < 0) throw new Error('git rev-list gave no count')
+  if (!/^\d+$/.test(out.trim()) || !Number.isSafeInteger(count)) throw new Error('git rev-list gave no count')
   return count
 }
 
