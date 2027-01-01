@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   BellRing,
   FolderOpen,
@@ -22,6 +22,7 @@ import { useUi, type Density, type SidePanel } from '../../store/ui'
 import { AgentBadge } from '../../components/marks'
 import { toggleDictation } from '../../dictation/controller'
 import { projectLabel } from '../../lib/format'
+import { bridge } from '../../lib/bridge'
 import { Button, IconButton, MenuDivider, MenuItem, MenuLabel, Popover, cx } from '../../components/ui'
 
 const PANELS: { id: SidePanel; label: string; icon: React.JSX.Element }[] = [
@@ -146,6 +147,7 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
   const [folder, setFolder] = useState<string | null | undefined>(undefined)
   const [isolate, setIsolate] = useState(false)
   const [showRecents, setShowRecents] = useState(false)
+  const [missingFolders, setMissingFolders] = useState<Record<string, boolean>>({})
   const installed = agents.filter((a) => a.installed && a.kind !== 'shell')
   const missing = agents.filter((a) => !a.installed)
   const shell = agents.find((a) => a.kind === 'shell')
@@ -172,6 +174,23 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
   ]
   const hiddenRecents = recents.filter((path) => path !== projectRoot && path !== folder)
   const targetName = target ? projectLabel(target, allChoices) : 'this folder'
+  const checkedChoices = [...new Set([...visibleChoices, ...(showRecents ? hiddenRecents : [])])]
+  const checkedKey = checkedChoices.join('\0')
+  useEffect(() => {
+    let alive = true
+    setMissingFolders({})
+    for (const path of checkedKey.split('\0').filter(Boolean)) {
+      void bridge
+        .invoke('folder:exists', path)
+        .then((exists) => {
+          if (alive && !exists) setMissingFolders((now) => ({ ...now, [path]: true }))
+        })
+        .catch(() => undefined)
+    }
+    return () => {
+      alive = false
+    }
+  }, [checkedKey])
 
   const start = (kind: Parameters<typeof createSession>[0]): void => {
     if (!target) return
@@ -179,17 +198,21 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
     void createSession(kind, target, isolate)
   }
 
-  const projectChoice = (path: string): React.JSX.Element => (
-    <MenuItem
-      key={path}
-      testId="pane-project-choice"
-      icon={<FolderOpen size={14} />}
-      label={<span className="block truncate" title={path}>{projectLabel(path, allChoices)}</span>}
-      hint={target === path ? 'chosen' : undefined}
-      pressed={target === path}
-      onClick={() => setFolder(path === projectRoot ? null : path)}
-    />
-  )
+  const projectChoice = (path: string): React.JSX.Element => {
+    const gone = missingFolders[path] === true
+    return (
+      <MenuItem
+        key={path}
+        testId="pane-project-choice"
+        icon={<FolderOpen size={14} />}
+        label={<span className="block truncate" title={path}>{projectLabel(path, allChoices)}</span>}
+        hint={gone ? 'not there' : target === path ? 'chosen' : undefined}
+        pressed={target === path}
+        disabled={gone}
+        onClick={() => setFolder(path === projectRoot ? null : path)}
+      />
+    )
+  }
 
   const projectSection = (
     <>

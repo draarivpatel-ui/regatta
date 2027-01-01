@@ -13,6 +13,7 @@ const menu = vi.hoisted(() => ({
 vi.mock('../../store/sessions', () => ({ useSessions: (select: (s: typeof menu) => unknown) => select(menu) }))
 vi.mock('../../store/ui', () => ({ useUi: vi.fn() }))
 vi.mock('../../dictation/controller', () => ({ toggleDictation: vi.fn() }))
+vi.mock('../../lib/bridge', () => ({ bridge: { invoke: vi.fn(() => Promise.resolve(true)) } }))
 vi.mock('../../components/marks', () => ({ AgentBadge: () => null }))
 vi.mock('../../components/ui', () => ({
   Popover: ({ children }: { children: (close: () => void) => ReactNode }) => children(() => {}),

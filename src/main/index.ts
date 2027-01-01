@@ -3,6 +3,7 @@
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell, systemPreferences } from 'electron'
 import { spawn } from 'node:child_process'
 import { readlinkSync, symlinkSync, unlinkSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { INVOKE_CHANNELS, type EventChannels, type InvokeChannels, type SendChannels } from '../shared/ipc'
 import type { DetectedAgent, SessionStatus } from '../shared/types'
@@ -569,6 +570,15 @@ else if (!isFirst) {
       send('workspace:changed', settings.workspace(defaultRoot))
     }
     return picked
+  })
+  // fs.promises uses worker threads: a dead network folder can keep its own answer open without holding the window or the menu.
+  handle('folder:exists', async (path) => {
+    if (typeof path !== 'string' || path.length === 0 || path.length > 4096) return false
+    try {
+      return (await stat(path)).isDirectory()
+    } catch {
+      return false
+    }
   })
   handle('files:list', (dir) => listDir(root(), dir))
   handle('files:read', (path) => readFile(root(), path))
