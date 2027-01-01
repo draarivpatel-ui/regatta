@@ -831,6 +831,29 @@ describe('release return faults', () => {
     expect(b.kinds()).toEqual(['other-project'])
   })
 
+  it('saves the moved project with the new chat, so that chat continues after the next restart', async () => {
+    initGit(work)
+    const lane = join(dir, 'lane')
+    addWorktree(work, lane, 'saved-branch')
+    plant(pane({ cwd: lane, worktree: lane, project: work, branch: 'saved-branch' }))
+    const movedProject = join(dir, 'project-moved')
+    renameSync(work, movedProject)
+    git(movedProject, 'worktree', 'repair', lane)
+    const a = app()
+    await until(() => expect(a.kinds()).toEqual(['other-project']))
+    await a.press()
+    const next = '650e8400-e29b-41d4-a716-446655440000'
+    await a.manager.onHook(a.manager.list()[0]!.id, 'UserPromptSubmit', { session_id: next, prompt: 'fixture' })
+    a.quit()
+    expect(saved()[0]).toMatchObject({ chat: next, project: movedProject })
+    const b = app()
+    await wait(10)
+    await b.back.lookAgain(b.back.state().panes[0]!.id)
+    expect(b.kinds()).toEqual(['chat'])
+    await b.press()
+    expect(spawned.at(-1)?.args.slice(0, 2)).toEqual(['--resume', next])
+  })
+
   it('does not continue in a repaired worktree when no project was saved, also after its branch changed', async () => {
     initGit(work)
     const lane = join(dir, 'lane')

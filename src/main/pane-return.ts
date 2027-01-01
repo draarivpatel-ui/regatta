@@ -287,7 +287,8 @@ export class PaneReturn {
       const account = kind === 'sign-in' || this.signInMissing(pane) ? null : pane.account
       const branch = pane.worktree ? await currentBranch(pane.worktree) : pane.branch
       if (!this.find(id)) return
-      const project = pane.project ?? (kind === 'chat' ? undefined : this.worktreeProjects.get(id))
+      // A new chat belongs to the project the worktree has now. With the old one, perhaps moved away, it could never continue.
+      const project = kind === 'chat' ? pane.project : (this.worktreeProjects.get(id) ?? pane.project)
       const folder = pane.worktree ? { root: project ?? pane.cwd, worktree: pane.worktree, branch, done: true, held: [] } : null
       await this.deps.create({ agent: pane.agent, cwd: pane.cwd, cols, rows, account }, undefined, folder, { id, chat: kind === 'chat' ? pane.chat : null, choose: kind === 'unsure' || kind === 'unnamed', project })
     } catch (err) {
