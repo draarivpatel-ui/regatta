@@ -422,6 +422,31 @@ export default async function twoProjects() {
         remainingFleet.replace(/\n/g, ' | ')
       )
     })
+
+    await t.step('panes with a sign-in menu keep their name and their project', async () => {
+      for (const session of await invoke(win, 'session:list')) await invoke(win, 'session:remove', session.id)
+      for (const cwd of [outer, inner, plain, outer, inner, plain]) await invoke(win, 'session:create', { agent: 'claude', cols: 80, rows: 24, cwd })
+      await t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1000))
+      await win.waitForFunction(() => document.querySelectorAll('[data-testid=pane-account]').length === 6, undefined, { timeout: 10000 })
+      const heads = () => win.locator('[data-testid=pane]').evaluateAll((panes) =>
+        panes.map((pane) => ({
+          width: Math.round(pane.getBoundingClientRect().width),
+          title: Math.round(pane.querySelector('header .font-mono.font-medium')?.getBoundingClientRect().width ?? 0),
+          project: Math.round(pane.querySelector('[data-testid=pane-project]')?.getBoundingClientRect().width ?? 0),
+          // A short name needs less room.
+          needs: Math.min(45, pane.querySelector('[data-testid=pane-project]')?.scrollWidth || 45)
+        }))
+      )
+      await win.waitForTimeout(700)
+      await t.shot('04-sign-in-menus-beside-a-panel')
+      const narrow = await heads()
+      t.check('each project can be read beside an open panel', narrow.every((head) => head.project >= head.needs), JSON.stringify(narrow.slice(0, 3)))
+      await win.click('[data-testid=panel-files]')
+      await win.waitForTimeout(700)
+      await t.shot('05-sign-in-menus')
+      const wide = await heads()
+      t.check('each name and project can be read', wide.every((head) => head.title > 20 && head.project >= head.needs), JSON.stringify(wide.slice(0, 3)))
+    })
   } finally {
     results = await t.close()
     rmSync(fixture, { recursive: true, force: true })

@@ -86,7 +86,12 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
         )}
       >
         <AgentBadge kind={session.agent} size={18} />
-        <span className="min-w-0 truncate whitespace-nowrap font-mono text-[12.5px] font-medium text-fg">{session.title}</span>
+        <span
+          data-testid="pane-title"
+          className={cx('whitespace-nowrap font-mono text-[12.5px] font-medium text-fg', severalProjects ? 'hidden min-w-0 shrink-[4] truncate @[22rem]:inline' : 'shrink-0')}
+        >
+          {session.title}
+        </span>
         <StatusChip status={status} now={now} elapsedClassName={severalProjects ? 'hidden @[30rem]:inline' : undefined} />
         {overBudget && (
           <span
@@ -96,7 +101,12 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
             Over budget
           </span>
         )}
-        {(session.agent === 'claude' || session.agent === 'codex') && <AccountPicker session={session} />}
+        {(session.agent === 'claude' || session.agent === 'codex') && (
+          // In a very narrow pane the project comes first. Maximized, the pane has the sign-in again.
+          <div className={severalProjects ? 'hidden @[22rem]:block' : 'contents'}>
+            <AccountPicker session={session} compact={severalProjects} />
+          </div>
+        )}
         {session.signals === 'output' && session.agent !== 'shell' && (
           <span className="hidden shrink-0 whitespace-nowrap text-[10.5px] text-faint @[40rem]:inline" title="This agent offers no status events, so Regatta reads its screen.">
             basic signals
@@ -105,7 +115,7 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
         {severalProjects ? (
           <span
             data-testid="pane-project"
-            className="ml-1 hidden min-w-0 max-w-[11rem] truncate text-[11px] text-faint @[22rem]:inline"
+            className="min-w-0 max-w-[11rem] truncate text-[11px] text-faint @[22rem]:ml-1"
             title={session.project && session.project !== session.cwd ? `${session.project}\nRuns in ${session.cwd}` : session.cwd}
           >
             {projectName}
