@@ -162,8 +162,9 @@ function NewPaneMenuItems({ close }: { close: () => void }): React.JSX.Element {
   const targetName = target ? projectLabel(target, allChoices) : 'this folder'
 
   const start = (kind: Parameters<typeof createSession>[0]): void => {
+    if (!target) return
     close()
-    void createSession(kind, target && target !== projectRoot ? target : undefined, isolate)
+    void createSession(kind, target, isolate)
   }
 
   const projectChoice = (path: string): React.JSX.Element => (

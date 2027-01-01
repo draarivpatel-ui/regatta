@@ -10,7 +10,7 @@ import { isCustomAgentKind } from '../shared/agents'
 import { detectAgents, oneAtATime } from './agents'
 import { cleanEnv, findOnPath, loadShellEnv, stripRepoRoutingFromProcess } from './env'
 import { listDir, readFile, writeFile } from './files'
-import { createWorktree, gitStatus, projectOf, worktreesDir } from './git'
+import { createWorktree, gitStatus, projectOf, repositoryIdentity, worktreesDir } from './git'
 import { detectChecks, runChecks } from './heats/checks'
 import { stopAllGroups } from './heats/procgroup'
 import { setGitOpsHooksSandbox } from './heats/git-ops'
@@ -330,6 +330,7 @@ else if (!isFirst) {
     quietAfterSec: () => settings.prefs().quietAfterSec,
     createWorktree: (name, project) => createWorktree(project, name),
     projectOf,
+    repositoryIdentity,
     projectSetup: (project) => settings.projectSetup(project),
     steps: {
       prepare: (id, cwd) => void checkpoints.prepare(id, cwd),

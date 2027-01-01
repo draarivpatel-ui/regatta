@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DetectedAgent } from '../shared/types'
-import { createWorktree, projectOf } from './git'
+import { createWorktree, projectOf, repositoryIdentity } from './git'
 
 interface FakePty {
   pid: number
@@ -107,6 +107,7 @@ function setupManager(repo: string, setupCommand: string | ((root: string) => st
     quietAfterSec: () => quietAfterSec,
     createWorktree: (name, root) => createWorktree(root, name),
     projectOf,
+    repositoryIdentity,
     projectSetup: (root) => (typeof setupCommand === 'function' ? setupCommand(root) : setupCommand),
     steps
   })
@@ -575,4 +576,52 @@ describe('a pane in a second project', () => {
     const again = await manager.restart(pane.id)
     expect([again.project, again.cwd]).toEqual([open, tree.path])
   })
+})
+
+describe('pane project identity', () => {
+  const options = { agent: 'gemini' as const, cols: 80, rows: 24 }
+
+  it('keeps the old pane and brief when a different repository takes its place', async () => {
+    const original = makeRepo('original')
+    const replacement = makeRepo('different')
+    const { manager } = setupManager(makeRepo())
+    const pane = await manager.create({ ...options, cwd: original })
+    manager.notify(pane.id, { text: 'Not sent.', brief: 'original instructions' })
+    const moved = join(temp(), 'moved')
+    renameSync(original, moved)
+    renameSync(replacement, original)
+
+    await expect(manager.restart(pane.id)).rejects.toThrow(/repository/)
+    expect(spawned).toHaveLength(1)
+    expect(manager.get(pane.id)?.notice?.brief).toBe('original instructions')
+
+    renameSync(original, replacement)
+    renameSync(moved, original)
+    expect((await manager.restart(pane.id)).cwd).toBe(original)
+  })
+
+  it('identifies the same background project when Git opens a second pane in its worktree', async () => {
+    const other = makeRepo('background')
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp(), 'worktrees'))
+    const { manager } = setupManager(makeRepo())
+    const first = await manager.create({ ...options, cwd: other, isolate: true })
+    await waitFor(() => spawned.length === 1)
+    const second = await manager.create({ ...options, cwd: first.cwd })
+    expect(second.cwd).toBe(first.cwd)
+    expect(second.project).toBe(other)
+  }, 20_000)
+
+  it.each([true, false])('uses the linked checkout setup if present and the owning project otherwise (own command %s)', async (own) => {
+    const other = makeRepo('background')
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp(), 'worktrees'))
+    const linked = await createWorktree(other, 'linked')
+    const { manager } = setupManager(makeRepo(), (root) => {
+      if (root === linked.path) return own ? 'echo linked > marker' : ''
+      return root === other ? 'echo project > marker' : 'echo wrong > marker'
+    })
+    const pane = await manager.create({ ...options, cwd: linked.path, isolate: true })
+    await waitFor(() => spawned.length === 1)
+    expect(readFileSync(join(pane.cwd, 'marker'), 'utf8').trim()).toBe(own ? 'linked' : 'project')
+    expect(pane.project).toBe(other)
+  }, 20_000)
 })

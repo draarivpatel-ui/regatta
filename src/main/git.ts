@@ -2,10 +2,11 @@
 
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, realpathSync, rmdirSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, rmdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
 import { withoutRepoRouting } from './env'
+import { canonical } from './paths'
 import { createBranchIfFree, deleteOwnedBranch, GIT_TIMEOUT_MS, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity, worktreeProjectFolder } from './heats/git-ops'
 import { withRepoLock } from './heats/repo-lock'
 import type { GitChange, GitStatus, WorktreeInfo } from '../shared/types'
@@ -152,19 +153,36 @@ async function clearFailedWorktree(root: string, path: string, branch: string, b
   return retired.reason ?? ''
 }
 
-/**
- * The project a pane in `folder` belongs to: the open one when it is that folder by another name, a folder inside it in the
- * same checkout, or a worktree of its repository. Otherwise the folder itself.
- */
-export async function projectOf(folder: string, open: string): Promise<string> {
+/** The same repository through a link or worktree, but not a new clone at the old path. */
+export async function repositoryIdentity(folder: string): Promise<string | null> {
+  const common = await tryGit(['rev-parse', '--path-format=absolute', '--git-common-dir'], folder)
+  if (!common) return null
   try {
-    const [here, there] = [realpathSync.native(folder), realpathSync.native(open)]
-    if (here === there) return open
+    const path = realpathSync.native(stripGitNewline(common))
+    const st = statSync(path, { bigint: true })
+    return st.isDirectory() ? JSON.stringify([path, String(st.dev), String(st.ino), String(st.birthtimeNs)]) : null
+  } catch {
+    return null
+  }
+}
+
+/** Keep the open project's spelling when possible. A linked checkout of another project belongs to its main checkout. */
+export async function projectOf(folder: string, open: string | null): Promise<string> {
+  try {
+    const here = realpathSync.native(folder)
+    const there = open ? canonical(open) : null
+    if (open && here === there) return open
     const ask = async (dir: string): Promise<string[] | null> =>
       (await tryGit(['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], dir))?.split('\n') ?? null
-    const [a, b] = await Promise.all([ask(here), ask(there)])
-    if (!a || !b || a[0] !== b[0]) return folder
-    return a[1] !== b[1] || here.startsWith(there + sep) ? open : folder
+    const [a, b] = await Promise.all([ask(here), there ? ask(there) : null])
+    if (!a) return folder
+    if (open && there && b && a[0] === b[0]) return a[1] !== b[1] || here.startsWith(there + sep) ? open : folder
+
+    // Git lists the main worktree first. A plain folder in the main checkout remains its own project.
+    const first = (await tryGit(['worktree', 'list', '--porcelain', '-z'], here))?.split('\0', 1)[0]
+    if (!first?.startsWith('worktree ')) return folder
+    const main = realpathSync.native(first.slice('worktree '.length))
+    return main !== a[1] ? main : folder
   } catch {
     return folder
   }
