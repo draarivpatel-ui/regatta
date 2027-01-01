@@ -855,13 +855,14 @@ async function nestedRepositoryProblem(modules: string, candidate: string, repoP
 
     const tipOut = await runGit(['rev-parse', '--verify', '--quiet', 'HEAD'], repoPath, '', ignoredBudgetLeft(deadline), ceiling)
     const tip = tipOut.failed ? '' : stripGitNewline(tipOut.stdout)
-    if (!tip) {
-      if (!missingGitRef(tipOut)) return cannot
-      return null
-    }
+    if (!tip && !missingGitRef(tipOut)) return cannot
     // Refs inside the nested repository go away with the lane; only a remote-tracking ref is evidence
-    // of a copy outside it. Count HEAD and every local ref, since a unique side branch is work too.
-    const uniqueOut = await runGit(['rev-list', '--count', tip, '--all', '--not', '--remotes'], repoPath, '', ignoredBudgetLeft(deadline), ceiling)
+    // of a copy outside it. Count HEAD when it exists and every local ref, since a unique side branch
+    // is work too, even when HEAD still names a branch with no commit.
+    const uniqueArgs = ['rev-list', '--count']
+    if (tip) uniqueArgs.push(tip)
+    uniqueArgs.push('--all', '--not', '--remotes')
+    const uniqueOut = await runGit(uniqueArgs, repoPath, '', ignoredBudgetLeft(deadline), ceiling)
     if (uniqueOut.failed || !/^\d+$/.test(uniqueOut.stdout.trim())) return cannot
     return Number(uniqueOut.stdout.trim()) > 0 ? problem('has commits that exist nowhere else') : null
   } catch {
