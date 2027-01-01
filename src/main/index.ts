@@ -22,6 +22,7 @@ import { BudgetGuard } from './budgets'
 import { SpotFixEngine } from './spotfix'
 import { related } from './paths'
 import { closeStorage, emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, type StorageDeps } from './storage'
+import { storageInUse } from './storage-in-use'
 import { countCommitsOnlyOnBranch } from './heats/git-ops'
 import type { StorageReport } from '../shared/types'
 import type { RunOptions } from './heats/runner'
@@ -73,12 +74,6 @@ if (isTest) {
 if (process.env['REGATTA_USER_DATA']) app.setPath('userData', process.env['REGATTA_USER_DATA'])
 // A render process (see src/main/video/render-child.ts) renders one video and exits; it never opens
 // the app window.
-/** The folders an engine reports as owned or held (`busyPaths()`), or none when it has no such report. */
-function busyPathsOf(engine: object): string[] {
-  const report = (engine as { busyPaths?: () => string[] }).busyPaths
-  return typeof report === 'function' ? report.call(engine) : []
-}
-
 /** Tells an engine to start no new work, when it can be told. */
 function quitEngine(engine: object): Promise<void> {
   const quit = (engine as { quit?: () => Promise<void> | void }).quit
@@ -661,21 +656,12 @@ else if (!isFirst) {
     checkpointsDir: ownCheckpoints ?? join(app.getPath('home'), '.regatta', 'checkpoints'),
     accountsDir: accounts.root(),
     inUse: () =>
-      [
-        // A pane's folder, not only the worktree it was made with: one opened from the Git panel, or
-        // restarted, runs in a worktree without that field.
-        ...s.list().flatMap((x) => [x.worktree, x.cwd]),
-        // Those of panes that wait to be started again, also in a file that could not be used.
-        ...(settings.prefs().returnPanes === true ? savedFolders(dataDir) : []),
-        ...panes.list().flatMap(({ pane }) => [pane.worktree, pane.cwd]),
-        // A heat that finished and kept something (its leftovers flag) runs nothing in its lanes any
-        // more, so they are not claimed: Storage may list what was kept, and its own checks decide.
-        ...heats.list().filter((h) => !h.leftovers).flatMap((h) => h.lanes.map((l) => l.worktree)),
-        ...night.state().nights.flatMap((n) => n.runs.map((r) => r.worktree)),
-        ...flows.runs().map((r) => r.worktree),
-        // Every folder an engine owns or holds right now, temporary ones included (baselines, checks).
-        ...[heats, night, flows, spotfix].flatMap((engine) => busyPathsOf(engine))
-      ].filter((p): p is string => typeof p === 'string' && p.length > 0)
+      storageInUse({
+        openPanes: s.list(),
+        savedPaneFolders: settings.prefs().returnPanes === true ? savedFolders(dataDir) : [],
+        waitingPanes: panes.list(),
+        engines: [heats, night, flows, spotfix]
+      })
   }
   let lastScan: StorageReport | null = null
   const scanOptions = { background: true, onMeasured: (measurement: EventChannels['storage:measured']) => send('storage:measured', measurement) }
