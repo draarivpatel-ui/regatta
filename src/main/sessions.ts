@@ -16,6 +16,7 @@ import { ModulesSupply } from './heats/modules-supply'
 import { detectLimit, formatResetTime } from './relay'
 import { readRows } from './status/rows'
 import { helpersGoOn, StatusTracker } from './status/tracker'
+import { readWord, type Word } from './status/word'
 import { canAnswer, editsLine, enterDelay, heldGap, isTerminalReport, typedText, type HeldKey } from './typed-text'
 
 const execFile = promisify(execFileCb)
@@ -32,6 +33,8 @@ const ECHO_MS = 2
  */
 const PART_BYTES = 1021
 const SCREEN_MS = 120
+/** When an agent has said that it rests or asks, that counts after a moment (see StatusTracker.onWord). */
+const WORD_MS = 550
 /** The most of the last prompt that is kept, for the brief an agent gets when it takes the work over. */
 const MAX_PROMPT = 16 * 1024
 /** The most of a prompt that names a checkpoint step. */
@@ -390,6 +393,13 @@ export class SessionManager {
       limitHandled: null,
       preparation: preparation && { ...preparation, abort: new AbortController(), stopRequested: false, ended: Promise.resolve() }
     }
+    const says = (word: Word | null): void => {
+      if (!session.pty || !word) return
+      session.tracker.onWord(word)
+      // It may send nothing more, and until the next look what the user changes would count as its work.
+      setTimeout(() => this.sessions.get(id) === session && this.applyStatus(session, session.tracker.tick()), WORD_MS)
+    }
+    session.screen.parser.registerOscHandler(7501, (body) => (says(readWord(agent.kind, body)), true))
     if (session.preparation && !session.preparation.done) {
       this.sessions.set(id, session)
       this.deps.emit('session:created', info)

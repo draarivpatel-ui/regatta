@@ -20,6 +20,9 @@ export const WAITING: Pattern[] = [
   { re: /approve\?|\bapprove (?:this|the) (?:command|change|edit)/i, label: 'asked for approval' }
 ]
 
+/** Agents write so at work. Menus and answers have these words as well. */
+const THINKING: Pattern = { re: /\bthinking\b|\breasoning\b/i, label: 'thinking' }
+
 /** The agent says it is busy right now. */
 export const WORKING: Pattern[] = [
   { re: /esc to (?:interrupt|cancel)/i, label: 'busy (shows esc to interrupt)' },
@@ -27,7 +30,7 @@ export const WORKING: Pattern[] = [
   // (packages/tui/src/component/prompt/index.tsx). Its row starts with that, behind the spinner at most.
   { re: /^\s*(?:[^\sA-Za-z]{1,12}\s+)?esc (?:again to )?interrupt(?:\s{2}|\s*$)/im, label: 'busy (shows esc interrupt)' },
   { re: /\bworking\b.*\(\d+s/i, label: 'busy (shows a timer)' },
-  { re: /\bthinking\b|\breasoning\b/i, label: 'thinking' },
+  THINKING,
   { re: /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏✻✶✳✢·]\s+\w+(?:ing|…)/u, label: 'busy (spinner)' }
 ]
 
@@ -38,8 +41,9 @@ export function matchWaiting(text: string): Pattern | null {
   return WAITING.find((p) => p.re.test(text)) ?? null
 }
 
-export function matchWorking(text: string): Pattern | null {
-  return WORKING.find((p) => p.re.test(text)) ?? null
+/** `signOnly`: a sign of work and not only words that can also be about something else. */
+export function matchWorking(text: string, signOnly = false): Pattern | null {
+  return WORKING.find((p) => p.re.test(text) && !(signOnly && p === THINKING)) ?? null
 }
 
 export function looksLikeShellPrompt(agent: AgentKind, lastLine: string): boolean {
