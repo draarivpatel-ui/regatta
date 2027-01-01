@@ -20,6 +20,8 @@ export const WAITING: Pattern[] = [
   { re: /approve\?|\bapprove (?:this|the) (?:command|change|edit)/i, label: 'asked for approval' }
 ]
 
+const THINKING: Pattern = { re: /\bthinking\b|\breasoning\b/i, label: 'thinking' }
+
 /** The agent says it is busy right now. */
 export const WORKING: Pattern[] = [
   { re: /esc to (?:interrupt|cancel)/i, label: 'busy (shows esc to interrupt)' },
@@ -27,7 +29,7 @@ export const WORKING: Pattern[] = [
   // (packages/tui/src/component/prompt/index.tsx). Its row starts with that, behind the spinner at most.
   { re: /^\s*(?:[^\sA-Za-z]{1,12}\s+)?esc (?:again to )?interrupt(?:\s{2}|\s*$)/im, label: 'busy (shows esc interrupt)' },
   { re: /\bworking\b.*\(\d+s/i, label: 'busy (shows a timer)' },
-  { re: /\bthinking\b|\breasoning\b/i, label: 'thinking' },
+  THINKING,
   { re: /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏✻✶✳✢·]\s+\w+(?:ing|…)/u, label: 'busy (spinner)' }
 ]
 
@@ -40,6 +42,11 @@ export function matchWaiting(text: string): Pattern | null {
 
 export function matchWorking(text: string): Pattern | null {
   return WORKING.find((p) => p.re.test(text)) ?? null
+}
+
+/** A mention of thinking or reasoning in an answer is not a work indicator. A clipped spinner still is. */
+export function showsWork(screen: string): boolean {
+  return /^[ \t]*[\u2801-\u28ff]/mu.test(screen) || WORKING.some((p) => p !== THINKING && p.re.test(screen))
 }
 
 export function looksLikeShellPrompt(agent: AgentKind, lastLine: string): boolean {

@@ -12,10 +12,11 @@
 
 import { isCustomAgentKind } from '../../shared/agents'
 import type { AgentKind, SessionState, SessionStatus, SignalSource } from '../../shared/types'
+import { isTerminalReport } from '../typed-text'
 import { hasVisibleText } from './ansi'
 import { openDialog } from './dialogs'
 import { inputBoxOpen } from './input-box'
-import { looksLikeAgentPrompt, looksLikeShellPrompt, matchWaiting, matchWorking } from './patterns'
+import { looksLikeAgentPrompt, looksLikeShellPrompt, matchWaiting, matchWorking, showsWork } from './patterns'
 
 export interface TrackerOptions {
   now?: () => number
@@ -36,6 +37,46 @@ const LAST_PAINT_MS = 500
 /** On a busy computer that paint can come later. Codex counts the seconds of each turn from 0, so the old sign does not count less. */
 const LATE_PAINT_MS = 5000
 const CODEX_SECONDS = /^• Working \((?:(\d+)h )?(?:(\d+)m )?(\d+)s • esc to interrupt\)/mu
+
+// These agents normally keep drawing throughout a tool or retry. Allow a pause between paints.
+// Qwen can leave a helper running after the main answer, so it keeps the normal wait.
+const TURN_OVER_MS = 1500
+const TURN_SIGN: Partial<Record<AgentKind, RegExp>> = {
+  gemini: /^[ \t]*[\u2801-\u28ff✻].*esc to cancel/mu,
+  codex: CODEX_SECONDS,
+  opencode: /^[ \t]*(?:[^\sA-Za-z]{1,12} +)?esc (?:again to )?interrupt\b/mu,
+  grok: /^[ \t]*[\u2801-\u28ff].*\[stop\]/mu
+}
+
+/** The prompt after a turn. Grok and OpenCode can show a box during a question, so require the footer too. */
+function returnedPrompt(agent: AgentKind, bottom: string): boolean {
+  const rows = bottom.split('\n')
+  const footer = rows.at(-1)?.trim() ?? ''
+  switch (agent) {
+    case 'gemini':
+      return inputBoxOpen(agent, rows)
+    case 'codex':
+      // A helper can outlive a normal answer. Only take the unreported end after Escape.
+      return /^■ Conversation interrupted\b.*\n[›»] Ask Codex/mu.test(bottom) && inputBoxOpen(agent, rows)
+    case 'opencode':
+      return (
+        rows.at(-4)?.trim() === '┃' &&
+        /^ *┃ +\S.* · .+/u.test(rows.at(-3) ?? '') &&
+        /^ *╹▀{10,}$/u.test(rows.at(-2) ?? '') &&
+        /^\/.*ctrl\+p commands$/u.test(footer)
+      )
+    case 'grok': {
+      const input = rows.at(-3)?.trim() ?? ''
+      if (!/^ *Worked for \d/u.test(rows.at(-5) ?? '')) return false
+      if (!/^ *╭─+╮$/u.test(rows.at(-4) ?? '') || !/^ *╰─+.*╯$/u.test(rows.at(-2) ?? '')) return false
+      // Grok can suggest the next prompt. Otherwise any text in the box could be a draft.
+      if (footer.startsWith('Tab/→:accept suggestion')) return /^│ ❯.*│$/u.test(input)
+      return footer.startsWith('Enter:send') && /^│ ❯ *│$/u.test(input)
+    }
+    default:
+      return false
+  }
+}
 
 /** For how long Codex says that it works, or null. */
 function codexSeconds(screen: string): number | null {
@@ -71,6 +112,9 @@ export class StatusTracker {
   private bare = false
   /** The screen, as last read, ends with the agent's empty input box and shows no sign of work. */
   private boxOpen = false
+  /** Only an unqueued submit followed by its own work indicator can shorten the wait. */
+  private turnWork: 'sent' | 'seen' | null = null
+  private returnedAt = Infinity
   /** Text of the question currently shown, and of the last question the user answered. */
   private liveQuestion: string | null = null
   private answeredQuestion: string | null = null
@@ -129,6 +173,7 @@ export class StatusTracker {
 
   /** Raw output arrived. Only counts as activity. */
   onOutput(chunk: string): SessionStatus | null {
+    this.returnedAt = Infinity // even a cursor move invalidates the last screen
     // For a program Regatta does not know, the bell alone is a sign of life too.
     const rang = !this.screenGuesses && chunk.includes('\x07')
     if (this.isFinal() || (!hasVisibleText(chunk) && !rang)) return null
@@ -163,6 +208,7 @@ export class StatusTracker {
    */
   onScreen(screen: string, cursorRow = -1): SessionStatus | null {
     if (this.isFinal()) return null
+    this.returnedAt = Infinity
     const filled = screen
       .split('\n')
       .map((text, row) => ({ text, row }))
@@ -214,6 +260,10 @@ export class StatusTracker {
     const t = this.now()
     const authority = this.hookAuthority(t)
     if (!authority) {
+      if (this.turnWork && !dialog) {
+        if (TURN_SIGN[this.agent]?.test(screen)) this.turnWork = 'seen'
+        else if (this.turnWork === 'seen' && !showsWork(screen) && returnedPrompt(this.agent, bottom)) this.returnedAt = t
+      }
       const working = matchWorking(bottom)
       const seconds = working && codexSeconds(bottom)
       const sinceEnd = t - this.turnEndedAt
@@ -240,6 +290,8 @@ export class StatusTracker {
   onInput(data: string, submit = /[\r\n]/.test(data)): SessionStatus | null {
     if (this.isFinal()) return null
     this.boxOpen = false // until the screen is read again
+    if (this.turnWork && !isTerminalReport(data)) this.returnedAt = Infinity
+    if (!data && this.turnWork) this.turnWork = 'sent' // a resize can hide the work row
     if (!submit) {
       this.touchedAt = this.now()
       return null
@@ -248,6 +300,7 @@ export class StatusTracker {
     this.lastSubmitAt = this.now()
     this.turnEndedAt = -Infinity
     const s = this.status.state
+    this.turnWork = TURN_SIGN[this.agent] && (s !== 'working' || this.echo) ? 'sent' : null
     if (this.agent === 'codex') this.queuedSubmit = s === 'working' && !this.echo
     if (s === 'waiting') {
       if (this.liveDialog !== null) this.answeredDialog = this.liveDialog
@@ -351,6 +404,12 @@ export class StatusTracker {
     const s = this.status.state
     if (s !== 'working' && s !== 'starting' && !(s === 'quiet' && this.boxOpen)) return null
     if (this.status.source === 'hook' && this.hookAuthority(t)) return null
+    if (s === 'working' && t - this.returnedAt >= TURN_OVER_MS) {
+      // Only Gemini and Codex have an input box that proves readiness (input-box.ts).
+      return this.agent === 'gemini' || this.agent === 'codex'
+        ? this.set('idle', 'at its input box', 'timer')
+        : this.set('quiet', 'shows no work', 'timer')
+    }
     const silentFor = t - Math.max(this.lastOutputAt, this.status.since)
     if (s === 'quiet' ? t - this.lastOutputAt >= this.quietAfterMs : silentFor >= this.quietAfterMs) {
       // Silent for so long, its input box empty and no sign of work on the screen: it is ready for a prompt.
@@ -370,6 +429,10 @@ export class StatusTracker {
   }
 
   private set(state: SessionState, reason: string, source: SessionStatus['source']): SessionStatus | null {
+    if (state !== 'working') {
+      this.turnWork = null
+      this.returnedAt = Infinity
+    }
     this.echo = false
     if (this.status.state === state && this.status.reason === reason) return null
     const since = this.status.state === state ? this.status.since : this.now()

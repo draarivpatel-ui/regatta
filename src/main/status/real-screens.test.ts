@@ -4,7 +4,7 @@
 // These are the screens behind the repairs of this branch:
 //   - a ready pane of Gemini CLI or Qwen Code (and Codex, and Claude Code with a hint) never went idle,
 //     because only a bare "> " row counted as ready although input-box.ts knows their input boxes. The box
-//     also stands there while the agent works, so it counts only after eight silent seconds
+//     also stands there while the agent works, so the box alone needs eight silent seconds
 //   - OpenCode writes "esc interrupt" without the "to", so a turn read as quiet, never as working
 //   - the questions Gemini CLI asks with its AskUser tool or its plan approval are no numbered
 //     confirmation, so the pane read as working or quiet while the agent stood still
@@ -172,7 +172,7 @@ describe('a working row beats the input box', () => {
     expect(rest('gemini', `${GEMINI_READY}\n${below}`)).toBe('quiet')
   })
 
-  it('gemini: still working right after a prompt was sent, idle again after eight silent seconds', () => {
+  it('gemini: still working right after a prompt was sent, idle sooner after its spinner goes away', () => {
     let at = 1_000_000
     const s = tracker('gemini', () => at)
     s.onScreen(GEMINI_READY)
@@ -190,10 +190,10 @@ describe('a working row beats the input box', () => {
     at += 20_000
     s.onOutput('x')
     s.onScreen(GEMINI_READY)
-    at += 7_000
+    at += 1_499
     s.tick()
     expect(s.get().state).toBe('working')
-    at += 1_000
+    at += 1
     s.tick()
     expect(s.get().state).toBe('idle')
   })
