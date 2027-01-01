@@ -483,7 +483,7 @@ export interface LeftoverWorktree {
 
 export type TrashSelection = Pick<TrashEntry, 'entryPath' | 'confirmation'>
 
-export type WorktreeSelection = Pick<LeftoverWorktree, 'state' | 'repo' | 'identity'>
+export type WorktreeSelection = Pick<LeftoverWorktree, 'state' | 'repo' | 'identity' | 'branch'>
 
 /** One retired worktree inside <worktreesDir>/.regatta-trash/<entryId>/<name>. */
 export interface TrashEntry {

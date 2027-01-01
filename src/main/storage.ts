@@ -8,7 +8,7 @@ import { lstat, opendir, type Dirent } from 'node:fs'
 import { lstat as lstatLater, readdir, readFile, readlink, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type { EmptyTrashResult, TrashSelection, WorktreeSelection, LeftoverWorktree, LeftoverWorktreeState, LicenseNotice, StorageItem, StorageMeasurement, StorageReport } from '../shared/types'
-import { COULD_NOT_CHECK, TRASH_DIR_NAME, TRASH_LOCK_REASON, countCommitsOnlyOnBranch, countCommitsOnlyOnBranches, emptyTrash, inUseInside, listTrash, mapLimit, operationInGitDir, operationInProgress, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity } from './heats/git-ops'
+import { COULD_NOT_CHECK, TRASH_DIR_NAME, TRASH_LOCK_REASON, countCommitsOnlyOnBranches, emptyTrash, inUseInside, listTrash, mapLimit, operationInGitDir, operationInProgress, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity, worktreeLockReason } from './heats/git-ops'
 import { withRepoLock } from './heats/repo-lock'
 import { diskLooks } from './disk-looks'
 import { withoutRepoRouting } from './env'
@@ -317,7 +317,7 @@ async function runGit(args: string[], cwd: string, input: string | Buffer = '', 
   return new Promise((done) => {
     const child = execFile('git', [...parts.settings, ...args], { cwd, env: parts.env, timeout, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
       const code = (err as { code?: unknown } | null)?.code
-      done({ stdout: String(stdout ?? ''), stderr: err?.killed && typeof code !== 'string' ? 'git did not answer in time' : String(stderr ?? ''), failed: Boolean(err), exitCode: err === null ? 0 : typeof code === 'number' ? code : null })
+      done({ stdout: String(stdout ?? ''), stderr: err?.killed && typeof code !== 'string' ? 'git did not answer in time' : String(stderr ?? ''), failed: Boolean(err), exitCode: err === null ? 0 : !err.killed && !err.signal && typeof code === 'number' ? code : null })
     })
     // A command that never reads standard input may already be gone; its own exit answer is what counts.
     child.stdin?.on('error', () => undefined)
@@ -396,6 +396,11 @@ function firstLine(text: string): string {
   )
 }
 
+function gitCheckError(message: string, stderr: string): Error {
+  const detail = firstLine(stderr)
+  return new Error(detail ? `${message} (${detail})` : message)
+}
+
 interface ListedWorktree {
   path: string
   /** The words after `locked` in git's list (empty when git gave none), or null when it is not locked. */
@@ -460,8 +465,7 @@ interface RepositoryLookup {
   problem: string | null
 }
 
-// A failed list keeps every lane of this repository. A successful list records each folder's
-// reason for keeping it, or null for an unlocked linked worktree.
+// A shared list proves membership, not lock state. Only a move uses the list's lock answer.
 type WorktreeList = Map<string, string | null> | string
 type ScanLists = Map<string, Promise<WorktreeList>>
 type LaneHead = { branch: string | null; gitDir?: string; tip: string }
@@ -478,7 +482,7 @@ async function readWorktreeList(repo: string, stopAt?: string): Promise<Worktree
     if (reasons.has(real)) continue // As before, the first matching entry wins.
     let problem = null
     if (index === 0) problem = "It is the repository's own folder, not a worktree made from it, so it was kept."
-    else if (entry.locked !== null && entry.locked !== TRASH_LOCK_REASON) {
+    else if (stopAt && entry.locked !== null && entry.locked !== TRASH_LOCK_REASON) {
       problem = `Git has it locked${entry.locked ? ` (${entry.locked})` : ''}, so it was kept. Unlock it in git first if you want it gone.`
     }
     reasons.set(real, problem)
@@ -492,7 +496,7 @@ async function readWorktreeList(repo: string, stopAt?: string): Promise<Worktree
  * one of its linked worktrees (real paths compared, since git writes the path it resolved). A
  * worktree whose repository is gone, or that its repository no longer knows, is never removable.
  */
-async function findRepository(real: string, lists?: ScanLists): Promise<RepositoryLookup & { head?: LaneHead }> {
+async function findRepository(real: string, lists?: ScanLists, queueOnly = false): Promise<RepositoryLookup & { head?: LaneHead }> {
   // Only the list combines these queries. A move still asks for the branch and the
   // operation directory separately, at the points where it needs them.
   const args = ['rev-parse', '--git-common-dir']
@@ -510,17 +514,18 @@ async function findRepository(real: string, lists?: ScanLists): Promise<Reposito
     const ref = fields.pop()
     const tip = fields.pop()
     if (!tip || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(tip) ||
-        !ref || (ref !== 'HEAD' && !ref.startsWith('refs/heads/')) || common.stderr.trim()) {
-      throw new Error('git could not identify the worktree')
+        !ref || (ref !== 'HEAD' && !/^refs\/heads\/[^\x00-\x20\x7f]+$/.test(ref))) {
+      throw gitCheckError('git could not identify the worktree', common.stderr)
     }
     head = { branch: ref === 'HEAD' ? null : ref.slice('refs/heads/'.length), tip }
     if (fields.length > 2) return { ...await findRepository(real), head }
     const [root, dir] = fields
-    if (!root || !dir) throw new Error('git could not identify the worktree directories')
+    if (!root || !dir) throw gitCheckError('git could not identify the worktree directories', common.stderr)
     printed = root
     head.gitDir = isAbsolute(dir) ? dir : resolve(real, dir)
   }
   const repo = repositoryOf(isAbsolute(printed) ? printed : resolve(real, printed))
+  if (queueOnly) return { repo, problem: null }
 
   // Share even the in-flight request, but only within one report. A move has no map and
   // reads a fresh list for just this worktree, stopping at the first match.
@@ -534,8 +539,10 @@ async function findRepository(real: string, lists?: ScanLists): Promise<Reposito
 async function branchOf(real: string): Promise<string | null> {
   // Not --short: with a tag of the same name it gives heads/<branch>.
   const out = await runGit(['symbolic-ref', '-q', 'HEAD'], real)
-  const name = out.failed ? '' : out.stdout.trim().replace(/^refs\/heads\//, '')
-  return name || null
+  if (out.exitCode === 1 && !out.stdout && !out.stderr) return null
+  const branch = stripGitNewline(out.stdout).match(/^refs\/heads\/([^\x00-\x20\x7f]+)$/)?.[1]
+  if (out.failed || !branch) throw gitCheckError('Regatta could not check which branch is in use', out.stderr)
+  return branch
 }
 
 interface WorktreeStateAnswer {
@@ -584,7 +591,7 @@ async function reallyIgnoredSet(real: string, paths: string[], deadline: number)
     // missing answer must never be taken to mean that a file is safe to discard.
     const spelled = batch.map((path) => `./${path}`)
     const check = await runGit(['check-ignore', '-z', '--no-index', '--verbose', '--non-matching', '--stdin'], real, `${spelled.join('\u0000')}\0`, ignoredBudgetLeft(deadline))
-    if (check.failed && check.exitCode !== 1) {
+    if (check.failed && (check.exitCode !== 1 || check.stderr)) {
       throw new Error(`git could not check an ignore rule${firstLine(check.stderr) ? ` (${firstLine(check.stderr)})` : ''}`)
     }
     // Each answer is source, line, pattern, pathname. Non-matches have three empty fields.
@@ -689,6 +696,7 @@ async function unwatchedFileChanged(real: string, unwatched: IndexNotes['unwatch
         if (!skip) return true
         if (sparse === undefined) {
           const config = await runGit(['config', '--bool', '--get', 'core.sparseCheckout'], real)
+          if (config.failed && (config.exitCode !== 1 || config.stdout || config.stderr)) throw gitCheckError('git could not check sparse checkout', config.stderr)
           sparse = !config.failed && config.stdout.trim() === 'true'
         }
         if (!sparse) return true
@@ -700,7 +708,8 @@ async function unwatchedFileChanged(real: string, unwatched: IndexNotes['unwatch
         if (!st.isSymbolicLink()) return true
         // The index stores the link text. Never hash the file it points to.
         const hash = await runGit(['hash-object', '--stdin'], real, await readlink(file, { encoding: 'buffer' }))
-        if (hash.failed || hash.stdout.trim() !== oid) return true
+        if (hash.failed) throw gitCheckError('git could not check an unwatched link', hash.stderr)
+        if (hash.stdout.trim() !== oid) return true
       } else {
         if (!st.isFile() || mode !== (st.mode & 0o100 ? '100755' : '100644')) return true
         here.push([path, oid])
@@ -837,15 +846,15 @@ async function worktreeFiles(real: string, checkOperation: boolean): Promise<Fil
 async function currentTip(real: string): Promise<string> {
   const tipOut = await runGit(['rev-parse', '--verify', '--quiet', 'HEAD'], real)
   const tip = tipOut.failed ? '' : stripGitNewline(tipOut.stdout)
-  if (!tip) throw new Error('git could not tell which commit it is on')
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(tip)) throw gitCheckError('git could not tell which commit it is on', tipOut.stderr)
   return tip
 }
 
 /** Before a move, repeat all checks for this lane alone, without using any part of a scan. */
-async function leftoverState(real: string, repo: string, branch: string | null): Promise<WorktreeStateAnswer> {
+async function leftoverState(real: string, repo: string, branch: string | null, tip: string): Promise<WorktreeStateAnswer> {
   const files = await worktreeFiles(real, true)
   if (!files) return { state: 'unknown', ignoredFiles: [] }
-  const unpublished = (await countCommitsOnlyOnBranch(repo, branch ?? '', await currentTip(real))) > 0
+  const unpublished = (await countCommitsOnlyOnBranches(repo, [{ branch, tip }], true)) > 0
   return { state: combinedState(files.unsaved, unpublished, files.ignoredFiles.length > 0), ignoredFiles: files.ignoredFiles }
 }
 
@@ -1024,6 +1033,11 @@ async function describeLeftover(candidate: Candidate, unknownUse: boolean, defer
       row.reason ??= 'Regatta cannot tell whether it is the worktree it made, so it was kept.'
       return row
     }
+    // The shared list can predate this row by seconds. Ask its private folder, not that snapshot.
+    const locked = worktreeLockReason(identity)
+    if (locked !== null && locked !== TRASH_LOCK_REASON) {
+      row.reason ??= `Git has it locked${locked ? ` (${locked})` : ''}, so it was kept. Unlock it in git first if you want it gone.`
+    }
     if (files instanceof Error) throw files
     if (!files) {
       row.reason ??= 'It holds a submodule, and git cannot see from here what is inside, so it was kept.'
@@ -1116,7 +1130,7 @@ async function report(deps: StorageDeps, kept: Map<string, string>, emptyErrors:
   )
   const scanId = ++scanSequence
   const next = { scanId, items, leftovers, trash, scannedAt: Date.now() }
-  listedStates = Object.fromEntries(leftovers.map(({ path, state, repo, identity }) => [path, { state, repo, identity }]))
+  listedStates = Object.fromEntries(leftovers.map(({ path, state, repo, identity, branch }) => [path, { state, repo, identity, branch }]))
   if (deferred && closedBefore() === timesClosed) {
     const lanes = leftovers.map((leftover) => leftover.path)
     startMeasurements(scanId, [...lanes, ...items.map((item) => item.path)], new Set([...lanes, ...itemsThere]), options.onMeasured)
@@ -1174,11 +1188,15 @@ function enqueueScanReport(
   if (reusable) {
     const existing = [activeScanJob, ...scanQueue].find((job) => {
       if (!job?.reusable || job.deps !== deps || job.background !== background) return false
-      return job !== activeScanJob || job.inUseAtStart === inUseNow
+      return job !== activeScanJob || (job.closedBefore === closedBefore && job.inUseAtStart === inUseNow)
     })
     if (existing) {
+      // A queued scan has read nothing yet. Only the new view should receive its sizes.
+      if (existing.closedBefore !== closedBefore) {
+        existing.callbacks.clear()
+        existing.closedBefore = closedBefore
+      }
       if (options.onMeasured) existing.callbacks.add(options.onMeasured)
-      existing.closedBefore = closedBefore
       return existing.promise
     }
   }
@@ -1263,28 +1281,37 @@ async function removeOne(deps: StorageDeps, requested: string, base: string | nu
   // Strictly inside: worktreesDir itself is never a candidate.
   if (base === null || !inside(base, real)) return skipped(requested, 'not inside the worktrees folder')
 
-  // A fresh look: only what is a leftover right now, and not in use, may go.
-  const listing = await listFolders(deps)
-  const candidate = listing.found.find((found) => found.real === real)
-  if (!candidate) return skipped(requested, 'not a worktree in the worktrees folder')
-  if (listing.used === null) return skipped(requested, 'could not tell what is in use')
-  if (usedBy(listing.used, real)) return skipped(requested, 'still in use')
-
-  const lookup = await findRepository(real)
+  // This first lookup identifies the queue. Nothing read before the wait authorizes a move.
+  const isCandidate = (listing: Listing): boolean => listing.base === base &&
+    listing.found.some((found) => found.real === real && found.path === requested) &&
+    listing.used !== null && !usedBy(listing.used, real)
+  if (!isCandidate(await listFolders(deps))) return skipped(requested, 'not an unused worktree')
+  const original = worktreeIdentity(real)
+  const lookup = await findRepository(real, undefined, true)
   if (lookup.repo === null || lookup.problem !== null) {
     kept.set(real, lookup.problem ?? REPOSITORY_GONE)
     return
   }
   const repo = lookup.repo
-  const identity = worktreeIdentity(real)
-  if (shown !== undefined && (!shown?.identity || shown.repo !== repo || shown.identity !== identity)) {
-    kept.set(real, shown?.identity ? 'A different worktree is here now. Check the list again.' : 'The list did not show this worktree. Check the list again.')
-    return
-  }
-  const branch = await branchOf(real)
-
   try {
     await withRepoLock(repo, async () => {
+      if (!isCandidate(await listFolders(deps))) return skipped(requested, 'not an unused worktree')
+      const current = await findRepository(real)
+      const identity = worktreeIdentity(real)
+      if (current.problem) {
+        kept.set(real, current.problem)
+        return
+      }
+      if (current.repo !== repo || !identity || identity !== original || (shown !== undefined && (shown?.repo !== repo || shown.identity !== identity))) {
+        kept.set(real, shown === null ? 'The list did not show this worktree. Check the list again.' : 'A different worktree is here now. Check the list again.')
+        return
+      }
+      const branch = await branchOf(real)
+      const changed = 'The branch changed since it was listed, so it was kept. Check the list again.'
+      if (shown && branch !== shown.branch) {
+        kept.set(real, changed)
+        return
+      }
       // A program Regatta does not know, such as the agent of another copy with app data of its own.
       const programs = await inUseInside(real)
       if (programs.length > 0) {
@@ -1292,10 +1319,9 @@ async function removeOne(deps: StorageDeps, requested: string, base: string | nu
         kept.set(real, unknown ? 'Kept, because Regatta could not check for running programs.' : `In use by ${programs.join(', ')}, so it was kept.`)
         return
       }
-      const usedNow = await realPathsInUse(deps)
-      if (usedNow === null || usedBy(usedNow, real)) return skipped(requested, 'still in use')
+      const tip = await currentTip(real)
       if (shown) {
-        const { state } = await leftoverState(real, repo, branch)
+        const { state } = await leftoverState(real, repo, branch, tip)
         if (state === 'unknown' || hasUnshownWork(shown.state, state)) {
           kept.set(real, state === 'unknown' ? 'Regatta can no longer tell whether it holds work, so it was kept.' : 'It holds work the list did not show when it was chosen, so it was kept.')
           return
@@ -1306,7 +1332,13 @@ async function removeOne(deps: StorageDeps, requested: string, base: string | nu
         path: real,
         branch: branch && branch.startsWith('regatta/') ? branch : null,
         identity,
-        dir: base
+        dir: base,
+        beforeMove: async () => {
+          if (await branchOf(real) !== branch) throw new Error(changed)
+          if (await currentTip(real) !== tip) throw new Error('Its commit changed while Regatta was checking it. Check the list again.')
+          const usedNow = await realPathsInUse(deps)
+          if (usedNow === null || usedBy(usedNow, real)) throw new Error('Regatta could not confirm it is still unused.')
+        }
       })
       if (result.status === 'trashed') moved.push(requested)
       if (result.status === 'kept' || result.status === 'foreign') kept.set(real, keptReason(result.reason, real))

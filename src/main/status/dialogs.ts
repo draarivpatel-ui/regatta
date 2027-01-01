@@ -6,7 +6,7 @@
 // doubt it says nothing, and the patterns in patterns.ts decide as before.
 //
 // The rows are those of the released sources:
-//   Codex 0.180.0        codex-rs/tui/src/bottom_pane (approval_overlay.rs, request_user_input)
+//   Codex 0.180.0        codex-rs/tui/src/bottom_pane (approval_overlay.rs, request_user_input, mcp_server_elicitation.rs)
 //   Gemini CLI 0.74.1    packages/cli/src/ui/components/messages/ToolConfirmationMessage.tsx, AskUserDialog.tsx
 //   Qwen Code 0.35.1     screens, ToolConfirmationMessage.tsx and LoadingIndicator.tsx
 //   OpenCode 2.7.0       packages/tui/src/routes/session/permission.tsx and form.tsx
@@ -96,17 +96,28 @@ function qwenQueuedDialog(rows: string[]): string[] | null {
 }
 
 const CODEX_CONFIRM = /^\s*Press \S+ to confirm or \S+ to (?:cancel|go back)(?: or \S+ to open thread)?\s*$/
+const CODEX_SUBMIT = /^.{1,12} to submit(?: answer| all)?$/u
 const CODEX_TIP =
-  /^(?:option \d+\/\d+|tab to add notes|tab or esc to clear notes|.{1,12} to submit (?:answer|all)|←\/→ to navigate questions|.{1,20} change question|.{1,12} to interrupt)$/u
+  /^(?:option \d+\/\d+|tab to add notes|tab or esc to clear notes|←\/→ to navigate (?:questions|fields)|.{1,20} change (?:question|field)|.{1,12} to (?:interrupt|decline|cancel))$/u
 
-/** The key hints under the questions Codex asks. In a narrow pane they take several rows. */
+/**
+ * The key hints under the questions Codex asks. In a narrow pane they take several rows, broken only between two
+ * hints. A form of an MCP server always ends with "esc to cancel", and a wrong answer puts its error before the hints.
+ */
 function codexForm(rows: string[]): boolean {
+  let cancel = false
   for (let i = rows.length - 1; i >= 0; i--) {
-    const tips = rows[i]!.trim().split(' | ')
-    if (!tips.every((tip) => CODEX_TIP.test(tip))) return false
-    if (tips.some((tip) => / to submit (?:answer|all)$/.test(tip))) return true
+    let tips = rows[i]!.trim().split(' | ')
+    if (tips.length > 1 && CODEX_SUBMIT.test(tips[1]!) && (cancel || tips.includes('esc to cancel'))) tips = tips.slice(1)
+    if (!tips.every(codexTip)) return false
+    cancel ||= tips.includes('esc to cancel')
+    if (tips.some((tip) => / to submit (?:answer|all)$/.test(tip) || (cancel && CODEX_SUBMIT.test(tip)))) return true
   }
   return false
+}
+
+function codexTip(tip: string): boolean {
+  return CODEX_SUBMIT.test(tip) || CODEX_TIP.test(tip)
 }
 
 const CODEX_MODEL_MENU_KEYS = /^\s*enter\/esc confirm · (?:⌃|\^|ctrl\+)c quit\s*$/u
