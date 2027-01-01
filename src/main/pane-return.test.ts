@@ -984,6 +984,25 @@ describe('round four returning pane repairs', () => {
     expect(spawned.filter((one) => one.args.includes(CHAT))).toHaveLength(1)
   })
 
+  it('does not resume when the saved project path is only a file in the same repository', async () => {
+    initGit(work)
+    const lane = join(dir, 'lane')
+    addWorktree(work, lane, 'regatta/lane')
+    const project = join(work, 'packages', 'app')
+    mkdirSync(project, { recursive: true })
+    const a = app()
+    const original = await a.manager.create({ agent: 'claude', cwd: lane, cols: 80, rows: 24, account: 'claude:system' }, undefined,
+      { root: project, worktree: lane, branch: 'regatta/lane', held: [], done: true })
+    await a.manager.onHook(original.id, 'UserPromptSubmit', { session_id: CHAT, prompt: 'fixture' })
+    a.quit()
+    rmSync(project, { recursive: true, force: true })
+    writeFileSync(project, 'not a folder')
+    const b = app()
+    await until(() => expect(b.kinds()).toEqual(['other-project']))
+    await b.press()
+    expect(spawned.filter((one) => one.args.includes(CHAT))).toEqual([])
+  })
+
   it('does not resume when the saved project cannot be read after a repair elsewhere', async () => {
     initGit(work)
     const lane = join(dir, 'lane')

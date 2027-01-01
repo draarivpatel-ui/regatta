@@ -87,6 +87,7 @@ function badGitData(): Error {
 /** The real git folder a folder shares with its worktrees, found from git's files rather than by starting git. */
 async function gitCommonFolder(path: string): Promise<string> {
   let folder = await realpath(path)
+  if (!(await stat(folder)).isDirectory()) throw badGitData()
   for (;;) {
     const file = join(folder, '.git')
     let meta
