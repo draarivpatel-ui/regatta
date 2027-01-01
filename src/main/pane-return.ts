@@ -13,7 +13,7 @@ import { promisify } from 'node:util'
 import type { AgentKind, DetectedAgent, ReturnedKind, ReturnedPane, ReturnedPanes } from '../shared/types'
 import { writePrivateFile } from './atomic'
 import { diskLooks } from './disk-looks'
-import { ASIDE_FILE, PANES_FILE, START_FILE, markRemovedAccount, readPanesFile, readStarts, removePanesFiles, type PanesFile, type Starts, type PaneList, type SavedLayout, type SavedPane } from './saved-panes'
+import { ASIDE_FILE, PANES_FILE, START_FILE, markRemovedAccount, readPanesFile, readStarts, removeHalfWritten, removePanesFiles, type PanesFile, type Starts, type PaneList, type SavedLayout, type SavedPane } from './saved-panes'
 import type { SessionManager } from './sessions'
 
 const execFile = promisify(execFileCb)
@@ -183,6 +183,12 @@ export class PaneReturn {
     this.used = true
     this.on = true
     if (!this.deps.locked()) return this.sitOut('Regatta cannot tell whether another copy of it is open. Your panes stay closed this time and are not saved.')
+    // A crash can cut a write short. What is left of it is never a pane and never counts.
+    try {
+      removeHalfWritten(this.deps.dir)
+    } catch (err) {
+      console.error('[panes] the rest of a cut-short write could not be removed:', err)
+    }
     const { starts, windows, aside, why } = readStarts(this.deps.dir)
     this.aside = aside
     if (why && Object.hasOwn(WHY, why)) this.why = why as keyof typeof WHY

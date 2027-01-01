@@ -253,6 +253,17 @@ export function removePanesFiles(dir: string): void {
   for (const name of readdirSync(dir)) if (EXACT_FILES.has(name) || ASIDE_FILE.test(name) || HALF_WRITTEN.test(name) || REMOVED_ACCOUNT_FILE.test(name)) rmSync(join(dir, name), { force: true })
 }
 
+/** Removes the rest of a write a crash cut short. The file it was meant for is whole or missing either way. */
+export function removeHalfWritten(dir: string): void {
+  let names: string[] = []
+  try {
+    names = readdirSync(dir)
+  } catch {
+    return
+  }
+  for (const name of names) if (HALF_WRITTEN.test(name)) rmSync(join(dir, name), { force: true })
+}
+
 /**
  * Whether this is the chat of the person and not one of a helper agent. The first line of the file Codex keeps of a chat says
  * so; what was said in the chat comes after it and is not read. When the file is not found, the answer is no.
