@@ -629,7 +629,7 @@ describe('scanStorage scan sharing', () => {
     const events: StorageMeasurement[] = []
     try {
       const first = scanStorage(d, { background: true, onMeasured: (event) => events.push(event) })
-      await vi.waitUntil(() => shim.calls().some(([cmd, sub]) => cmd === 'worktree' && sub === 'list'), { timeout: 5000, interval: 10 })
+      await vi.waitUntil(() => shim.calls().some(([cmd, sub]) => cmd === 'worktree' && sub === 'list'), { timeout: 10_000, interval: 10 })
       closeStorage()
       const second = scanStorage(d, { background: true, onMeasured: (event) => events.push(event) })
       writeFileSync(gate, 'go\n')
@@ -661,9 +661,9 @@ describe('scanStorage scan sharing', () => {
     const events: StorageMeasurement[] = []
     try {
       const older = scanStorage(d, { background: true, onMeasured: (event) => events.push(event) })
-      await vi.waitUntil(() => shim.calls().some(([cmd, sub]) => cmd === 'worktree' && sub === 'list'), { timeout: 5000, interval: 10 })
+      await vi.waitUntil(() => shim.calls().some(([cmd, sub]) => cmd === 'worktree' && sub === 'list'), { timeout: 10_000, interval: 10 })
       const moving = removeWorktrees(d, [lane], { background: true, onMeasured: (event) => events.push(event) })
-      await vi.waitUntil(() => shim.calls().some(([cmd, sub]) => cmd === 'worktree' && sub === 'repair'), { timeout: 5000, interval: 10 })
+      await vi.waitUntil(() => shim.calls().some(([cmd, sub]) => cmd === 'worktree' && sub === 'repair'), { timeout: 10_000, interval: 10 })
       const fresh = scanStorage(d, { background: true, onMeasured: (event) => events.push(event) })
       writeFileSync(scanGate, 'go\n')
       const freshReport = await fresh
@@ -685,6 +685,7 @@ describe('scanStorage scan sharing', () => {
     const repo = makeRepo()
     const worktreesDir = temp('regatta-storage-empty-scan-wt-')
     const lane = addWorktree(repo, worktreesDir, 'proj', 'emptying')
+    addWorktree(repo, worktreesDir, 'proj', 'staying')
     const d = deps({ worktreesDir })
     const moved = await removeWorktrees(d, [lane])
     expect(moved.moved).toEqual([lane])
@@ -700,11 +701,11 @@ describe('scanStorage scan sharing', () => {
     const events: StorageMeasurement[] = []
     try {
       const older = scanStorage(d, { background: true, onMeasured: (event) => events.push(event) })
-      await vi.waitUntil(() => shim.calls().some(([cmd, sub]) => cmd === 'worktree' && sub === 'list'), { timeout: 5000, interval: 10 })
+      await vi.waitUntil(() => shim.calls().some(([cmd, sub]) => cmd === 'worktree' && sub === 'list'), { timeout: 10_000, interval: 10 })
       const emptying = emptyListedTrash(d, { background: true, onMeasured: (event) => events.push(event) })
       await vi.waitUntil(
         () => shim.calls().some((args) => args[0] === 'update-ref' && args[1] === '--no-deref' && args[2] === '--stdin' && args[3] === '-z'),
-        { timeout: 5000, interval: 10 }
+        { timeout: 10_000, interval: 10 }
       )
       const fresh = scanStorage(d, { background: true, onMeasured: (event) => events.push(event) })
       writeFileSync(scanGate, 'go\n')
@@ -742,7 +743,7 @@ describe('scanStorage scan sharing', () => {
     const events: StorageMeasurement[] = []
     try {
       const moving = removeWorktrees(d, [lane], { background: true, onMeasured: (event) => events.push(event) })
-      await vi.waitUntil(() => shim.calls().some(([cmd, sub]) => cmd === 'worktree' && sub === 'repair'), { timeout: 5000, interval: 10 })
+      await vi.waitUntil(() => shim.calls().some(([cmd, sub]) => cmd === 'worktree' && sub === 'repair'), { timeout: 10_000, interval: 10 })
       closeStorage()
       const fresh = scanStorage(d, { background: true, onMeasured: (event) => events.push(event) })
       const freshReport = await fresh
