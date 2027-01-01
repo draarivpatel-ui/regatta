@@ -602,6 +602,38 @@ describe('scanStorage scan sharing', () => {
   }, 30000)
 })
 
+describe('scanStorage git answer limits', () => {
+  it('keeps a lane when a storage question outside history passes fifteen seconds', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-slow-config-')
+    addWorktree(repo, worktreesDir, 'proj', 'slow-config')
+    const marker = join(temp('regatta-storage-config-marker-'), 'slowed')
+    const shim = wrapGit(`if [ "$sub" = config ] && [ "$sub2" = -z ] && [ ! -e '${marker}' ]; then touch '${marker}'; sleep 16; fi`)
+    try {
+      const row = rowOf(await scanStorage(deps({ worktreesDir })), 'slow-config')
+      expect(row.state).toBe('unknown')
+      expect(row.removable).toBe(false)
+    } finally {
+      shim.stop()
+    }
+  }, 45000)
+
+  it('lets a history question answer after fifteen seconds', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-slow-history-')
+    addWorktree(repo, worktreesDir, 'proj', 'slow-history')
+    const marker = join(temp('regatta-storage-history-marker-'), 'slowed')
+    const shim = wrapGit(`if [ "$sub" = rev-list ] && [ ! -e '${marker}' ]; then touch '${marker}'; sleep 16; fi`)
+    try {
+      const row = rowOf(await scanStorage(deps({ worktreesDir })), 'slow-history')
+      expect(row.state).toBe('merged')
+      expect(row.removable).toBe(true)
+    } finally {
+      shim.stop()
+    }
+  }, 45000)
+})
+
 describe('scanStorage worktree state', () => {
   it('says when a lane is merged or has nothing new', async () => {
     const repo = makeRepo()
