@@ -1597,6 +1597,16 @@ describe('the end of a turn of Codex (as 0.180.0 reports and paints it)', () => 
     expect(calls).toEqual(['start', 'end', 'start'])
   })
 
+  it('still ignores a late paint at the same seconds when no turn waited', async () => {
+    const one = BUSY.replace('2s', '1s')
+    const { manager, calls, id, pty, state } = await atWork(one)
+    manager.onHook(id, 'notify', end(['write a.txt']))
+    await new Promise((r) => setTimeout(r, 1100))
+    pty.data(one)
+    await new Promise((r) => setTimeout(r, 200))
+    expect([state(), calls]).toEqual(['idle', ['start', 'end']])
+  })
+
   it('is over when Codex goes on with a prompt that waited, or with the next one', async () => {
     const { manager, calls, id, pty, state } = await atWork()
     manager.onHook(id, 'notify', end(['write a.txt']))

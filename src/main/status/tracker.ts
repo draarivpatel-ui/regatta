@@ -61,6 +61,8 @@ export class StatusTracker {
   private turnEndedAt = -Infinity
   /** The seconds of work Codex last showed before that. */
   private workedFor = 0
+  /** Enter went in while Codex was already working, so its end can start that prompt by itself. */
+  private queuedSubmit = false
   /** When the last input without Enter came, or another size. */
   private touchedAt = -Infinity
   /** It is "working", but all it did since then was to answer keys. */
@@ -216,10 +218,12 @@ export class StatusTracker {
       const seconds = working && codexSeconds(bottom)
       const sinceEnd = t - this.turnEndedAt
       if (working && sinceEnd < LAST_PAINT_MS) return null
-      // A queued turn starts when the one before ends. Its seconds cannot be more than the time since then.
-      if (seconds !== null && seconds >= this.workedFor && sinceEnd < LATE_PAINT_MS && seconds * 1000 > sinceEnd) return null
+      if (seconds !== null && seconds >= this.workedFor && sinceEnd < LATE_PAINT_MS && !this.queuedSubmit) return null
       if (seconds !== null) this.workedFor = seconds
-      if (working) return this.set('working', working.label, 'output')
+      if (working) {
+        if (Number.isFinite(this.turnEndedAt)) this.queuedSubmit = false
+        return this.set('working', working.label, 'output')
+      }
     }
 
     if (looksLikeShellPrompt(this.agent, lastLine)) return this.set('idle', 'shell prompt', 'output')
@@ -244,6 +248,7 @@ export class StatusTracker {
     this.lastSubmitAt = this.now()
     this.turnEndedAt = -Infinity
     const s = this.status.state
+    if (this.agent === 'codex') this.queuedSubmit = s === 'working' && !this.echo
     if (s === 'waiting') {
       if (this.liveDialog !== null) this.answeredDialog = this.liveDialog
       else this.answeredQuestion = this.liveQuestion
