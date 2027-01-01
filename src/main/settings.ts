@@ -85,12 +85,8 @@ function spellingScore(folder: string, key: string): number {
   return score
 }
 
-/** The folder itself, whatever lies in it: another one at the same path has another one. */
 function folderId(path: string): string | null {
-  try {
-    const st = statSync(path, { bigint: true })
-    return st.isDirectory() ? `${st.ino}:${st.birthtimeNs}` : null
-  } catch { return null }
+  try { const st = statSync(path, { bigint: true }); return st.isDirectory() ? `${st.ino}:${st.birthtimeNs}` : null } catch { return null }
 }
 
 /** The real folder a setup command was typed for. Links are followed even while their target is not there, with a loop limit. */
@@ -113,10 +109,7 @@ function realFolder(path: string): string | null {
   return null
 }
 
-/** Which folder a spelling means for a setup command, also while that folder is not there. */
-function whichFolder(path: string): string {
-  return realFolder(path) ?? canonical(path)
-}
+function whichFolder(path: string): string { return realFolder(path) ?? canonical(path) }
 
 /**
  * Setup commands keyed by the folder itself, not by one spelling of it. A direct path to the folder
@@ -202,7 +195,6 @@ export class SettingsStore {
     return this.data.prefs.projectSetupCommands ? { ...this.data.prefs, projectSetupCommands: this.setupCommands() } : this.data.prefs
   }
 
-  /** Which folder one setup spelling means, using the note it already has when there is one. */
   private setupFolderOf(spelling: string, command: string, changing = false): SetupFolder {
     const real = realFolder(spelling)
     const now = real ? folderId(spelling) : null
