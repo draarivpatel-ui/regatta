@@ -133,6 +133,16 @@ it('does not infer an end from prose, a clipped spinner, a draft or a resize', (
   expect(p.after(3000)).toBe('working')
 })
 
+it('keeps the usual wait when Tab moved the focus of Gemini into a silent command', () => {
+  const p = pane('gemini')
+  p.draw(AGENTS.gemini!.works)
+  p.s.onInput('\t')
+  // Gemini 0.74.1 shows no loading row while the command has the focus (Composer.tsx).
+  p.draw(` ⊶  Shell sleep 3; echo x > f (Shift+Tab to unfocus)\n\n${GEMINI_BOX()}`)
+  expect(p.after(7000)).toBe('working')
+  expect(p.after(1000)).toBe('idle')
+})
+
 it('does not treat a Codex prompt by itself as proof that a helper stopped', () => {
   const p = pane('codex')
   p.draw(AGENTS.codex!.works)
