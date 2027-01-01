@@ -8,7 +8,7 @@ import { lstat, opendir, type Dirent } from 'node:fs'
 import { lstat as lstatLater, readdir, readFile, readlink, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type { EmptyTrashResult, TrashSelection, WorktreeSelection, LeftoverWorktree, LeftoverWorktreeState, LicenseNotice, StorageItem, StorageMeasurement, StorageReport } from '../shared/types'
-import { COULD_NOT_CHECK, TRASH_DIR_NAME, TRASH_LOCK_REASON, countCommitsOnlyOnBranch, emptyTrash, inUseInside, listTrash, mapLimit, operationInProgress, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity } from './heats/git-ops'
+import { COULD_NOT_CHECK, TRASH_DIR_NAME, TRASH_LOCK_REASON, countCommitsOnlyOnBranch, countCommitsOnlyOnBranches, emptyTrash, inUseInside, listTrash, mapLimit, operationInGitDir, operationInProgress, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity } from './heats/git-ops'
 import { withRepoLock } from './heats/repo-lock'
 import { withoutRepoRouting } from './env'
 
@@ -30,7 +30,7 @@ const GIT_TIMEOUT_MS = 15_000
 /** Names read from a folder in one go while it is measured. */
 const READ_AT_ONCE = 256
 /** At most this many leftovers are inspected with git at once. */
-const CHECKS_AT_ONCE = 2
+const CHECKS_AT_ONCE = 6
 /** The ignored-file answer gets the same short budget Storage uses for expensive scan work. */
 const IGNORED_SCAN_BUDGET_MS = 2_000
 /** The row needs at most two ignored names; knowing the second one ends this part of the scan. */
@@ -449,34 +449,73 @@ interface RepositoryLookup {
   problem: string | null
 }
 
+// A failed list keeps every lane of this repository. A successful list records each folder's
+// reason for keeping it, or null for an unlocked linked worktree.
+type WorktreeList = Map<string, string | null> | string
+type ScanLists = Map<string, Promise<WorktreeList>>
+type LaneHead = { branch: string | null; gitDir?: string; tip: string }
+
+async function readWorktreeList(repo: string, stopAt?: string): Promise<WorktreeList> {
+  const listed = await runGit(['worktree', 'list', '--porcelain', '-z'], repo)
+  if (listed.failed) {
+    const said = firstLine(listed.stderr)
+    return `Regatta could not ask its repository about it${said ? ` (${said})` : ''}, so it was kept.`
+  }
+  const reasons = new Map<string, string | null>()
+  for (const [index, entry] of parseWorktreeList(listed.stdout).entries()) {
+    const real = (await safeRealpath(entry.path)) ?? entry.path
+    if (reasons.has(real)) continue // As before, the first matching entry wins.
+    let problem = null
+    if (index === 0) problem = "It is the repository's own folder, not a worktree made from it, so it was kept."
+    else if (entry.locked !== null && entry.locked !== TRASH_LOCK_REASON) {
+      problem = `Git has it locked${entry.locked ? ` (${entry.locked})` : ''}, so it was kept. Unlock it in git first if you want it gone.`
+    }
+    reasons.set(real, problem)
+    if (real === stopAt) break
+  }
+  return reasons
+}
+
 /**
  * Finds the main repository of the worktree folder `real` and asks it whether it lists the folder as
  * one of its linked worktrees (real paths compared, since git writes the path it resolved). A
  * worktree whose repository is gone, or that its repository no longer knows, is never removable.
  */
-async function findRepository(real: string): Promise<RepositoryLookup> {
-  const common = await runGit(['rev-parse', '--git-common-dir'], real)
-  const printed = common.failed ? '' : stripGitNewline(common.stdout)
+async function findRepository(real: string, lists?: ScanLists): Promise<RepositoryLookup & { head?: LaneHead }> {
+  // Only the list combines these queries. A move still asks for the branch and the
+  // operation directory separately, at the points where it needs them.
+  const args = ['rev-parse', '--git-common-dir']
+  if (lists) args.push('--git-dir', 'HEAD', '--symbolic-full-name', 'HEAD')
+  const common = await runGit(args, real)
+  let printed = common.failed ? '' : stripGitNewline(common.stdout)
   if (!printed) return whyNoRepository(real, firstLine(common.stderr))
+  let head: LaneHead | undefined
+  if (lists) {
+    // Only paths can contain newlines. Read the tip and full ref from the end, and ask
+    // separately for the two directories if their boundary is ambiguous (no -z here).
+    const fields = printed.split('\n')
+    const ref = fields.pop()
+    const tip = fields.pop()
+    if (!tip || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(tip) ||
+        !ref || (ref !== 'HEAD' && !ref.startsWith('refs/heads/')) || common.stderr.trim()) {
+      throw new Error('git could not identify the worktree')
+    }
+    head = { branch: ref === 'HEAD' ? null : ref.slice('refs/heads/'.length), tip }
+    if (fields.length > 2) return { ...await findRepository(real), head }
+    const [root, dir] = fields
+    if (!root || !dir) throw new Error('git could not identify the worktree directories')
+    printed = root
+    head.gitDir = isAbsolute(dir) ? dir : resolve(real, dir)
+  }
   const repo = repositoryOf(isAbsolute(printed) ? printed : resolve(real, printed))
 
-  const listed = await runGit(['worktree', 'list', '--porcelain', '-z'], repo)
-  if (listed.failed) {
-    const said = firstLine(listed.stderr)
-    return { repo, problem: `Regatta could not ask its repository about it${said ? ` (${said})` : ''}, so it was kept.` }
-  }
-  const entries = parseWorktreeList(listed.stdout)
-  for (let index = 0; index < entries.length; index++) {
-    const entry = entries[index]!
-    const entryReal = (await safeRealpath(entry.path)) ?? entry.path
-    if (entryReal !== real) continue
-    if (index === 0) return { repo, problem: "It is the repository's own folder, not a worktree made from it, so it was kept." }
-    if (entry.locked !== null && entry.locked !== TRASH_LOCK_REASON) {
-      return { repo, problem: `Git has it locked${entry.locked ? ` (${entry.locked})` : ''}, so it was kept. Unlock it in git first if you want it gone.` }
-    }
-    return { repo, problem: null }
-  }
-  return { repo, problem: NOT_LISTED }
+  // Share even the in-flight request, but only within one report. A move has no map and
+  // reads a fresh list for just this worktree, stopping at the first match.
+  const pending = lists?.get(repo) ?? readWorktreeList(repo, lists ? undefined : real)
+  lists?.set(repo, pending)
+  const list = await pending
+  if (typeof list === 'string') return { head, repo, problem: list }
+  return { head, repo, problem: list.has(real) ? list.get(real)! : NOT_LISTED }
 }
 
 async function branchOf(real: string): Promise<string | null> {
@@ -762,26 +801,39 @@ function combinedState(unsaved: boolean, unpublished: boolean, ignored: boolean)
   return 'merged'
 }
 
-/**
- * Says whether the lane has unsaved files or an unfinished git operation, commits no other local branch, remote-tracking branch or
- * tag has, ignored files, a combination, or neither. Refs under refs/regatta/discarded are deliberately
- * not counted by countCommitsOnlyOnBranch: commits parked there when another lane was emptied do not
- * make work new. Any failed git answer throws, and the caller keeps the worktree as unknown.
- */
-async function leftoverState(real: string, repo: string, branch: string | null): Promise<WorktreeStateAnswer> {
+interface FileFacts {
+  unsaved: boolean
+  ignoredFiles: string[]
+}
+
+/** Null for a checked-out submodule. The list checks operation markers once it has the private git directory. */
+async function worktreeFiles(real: string, checkOperation: boolean): Promise<FileFacts | null> {
   const notes = await indexNotes(real)
-  if (await hasCheckedOutSubmodule(real, notes.submodules)) return { state: 'unknown', ignoredFiles: [] }
+  if (await hasCheckedOutSubmodule(real, notes.submodules)) return null
   const status = await runGit(['--no-optional-locks', '-c', 'submodule.recurse=false', 'status', '--porcelain=v1', '--untracked-files=normal', '-z'], real)
   if (status.failed) throw new Error(`git status could not answer${firstLine(status.stderr) ? ` (${firstLine(status.stderr)})` : ''}`)
   // git skips a folder it cannot open with only a warning, and then everything looks clean.
   if (status.stderr.includes('could not open directory')) throw new Error('git could not look into every folder')
-  const unsaved = statusShowsWork(status.stdout) || (await operationInProgress(real)) !== null || (await unwatchedFileChanged(real, notes.unwatched))
+  const unsaved = statusShowsWork(status.stdout) ||
+    (checkOperation && (await operationInProgress(real)) !== null) ||
+    (await unwatchedFileChanged(real, notes.unwatched))
   const ignoredFiles = await ignoredWorkFiles(real)
+  return { unsaved, ignoredFiles }
+}
+
+async function currentTip(real: string): Promise<string> {
   const tipOut = await runGit(['rev-parse', '--verify', '--quiet', 'HEAD'], real)
   const tip = tipOut.failed ? '' : stripGitNewline(tipOut.stdout)
   if (!tip) throw new Error('git could not tell which commit it is on')
-  const unpublished = (await countCommitsOnlyOnBranch(repo, branch ?? '', tip)) > 0
-  return { state: combinedState(unsaved, unpublished, ignoredFiles.length > 0), ignoredFiles }
+  return tip
+}
+
+/** Before a move, repeat all checks for this lane alone, without using any part of a scan. */
+async function leftoverState(real: string, repo: string, branch: string | null): Promise<WorktreeStateAnswer> {
+  const files = await worktreeFiles(real, true)
+  if (!files) return { state: 'unknown', ignoredFiles: [] }
+  const unpublished = (await countCommitsOnlyOnBranch(repo, branch ?? '', await currentTip(real))) > 0
+  return { state: combinedState(files.unsaved, unpublished, files.ignoredFiles.length > 0), ignoredFiles: files.ignoredFiles }
 }
 
 // What is in use.
@@ -893,61 +945,102 @@ function sentence(text: string): string {
   return /[.!?]$/.test(first) ? first : `${first}.`
 }
 
-/** Looks at one leftover: size, repository, branch, work state, and whether it can be moved to Regatta's trash. */
-async function describeLeftover(candidate: Candidate, unknownUse: boolean, deferred: boolean): Promise<LeftoverWorktree> {
-  const { path, real } = candidate
-  const size = deferred ? pendingMeasure() : await measure(path)
-  const shown = { path, bytes: size.bytes, changedAt: size.changedAt, sizeState: (deferred ? 'measuring' : measuredState(size)) as LeftoverWorktree['sizeState'] }
-  let repo: string | null = null
-  let branch: string | null = null
-  try {
-    branch = await branchOf(real)
-    const found = await findRepository(real)
-    repo = found.repo
-    // Even a row already kept for a lock says what work it holds when git can answer. When the state
-    // itself cannot be told, that failure is still thrown below for a row that otherwise would be removable.
-    let state: LeftoverWorktreeState = 'unknown'
-    let ignoredFiles: string[] = []
-    let stateError: unknown = null
-    if (repo !== null) {
-      try {
-        const answer = await leftoverState(real, repo, branch)
-        state = answer.state
-        ignoredFiles = answer.ignoredFiles
-      } catch (err) {
-        stateError = err
-      }
-    }
-    if (found.problem !== null) return { ...shown, repo, branch, state, ignoredFiles, removable: false, reason: found.problem }
-    if (unknownUse) {
-      return { ...shown, repo, branch, state, ignoredFiles, removable: false, reason: 'Regatta could not tell which worktrees are open, so it was kept.' }
-    }
-    const identity = worktreeIdentity(real)
-    if (identity === null) {
-      return { ...shown, repo, branch, state, ignoredFiles, removable: false, reason: 'Regatta cannot tell whether it is the worktree it made, so it was kept.' }
-    }
-    if (stateError !== null) throw stateError
-    if (state === 'unknown') {
-      return { ...shown, repo, branch, state, ignoredFiles, removable: false, reason: 'It holds a submodule, and git cannot see from here what is inside, so it was kept.' }
-    }
-    return { ...shown, repo, branch, identity, state, ignoredFiles, removable: true, reason: null }
-  } catch (err) {
-    const said = err instanceof Error ? firstLine(err.message) : ''
-    return { ...shown, repo, branch, state: 'unknown', ignoredFiles: [], removable: false, reason: `Regatta could not check it${said ? ` (${said})` : ''}, so it was kept. Scan again to try once more.` }
-  }
+interface HistoryCheck extends FileFacts {
+  row: LeftoverWorktree
+  repo: string
+  identity: string
+  branch: string | null
+  tip: string
 }
 
-/**
- * Every unused worktree under worktreesDir. `kept` holds the reasons a move to trash just gave for
- * refusing a worktree, so a row that could not be moved shows why.
- */
+function checkFailed(row: LeftoverWorktree, err: unknown): void {
+  const said = err instanceof Error ? firstLine(err.message) : ''
+  row.reason ??= `Regatta could not check it${said ? ` (${said})` : ''}, so it was kept. Scan again to try once more.`
+}
+
+/** Rows start out kept and unknown. Only a completed history check can make one selectable. */
+async function describeLeftover(candidate: Candidate, unknownUse: boolean, deferred: boolean, lists: ScanLists, groups: Map<string, HistoryCheck[]>): Promise<LeftoverWorktree> {
+  const { path, real } = candidate
+  const size = deferred ? pendingMeasure() : await measure(path)
+  const row: LeftoverWorktree = {
+    path, bytes: size.bytes, changedAt: size.changedAt, sizeState: deferred ? 'measuring' : measuredState(size),
+    repo: null, branch: null, state: 'unknown', ignoredFiles: [], removable: false, reason: null
+  }
+  try {
+    // Read HEAD after the file checks, so a commit made during those checks is included.
+    // Still ask the repository on failure: it may know why the worktree cannot be checked.
+    const identity = worktreeIdentity(real)
+    const files = await worktreeFiles(real, false).catch((err: unknown) =>
+      err instanceof Error ? err : new Error(String(err)))
+    const { repo, problem, head } = await findRepository(real, lists)
+    row.repo = repo
+    row.reason = problem
+    if (!repo || !head) return row
+    row.branch = head.branch
+    if (unknownUse) row.reason ??= 'Regatta could not tell which worktrees are open, so it was kept.'
+    if (!identity || worktreeIdentity(real) !== identity) {
+      row.reason ??= 'Regatta cannot tell whether it is the worktree it made, so it was kept.'
+      return row
+    }
+    if (files instanceof Error) throw files
+    if (!files) {
+      row.reason ??= 'It holds a submodule, and git cannot see from here what is inside, so it was kept.'
+      return row
+    }
+    const unsaved = files.unsaved || (head.gitDir ? operationInGitDir(head.gitDir) : await operationInProgress(real)) !== null
+    const group = groups.get(repo) ?? []
+    group.push({ row, repo, identity, branch: row.branch, tip: head.tip, unsaved, ignoredFiles: files.ignoredFiles })
+    groups.set(repo, group)
+  } catch (err) {
+    checkFailed(row, err)
+  }
+  return row
+}
+
+function finishRow({ row, identity, unsaved, ignoredFiles }: HistoryCheck, unpublished: boolean): void {
+  row.state = combinedState(unsaved, unpublished, ignoredFiles.length > 0)
+  row.ignoredFiles = ignoredFiles
+  row.removable = row.reason === null
+  if (row.removable) row.identity = identity
+}
+
+/** A zero count even with every lane's branch excluded proves that all their commits exist
+ * elsewhere. Otherwise ask about each lane separately. A failed query never authorizes a move. */
+async function checkHistory(groups: Map<string, HistoryCheck[]>): Promise<void> {
+  const separate: HistoryCheck[] = []
+  await mapLimit([...groups], CHECKS_AT_ONCE, async ([repo, group]) => {
+    try {
+      const count = await countCommitsOnlyOnBranches(repo, group)
+      if (count > 0 && group.length > 1) {
+        for (const check of group) separate.push(check)
+      } else {
+        for (const check of group) finishRow(check, count > 0)
+      }
+    } catch (err) {
+      for (const { row } of group) checkFailed(row, err)
+    }
+  })
+  await mapLimit(separate, CHECKS_AT_ONCE, async (check) => {
+    try {
+      finishRow(check, (await countCommitsOnlyOnBranch(check.repo, check.branch ?? '', check.tip)) > 0)
+    } catch (err) {
+      checkFailed(check.row, err)
+    }
+  })
+}
+
+/** Every unused worktree, including any reason the move just gave for keeping it. */
 async function findLeftovers(deps: StorageDeps, kept: Map<string, string>, deferred: boolean): Promise<LeftoverWorktree[]> {
   const listing = await listFolders(deps)
   const unused = listing.found.filter((candidate) => listing.used === null || !usedBy(listing.used, candidate.real))
-  return mapLimit(unused, CHECKS_AT_ONCE, async (candidate) => {
-    const leftover = await describeLeftover(candidate, listing.used === null, deferred)
-    const note = kept.get(candidate.real)
-    return note ? { ...leftover, removable: false, reason: note } : leftover
+  const lists: ScanLists = new Map()
+  const groups = new Map<string, HistoryCheck[]>()
+  const rows = await mapLimit(unused, CHECKS_AT_ONCE, (candidate) =>
+    describeLeftover(candidate, listing.used === null, deferred, lists, groups))
+  await checkHistory(groups)
+  return rows.map((row, index) => {
+    const note = kept.get(unused[index]!.real)
+    return note ? { ...row, removable: false, reason: note } : row
   })
 }
 

@@ -367,7 +367,11 @@ export async function mergeHeadExists(cwd: string): Promise<boolean> {
  * Throws when git cannot say.
  */
 export async function operationInProgress(cwd: string): Promise<string | null> {
-  const dir = await gitDirOf(cwd)
+  return operationInGitDir(await gitDirOf(cwd))
+}
+
+/** The same markers when git already supplied the worktree's private directory. */
+export function operationInGitDir(dir: string): string | null {
   const markers: [string, string][] = [
     ['MERGE_HEAD', 'merge'],
     ['rebase-merge', 'rebase'],
@@ -868,18 +872,35 @@ async function otherRefContaining(root: string, ref: string, tip: string): Promi
 export async function countCommitsOnlyOnBranch(root: string, name: string, tip?: string): Promise<number> {
   const ref = `refs/heads/${name}`
   const start = tip ?? (await git(['rev-parse', '--verify', '--quiet', ref], root)).trim()
+  return countCommitsOnlyOnBranches(root, [{ branch: name, tip: start }])
+}
+
+/**
+ * Commits reachable from these tips but from no independent branch or tag outside this group.
+ * Zero proves that every lane in the group has another copy. A positive count alone says
+ * nothing about any particular lane: two of the lanes may cover one another.
+ */
+export async function countCommitsOnlyOnBranches(root: string, lanes: { branch: string | null; tip: string }[]): Promise<number> {
   // A symbolic ref is only another name (perhaps for this very branch), so its line stays empty.
   const { stdout, stderr } = await gitFull(['for-each-ref', '--format=%(if)%(symref)%(then)%(else)%(refname)%(end)', 'refs/heads', 'refs/remotes', 'refs/tags'], root)
   if (stderr.trim()) throw new Error(stderr.trim())
   const refs = stdout.split('\n').filter((line) => line.length > 0)
   // On a disk that folds capitals a checkout of Fix on branch fix works on the one ref listed as fix.
   const fold = (text: string): string => text.normalize('NFC').toLowerCase()
-  const own = refs.includes(ref) ? ref : refs.find((line) => fold(line) === fold(ref))
-  const negative = refs.filter((line) => line !== own)
-  const input = [start, ...negative.map((other) => `^${other}`)].join('\n') + '\n'
+  const names = new Set(refs)
+  const own = new Set<string>()
+  for (const { branch } of lanes) {
+    if (branch === null) continue
+    const ref = `refs/heads/${branch}`
+    const match = names.has(ref) ? ref : refs.find((line) => fold(line) === fold(ref))
+    if (match) own.add(match)
+  }
+  const negative = refs.filter((line) => !own.has(line))
+  const tips = new Set(lanes.map(({ tip }) => tip))
+  const input = [...tips, ...negative.map((other) => `^${other}`)].join('\n') + '\n'
   const out = await git(['rev-list', '--count', '--stdin'], root, { input })
   const count = Number(out.trim())
-  if (!Number.isSafeInteger(count) || count < 0) throw new Error('git rev-list gave no count')
+  if (!/^\d+$/.test(out.trim()) || !Number.isSafeInteger(count)) throw new Error('git rev-list gave no count')
   return count
 }
 

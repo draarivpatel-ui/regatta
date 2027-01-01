@@ -320,6 +320,129 @@ describe('scanStorage items', () => {
 })
 
 describe('scanStorage leftovers', () => {
+  it('reads each repository list once per scan and checks a new lock again before a move', async () => {
+    const repo = makeRepo()
+    const other = makeRepo()
+    const worktreesDir = temp('regatta-storage-list-')
+    const d = deps({ worktreesDir })
+    const one = addWorktree(repo, worktreesDir, 'proj', 'one')
+    const two = addWorktree(repo, worktreesDir, 'proj', 'two')
+    addWorktree(other, worktreesDir, 'other', 'three')
+    sh(['worktree', 'lock', '--reason', 'busy', two], repo)
+    const shim = logGit()
+    try {
+      const report = await scanStorage(d)
+      expect(rowOf(report, 'one').removable).toBe(true)
+      expect(rowOf(report, 'two').reason).toContain('busy')
+      expect(rowOf(report, 'three').removable).toBe(true)
+      expect(shim.calls().filter(([cmd, sub]) => cmd === 'worktree' && sub === 'list')).toHaveLength(2)
+    } finally {
+      shim.stop()
+    }
+    sh(['worktree', 'lock', '--reason', 'new lock', one], repo)
+    sh(['worktree', 'unlock', two], repo)
+    const after = await removeWorktrees(d, [one])
+    expect(after.moved).toEqual([])
+    expect(rowOf(after, 'one').reason).toContain('new lock')
+    expect(rowOf(after, 'two').removable).toBe(true)
+  }, 30000)
+
+  it('keeps every lane when their shared repository list fails and tries again on the next scan', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-list-error-')
+    const d = deps({ worktreesDir })
+    addWorktree(repo, worktreesDir, 'proj', 'one')
+    addWorktree(repo, worktreesDir, 'proj', 'two')
+    const shim = wrapGit('if [ "$sub" = worktree ] && [ "$sub2" = list ]; then exit 1; fi')
+    try {
+      expect((await scanStorage(d)).leftovers.map((row) => row.removable)).toEqual([false, false])
+    } finally {
+      shim.stop()
+    }
+    expect((await scanStorage(d)).leftovers.map((row) => row.removable)).toEqual([true, true])
+  }, 30000)
+
+  it('distinguishes a branch named (detached) from a detached HEAD and checks its own operation markers', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-detached-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'named', '(detached)')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], lane)
+    writeFileSync(join(sh(['rev-parse', '--git-dir'], lane).trim(), 'BISECT_LOG'), 'started')
+    sh(['worktree', 'add', '--detach', join(worktreesDir, 'detached'), 'HEAD'], repo)
+
+    const report = await scanStorage(deps({ worktreesDir }))
+    expect(rowOf(report, 'named')).toMatchObject({ branch: '(detached)', state: 'unsaved-unpublished' })
+    expect(rowOf(report, 'detached')).toMatchObject({ branch: null, state: 'merged' })
+  }, 30000)
+
+  it('checks shared history once but falls back for commits held only by the scanned branches', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-shared-history-')
+    const d = deps({ worktreesDir })
+    const first = addWorktree(repo, worktreesDir, 'proj', 'first')
+    const second = addWorktree(repo, worktreesDir, 'proj', 'second')
+    const third = addWorktree(repo, worktreesDir, 'proj', 'third')
+    const shim = logGit()
+    try {
+      expect((await scanStorage(d)).leftovers.map((row) => row.state)).toEqual(['merged', 'merged', 'merged'])
+      expect(shim.calls().filter(([cmd]) => cmd === 'rev-list')).toHaveLength(1)
+    } finally {
+      shim.stop()
+    }
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'shared by two'], first)
+    sh(['merge', '--ff-only', 'regatta/first'], second)
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], third)
+    sh(['symbolic-ref', 'refs/heads/alias', 'refs/heads/regatta/third'], repo)
+    const report = await scanStorage(d)
+    expect(rowOf(report, 'first').state).toBe('merged')
+    expect(rowOf(report, 'second').state).toBe('merged')
+    expect(rowOf(report, 'third').state).toBe('unpublished')
+  }, 30000)
+
+  it('keeps all affected lanes when the shared history check fails', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-history-error-')
+    addWorktree(repo, worktreesDir, 'proj', 'one')
+    addWorktree(repo, worktreesDir, 'proj', 'two')
+    const shim = wrapGit('if [ "$sub" = rev-list ]; then exit 1; fi')
+    try {
+      const rows = (await scanStorage(deps({ worktreesDir }))).leftovers
+      expect(rows).toHaveLength(2)
+      for (const row of rows) expect(row).toMatchObject({ state: 'unknown', removable: false })
+    } finally {
+      shim.stop()
+    }
+  }, 30000)
+
+  it('sees a commit made while git is listing files, before the shared history check', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-late-commit-')
+    addWorktree(repo, worktreesDir, 'proj', 'one')
+    addWorktree(repo, worktreesDir, 'proj', 'two')
+    const shim = wrapGit(`if [ "$sub" = status ] && [ "\${PWD##*/}" = one ]; then
+  '${REAL_GIT}' -c user.name=Test -c user.email=test@regatta.local commit --allow-empty -qm late || exit 1
+fi`)
+    try {
+      const report = await scanStorage(deps({ worktreesDir }))
+      expect(rowOf(report, 'one').state).toBe('unpublished')
+      expect(rowOf(report, 'two').state).toBe('merged')
+    } finally {
+      shim.stop()
+    }
+  }, 30000)
+
+  it('keeps the branch, commit and operation checks when a repository path contains a newline', async () => {
+    const root = makeRepo()
+    const repo = join(temp('regatta-storage-repo-parent-'), 'two\nlines')
+    renameSync(root, repo)
+    const worktreesDir = temp('regatta-storage-newline-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'newline')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], lane)
+    writeFileSync(join(sh(['rev-parse', '--git-dir'], lane).trim(), 'BISECT_LOG'), 'started')
+    const row = rowOf(await scanStorage(deps({ worktreesDir })), 'newline')
+    expect(row).toMatchObject({ repo: realpathSync(repo), branch: 'regatta/newline', state: 'unsaved-unpublished' })
+  }, 30000)
+
   it('lists an unused worktree as removable and leaves out one that is in use', async () => {
     const repo = makeRepo()
     const worktreesDir = temp('regatta-storage-left-wt-')
