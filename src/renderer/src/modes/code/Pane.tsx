@@ -122,7 +122,7 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
         {severalProjects ? (
           <span
             data-testid="pane-project"
-            className="hidden min-w-0 max-w-[11rem] truncate text-[11px] text-faint @[22rem]:ml-1 @[22rem]:inline"
+            className="min-w-0 max-w-[11rem] truncate text-[11px] text-faint @[22rem]:ml-1"
             title={session.project && session.project !== session.cwd ? `${session.project}\nRuns in ${session.cwd}` : session.cwd}
           >
             {projectName}

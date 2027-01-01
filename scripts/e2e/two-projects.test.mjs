@@ -476,7 +476,7 @@ export default async function twoProjects() {
       await win.waitForTimeout(400)
       const narrow = await settled(6)
       await t.shot('05-sign-in-menus-1280')
-      t.check('at 1280 px the narrow panes leave the project out of the header', narrow.every((head) => head.project === ''), told(narrow))
+      t.check('at 1280 px two projects named shop read differently', apart(narrow), told(narrow))
 
       const first = win.locator('[data-testid=pane]').first()
       t.check('the narrow pane has no sign-in button', !(await first.locator('[data-testid=pane-account]').isVisible()))
