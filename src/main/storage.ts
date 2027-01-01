@@ -25,7 +25,7 @@ export interface StorageDeps {
   inUse: () => string[]
 }
 
-/** Git never needs longer than this here; anything slower is a hang, not a slow disk. */
+/** Every Storage question outside history gets this long. History checks use the minute git-ops allows. */
 const GIT_TIMEOUT_MS = 15_000
 /** Names read from a folder in one go while it is measured. */
 const READ_AT_ONCE = 256
@@ -292,7 +292,7 @@ async function gitCommandParts(cwd: string): Promise<GitCommandParts> {
     // One of git's warnings is read below, so git must not translate it.
     LC_ALL: 'C'
   }
-  return { settings: await sandboxGitArgs(cwd, env), env }
+  return { settings: await sandboxGitArgs(cwd, env, false, GIT_TIMEOUT_MS), env }
 }
 
 /** Runs git with an argument list (never a shell string) in `cwd`, with replace refs, hooks and filters switched off. */
