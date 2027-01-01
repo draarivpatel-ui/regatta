@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { canonical } from './paths'
 import { SettingsStore } from './settings'
 
@@ -127,6 +127,101 @@ it('keeps one visible setup command for duplicate spellings of a project', () =>
   expect(settings.prefs().projectSetupCommands).toEqual({ [key]: 'linked command' })
   settings.setPrefs({ projectSetupCommands: {} })
   expect(settings.projectSetup(real)).toBe('')
+})
+
+describe('a setup command that 0.1.15 saved under a link', () => {
+  let file = ''
+  let a = ''
+  let b = ''
+  let link = ''
+  const saved = (): { prefs: { projectSetupCommands: Record<string, string> }; [key: string]: unknown } => JSON.parse(readFileSync(file, 'utf8'))
+  const retarget = (to: string): void => (rmSync(link), symlinkSync(to, link, 'dir'))
+  beforeEach(() => {
+    file = join(dir, 'regatta-settings.json')
+    for (const name of ['a', 'b']) mkdirSync(join(dir, name))
+    a = canonical(join(dir, 'a'))
+    b = canonical(join(dir, 'b'))
+    link = join(dir, 'current')
+    symlinkSync(a, link, 'dir')
+    writeFileSync(file, JSON.stringify({ workspaceRoot: link, recent: [link, b], prefs: { projectSetupCommands: { [link]: 'setup a' } } }))
+  })
+
+  it.each([false, true])('stays with its project when the link is pointed at another one (app opened again %s)', (again) => {
+    let settings = new SettingsStore(dir)
+    expect([settings.projectSetup(link), settings.projectSetup(a), settings.projectSetup(b)]).toEqual(['setup a', 'setup a', ''])
+    settings.setPrefs({ quietAfterSec: 22 })
+    retarget(b)
+    if (again) settings = new SettingsStore(dir)
+    expect([settings.projectSetup(link), settings.projectSetup(a), settings.projectSetup(b)]).toEqual(['', 'setup a', ''])
+    expect(settings.prefs().projectSetupCommands).toEqual({ [a]: 'setup a' })
+    // Nor does a change of another command move it.
+    settings.setPrefs({ projectSetupCommands: { ...settings.prefs().projectSetupCommands, [b]: 'setup b' } })
+    expect([settings.projectSetup(a), settings.projectSetup(b)]).toEqual(['setup a', 'setup b'])
+  })
+
+  it('stays with its project when a link to another one takes the place of the folder itself', () => {
+    const settings = new SettingsStore(dir)
+    renameSync(a, `${a}-old`)
+    symlinkSync(b, a, 'dir')
+    for (const one of [settings, new SettingsStore(dir)]) {
+      expect([one.projectSetup(a), one.projectSetup(b)]).toEqual(['', ''])
+      one.setPrefs({ projectSetupCommands: { ...one.prefs().projectSetupCommands } })
+      expect(one.projectSetup(b)).toBe('')
+    }
+  })
+
+  it('keeps a command for a folder that is not there until it is back, also through a link', () => {
+    const away = `${a}-away`
+    const plain = join(dir, 'plain')
+    writeFileSync(file, JSON.stringify({ workspaceRoot: b, recent: [b], prefs: { projectSetupCommands: { [link]: 'setup a', [plain]: 'setup plain' } } }))
+    renameSync(a, away)
+    const settings = new SettingsStore(dir)
+    settings.setPrefs({ quietAfterSec: 22 })
+    retarget(b)
+    expect(new SettingsStore(dir).projectSetup(b)).toBe('')
+    retarget(a)
+    renameSync(away, a)
+    mkdirSync(plain)
+    for (const one of [settings, new SettingsStore(dir)]) expect([one.projectSetup(link), one.projectSetup(plain)]).toEqual(['setup a', 'setup plain'])
+  })
+
+  it('leaves what 0.1.15 wrote in its place, so that it still finds it after somebody went back', () => {
+    const settings = new SettingsStore(dir)
+    settings.setPrefs({ quietAfterSec: 22 })
+    expect(saved()).toMatchObject({ workspaceRoot: link, recent: [link, b], prefs: { quietAfterSec: 22, projectSetupCommands: { [link]: 'setup a' } } })
+  })
+
+  it('writes the file once and not again when nothing changed', () => {
+    new SettingsStore(dir)
+    const before = readFileSync(file, 'utf8')
+    writeFileSync(file, before + '\n')
+    const settings = new SettingsStore(dir)
+    settings.prefs()
+    settings.projectSetup(b)
+    expect(readFileSync(file, 'utf8')).toBe(before + '\n')
+  })
+
+  it('takes a command that 0.1.15 wrote under the same link for the project the link leads to by then', () => {
+    new SettingsStore(dir)
+    retarget(b)
+    // 0.1.15 keeps what it does not know.
+    const then = saved()
+    then.prefs.projectSetupCommands[link] = 'setup b'
+    writeFileSync(file, JSON.stringify(then))
+    const settings = new SettingsStore(dir)
+    expect([settings.projectSetup(a), settings.projectSetup(b)]).toEqual(['', 'setup b'])
+  })
+
+  it('opens with a damaged note of those folders', () => {
+    for (const setupFolders of [7, null, 'x', [], { [link]: null }, { [link]: { folder: 5, command: 'setup a' } }]) {
+      writeFileSync(file, JSON.stringify({ ...saved(), setupFolders }))
+      const settings = new SettingsStore(dir)
+      expect(settings.projectSetup(a)).toBe('setup a')
+      expect(settings.setPrefs({ projectSetupCommands: {} }).projectSetupCommands).toEqual({})
+      writeFileSync(file, JSON.stringify({ ...saved(), prefs: { projectSetupCommands: { [link]: 'setup a' } } }))
+    }
+    expect(saved()).toMatchObject({ workspaceRoot: link })
+  })
 })
 
 it('treats two spellings of one folder as one recent project', () => {

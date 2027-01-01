@@ -1,18 +1,26 @@
 // Small JSON settings file in the app's user data folder.
 
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { isCustomAgentKind } from '../shared/agents'
 import type { CustomAgentConfig, CustomAgentDraft, Prefs, WorkspaceInfo } from '../shared/types'
 import { writeFileAtomic } from './atomic'
 import { canonical } from './paths'
+
+interface SetupFolder {
+  folder: string
+  /** 0.1.15 may write another one under the same spelling. That one is for the folder the spelling leads to then. */
+  command: string
+}
 
 interface StoredSettings {
   workspaceRoot: string | null
   recent: string[]
   prefs: Prefs
   customAgents: CustomAgentConfig[]
+  /** By the spelling used in `prefs.projectSetupCommands`: the real folder each command was written for. 0.1.15 keeps this and does not use it. */
+  setupFolders?: Record<string, SetupFolder>
 }
 
 export const DEFAULT_PREFS: Prefs = { notifications: true, quietAfterSec: 8, confirmClosePane: false, theme: 'harbor', accent: null, labs: { video: false, board: false, anywhere: false }, welcomeSeen: false }
@@ -75,21 +83,38 @@ function spellingScore(folder: string, key: string): number {
   return score
 }
 
+/** The real folder a setup command was typed for, or null while that folder is not there. A broken link still says which one it is. */
+function realFolder(path: string): string | null {
+  if (existsSync(path)) return canonical(path)
+  try {
+    for (let at = resolve(path); at !== dirname(at); at = dirname(at)) {
+      if (lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) return canonical(resolve(dirname(at), readlinkSync(at), relative(at, resolve(path))))
+    }
+  } catch {
+    // It cannot be looked at, so it counts as not there.
+  }
+  return null
+}
+
 /**
  * Setup commands keyed by the folder itself, not by one spelling of it. A direct path to the folder
  * wins over a link or another spelling of the same folder; anything left is kept in order. This is
- * what lets Settings show, replace and clear the same command main will run.
+ * what lets Settings show, replace and clear the same command main will run. `folderOf` says null for
+ * a folder that is not there.
  */
-function canonicalSetupCommands(commands: Record<string, string>): Record<string, string> {
+function bySetupFolder(commands: Record<string, string>, folderOf: (spelling: string, command: string) => string | null): { commands: Record<string, string>; folders: Record<string, SetupFolder> } {
   const entries = Object.entries(commands).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
   const best = new Map<string, { command: string; score: number }>()
-  for (const [folder, command] of entries) {
-    const key = canonical(folder)
-    const score = spellingScore(folder, key)
+  const folders: Record<string, SetupFolder> = {}
+  for (const [spelling, command] of entries) {
+    const folder = folderOf(spelling, command)
+    if (folder) folders[spelling] = { folder, command }
+    const key = folder ?? spelling
+    const score = spellingScore(spelling, key)
     const old = best.get(key)
     if (!old || score > old.score) best.set(key, { command, score })
   }
-  return Object.fromEntries([...best.entries()].map(([key, entry]) => [key, entry.command]))
+  return { commands: Object.fromEntries([...best.entries()].map(([key, entry]) => [key, entry.command])), folders }
 }
 
 export class SettingsStore {
@@ -112,6 +137,7 @@ export class SettingsStore {
     } catch {
       // A broken settings file falls back to defaults.
     }
+    this.setupCommands()
   }
 
   private save(next: StoredSettings): void {
@@ -152,13 +178,34 @@ export class SettingsStore {
   }
 
   prefs(): Prefs {
-    const commands = this.data.prefs.projectSetupCommands
-    return commands ? { ...this.data.prefs, projectSetupCommands: canonicalSetupCommands(commands) } : this.data.prefs
+    return this.data.prefs.projectSetupCommands ? { ...this.data.prefs, projectSetupCommands: this.setupCommands() } : this.data.prefs
+  }
+
+  /**
+   * The setup commands by their real folders. A spelling is looked up once and the folder written down: a link that is
+   * pointed at another project later does not take the command there. A folder that is not there is looked for again.
+   */
+  private setupCommands(): Record<string, string> {
+    const known = this.data.setupFolders ?? {}
+    const { commands, folders } = bySetupFolder(this.data.prefs.projectSetupCommands ?? {}, (spelling, command) => {
+      const was = known[spelling]
+      return was?.command === command && typeof was.folder === 'string' ? was.folder : realFolder(spelling)
+    })
+    if (JSON.stringify(folders) !== JSON.stringify(known)) {
+      const data = { ...this.data, setupFolders: folders }
+      try {
+        this.save(data)
+      } catch {
+        // A full disk: it holds for now, and the next start tries again.
+        this.data = data
+      }
+    }
+    return commands
   }
 
   /** The setup command typed for this project, found by the folder itself rather than its spelling. */
   projectSetup(project: string): string {
-    return canonicalSetupCommands(this.data.prefs.projectSetupCommands ?? {})[canonical(project)] ?? ''
+    return this.setupCommands()[canonical(project)] ?? ''
   }
 
   /** Remembers a folder chosen for a pane with the recent projects, without making it the open project. */
@@ -196,8 +243,21 @@ export class SettingsStore {
 
   setPrefs(patch: Partial<Prefs>): Prefs {
     const next = { ...patch }
-    if (next.projectSetupCommands) next.projectSetupCommands = canonicalSetupCommands(next.projectSetupCommands)
-    this.save({ ...this.data, prefs: { ...this.data.prefs, ...next } })
+    let { setupFolders } = this.data
+    if (next.projectSetupCommands) {
+      // The window names folders the way `prefs` did. One of those stays what it is, also when a link took its place.
+      // This also leaves only whole notes.
+      this.setupCommands()
+      const known = new Set(Object.values(this.data.setupFolders ?? {}).map((written) => written.folder))
+      const real = new Set<string>()
+      next.projectSetupCommands = bySetupFolder(next.projectSetupCommands, (spelling) => {
+        const folder = known.has(spelling) ? spelling : realFolder(spelling)
+        if (folder) real.add(folder)
+        return folder
+      }).commands
+      setupFolders = Object.fromEntries(Object.entries(next.projectSetupCommands).flatMap(([folder, command]) => (real.has(folder) ? [[folder, { folder, command }]] : [])))
+    }
+    this.save({ ...this.data, ...(setupFolders ? { setupFolders } : {}), prefs: { ...this.data.prefs, ...next } })
     return this.prefs()
   }
 
