@@ -62,6 +62,8 @@ interface PopoverProps {
   align?: 'start' | 'end'
   width?: number
   testId?: string
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }
 
 /**
@@ -69,8 +71,14 @@ interface PopoverProps {
  * pane cannot cut it off, and stays next to its button in the page, so Tab goes from one to the
  * other. Kept inside the window. Closes on outside click or Escape.
  */
-export function Popover({ button, children, align = 'start', width = 260, testId }: PopoverProps): React.JSX.Element {
-  const [open, setOpen] = useState(false)
+export function Popover({ button, children, align = 'start', width = 260, testId, open: controlledOpen, onOpenChange }: PopoverProps): React.JSX.Element {
+  const [innerOpen, setInnerOpen] = useState(false)
+  const open = controlledOpen ?? innerOpen
+  const setOpen = (next: boolean | ((now: boolean) => boolean)): void => {
+    const value = typeof next === 'function' ? next(open) : next
+    if (controlledOpen === undefined) setInnerOpen(value)
+    onOpenChange?.(value)
+  }
   const ref = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ top: 0, left: 0 })

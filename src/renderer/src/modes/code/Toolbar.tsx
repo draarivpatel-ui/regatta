@@ -327,15 +327,27 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
   )
 }
 
-export function NewPaneMenu({ compact = false, preferredProject }: { compact?: boolean; preferredProject?: string }): React.JSX.Element {
+export function NewPaneMenu({
+  compact = false,
+  preferredProject,
+  open,
+  onOpenChange
+}: {
+  compact?: boolean
+  preferredProject?: string
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+}): React.JSX.Element {
   return (
     <Popover
       align="end"
       width={290}
       testId="new-pane-menu"
+      open={open}
+      onOpenChange={onOpenChange}
       button={({ open, toggle }) =>
         compact ? (
-          <IconButton onClick={toggle} active={open} title="Add a pane" aria-label="Add a pane" data-testid="pane-new-button">
+          <IconButton onClick={toggle} active={open} title="Add a pane" aria-label="Add a pane" data-testid="pane-new-button" className="@max-[20rem]:hidden">
             <Plus size={14} />
           </IconButton>
         ) : (
