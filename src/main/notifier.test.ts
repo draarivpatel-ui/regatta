@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Notifier } from './notifier'
 import type { SessionInfo, SessionStatus } from '../shared/types'
 
@@ -252,5 +252,77 @@ describe('Notifier', () => {
     notifier.onStatus('s1', { state: 'starting', since: c.now(), reason: 'launched', source: 'process' }, { state: 'idle', since: c.now() - 1000, reason: 'turn finished', source: 'hook' })
 
     expect(factory).not.toHaveBeenCalled()
+  })
+})
+
+describe('a question soon after another notice of the same pane', () => {
+  const WORKING: SessionStatus = { state: 'working', since: 0, reason: 'answered', source: 'input' }
+  const ASKS: SessionStatus = { state: 'waiting', since: 0, reason: 'asks to write a file', source: 'output' }
+
+  function setup() {
+    vi.useFakeTimers({ now: 1_000_000 })
+    const session = makeSession()
+    const view = { focused: false, notifications: true }
+    const shown: string[] = []
+    const notifier = new Notifier(
+      { ...makeDeps(session), prefs: () => ({ notifications: view.notifications }), windowFocused: () => view.focused },
+      (o) => ({ show: () => shown.push(o.body), onclick: null })
+    )
+    let last: SessionStatus | null = null
+    const to = (status: SessionStatus): void => {
+      session.status = status
+      notifier.onStatus('s1', status, last)
+      last = status
+    }
+    // A first question, answered after 2 s, and the next one 1 s later.
+    to({ ...ASKS, reason: 'first' })
+    vi.advanceTimersByTime(2000)
+    to(WORKING)
+    vi.advanceTimersByTime(1000)
+    to(ASKS)
+    expect(shown).toEqual(['first'])
+    return { shown, to, view }
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('is told ten seconds after that notice, once', () => {
+    const { shown } = setup()
+    vi.advanceTimersByTime(6900)
+    expect(shown).toEqual(['first'])
+    vi.advanceTimersByTime(200)
+    expect(shown).toEqual(['first', 'asks to write a file'])
+    vi.advanceTimersByTime(60_000)
+    expect(shown).toHaveLength(2)
+  })
+
+  it('is not told when it was answered by then', () => {
+    const { shown, to } = setup()
+    vi.advanceTimersByTime(3000)
+    to(WORKING)
+    vi.advanceTimersByTime(60_000)
+    expect(shown).toEqual(['first'])
+  })
+
+  it.each(['focused', 'notifications'] as const)('is not told when the person sees it by then or wants no notices (%s)', (key) => {
+    const { shown, view } = setup()
+    view[key] = key === 'focused'
+    vi.advanceTimersByTime(60_000)
+    expect(shown).toEqual(['first'])
+  })
+
+  it('counts the ten seconds from the late notice on', () => {
+    const { shown, to } = setup()
+    vi.advanceTimersByTime(7000)
+    expect(shown).toHaveLength(2)
+    to(WORKING)
+    vi.advanceTimersByTime(1000)
+    to({ ...ASKS, reason: 'third' })
+    vi.advanceTimersByTime(8900)
+    expect(shown).toHaveLength(2)
+    vi.advanceTimersByTime(200)
+    expect(shown.at(-1)).toBe('third')
   })
 })

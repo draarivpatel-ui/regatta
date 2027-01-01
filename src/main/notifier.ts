@@ -30,6 +30,8 @@ export class Notifier {
   private lastNotify = new Map<string, LastNotify>()
   private workingSince = new Map<string, number>()
   private live = new Set<Notification>()
+  /** Notices that came too soon after the last one of their pane. */
+  private late = new Map<string, NodeJS.Timeout>()
   private readonly now: () => number
 
   constructor(
@@ -40,6 +42,10 @@ export class Notifier {
   }
 
   onStatus(id: string, status: SessionStatus, previous: SessionStatus | null): void {
+    if (status.state !== previous?.state) {
+      clearTimeout(this.late.get(id))
+      this.late.delete(id)
+    }
     if (!this.deps.prefs().notifications) return
 
     const session = this.deps.session(id)
@@ -96,12 +102,19 @@ export class Notifier {
 
     if (!shouldNotify || this.deps.windowFocused()) return
 
+    const show = (): void => {
+      this.lastNotify.set(id, { at: this.now(), state: status.state })
+      this.showNotification(title, body, () => this.deps.focusSession(id))
+    }
     const last = this.lastNotify.get(id)
-    const t = this.now()
-    if (last && t - last.at < RATE_LIMIT_MS) return
-
-    this.lastNotify.set(id, { at: t, state: status.state })
-    this.showNotification(title, body, () => this.deps.focusSession(id))
+    const wait = last ? last.at + RATE_LIMIT_MS - this.now() : 0
+    if (wait <= 0) return show()
+    // Too soon after the last one. It is told later, unless the pane went on or somebody is looking by then.
+    const later = setTimeout(() => {
+      this.late.delete(id)
+      if (this.deps.prefs().notifications && !this.deps.windowFocused() && this.deps.session(id)) show()
+    }, wait)
+    this.late.set(id, later)
   }
 
   private showNotification(title: string, body: string, onClick: () => void): void {
