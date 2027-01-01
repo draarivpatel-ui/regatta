@@ -831,7 +831,7 @@ describe('release return faults', () => {
     expect(b.kinds()).toEqual(['other-project'])
   })
 
-  it('still knows a worktree whose project moved and was repaired, also after its branch changed', async () => {
+  it('does not continue in a repaired worktree when no project was saved, also after its branch changed', async () => {
     initGit(work)
     const lane = join(dir, 'lane')
     addWorktree(work, lane, 'saved-branch')
@@ -842,7 +842,7 @@ describe('release return faults', () => {
     plant(pane({ cwd: lane, worktree: lane, branch: 'saved-branch' }))
     const a = app()
     await wait(10)
-    expect(a.kinds()).toEqual(['chat'])
+    expect(a.kinds()).toEqual(['other-project'])
   })
 
   it('reads a relative worktree link from the real path of the worktree', async () => {
@@ -857,7 +857,7 @@ describe('release return faults', () => {
     writeFileSync(join(lane, '.git'), 'gitdir: ../../project/.git/worktrees/lane\n')
     symlinkSync(join(real, 'parent'), join(dir, 'alias'))
     const linkedLane = join(dir, 'alias', 'lane')
-    plant(pane({ cwd: linkedLane, worktree: linkedLane }))
+    plant(pane({ cwd: linkedLane, worktree: linkedLane, project: join(real, 'project') }))
     const a = app()
     await wait(10)
     expect(a.kinds()).toEqual(['chat'])
@@ -871,7 +871,7 @@ describe('release return faults', () => {
     initGit(linked)
     const lane = join(dir, 'lane')
     addWorktree(linked, lane, 'saved-branch')
-    plant(pane({ cwd: lane, worktree: lane, branch: 'saved-branch' }))
+    plant(pane({ cwd: lane, worktree: lane, project: linked, branch: 'saved-branch' }))
     const a = app()
     await wait(10)
     expect(a.kinds()).toEqual(['chat'])
@@ -1021,11 +1021,27 @@ describe('round four returning pane repairs', () => {
     expect(spawned.filter((one) => one.args.includes(CHAT))).toEqual([])
   })
 
+  it('saves the current project for a new chat in a pane whose old project was unknown', async () => {
+    initGit(work)
+    const lane = join(dir, 'lane')
+    addWorktree(work, lane, 'regatta/lane')
+    plant(pane({ cwd: lane, worktree: lane, branch: 'regatta/lane' }))
+    const a = app()
+    expect(a.kinds()).toEqual(['other-project'])
+    await a.press()
+    const live = a.manager.list()[0]!.id
+    await a.manager.onHook(live, 'UserPromptSubmit', { session_id: CHAT, prompt: 'fixture' })
+    a.quit()
+    expect(saved()[0]!.project).toBe(work)
+    const b = app()
+    await until(() => expect(b.kinds()).toEqual(['chat']))
+  })
+
   it('does not label a restarted session with the branch checked out yesterday', async () => {
     initGit(work)
     const lane = join(dir, 'lane')
     addWorktree(work, lane, 'regatta/yesterday')
-    plant(pane({ cwd: lane, worktree: lane, branch: 'regatta/yesterday' }))
+    plant(pane({ cwd: lane, worktree: lane, project: work, branch: 'regatta/yesterday' }))
     const a = app()
     a.back.drawn()
     a.quit()

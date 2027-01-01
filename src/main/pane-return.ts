@@ -170,6 +170,8 @@ export class PaneReturn {
   private readonly missing = new Map<string, 'no-folder' | 'no-project' | 'unlooked'>()
   /** A chat whose folder is not certainly in the project it was saved with. */
   private readonly otherProject = new Set<string>()
+  /** The project a healthy worktree names now, used only for a new chat, never to trust an old one. */
+  private readonly worktreeProjects = new Map<string, string>()
   private readonly errors = new Map<string, string>()
   private readonly starting = new Set<string>()
 
@@ -285,8 +287,9 @@ export class PaneReturn {
       const account = kind === 'sign-in' || this.signInMissing(pane) ? null : pane.account
       const branch = pane.worktree ? await currentBranch(pane.worktree) : pane.branch
       if (!this.find(id)) return
-      const folder = pane.worktree ? { root: pane.project ?? pane.cwd, worktree: pane.worktree, branch, done: true, held: [] } : null
-      await this.deps.create({ agent: pane.agent, cwd: pane.cwd, cols, rows, account }, undefined, folder, { id, chat: kind === 'chat' ? pane.chat : null, choose: kind === 'unsure' || kind === 'unnamed', project: pane.project })
+      const project = pane.project ?? (kind === 'chat' ? undefined : this.worktreeProjects.get(id))
+      const folder = pane.worktree ? { root: project ?? pane.cwd, worktree: pane.worktree, branch, done: true, held: [] } : null
+      await this.deps.create({ agent: pane.agent, cwd: pane.cwd, cols, rows, account }, undefined, folder, { id, chat: kind === 'chat' ? pane.chat : null, choose: kind === 'unsure' || kind === 'unnamed', project })
     } catch (err) {
       this.errors.set(id, err instanceof Error ? err.message : String(err))
     } finally {
@@ -499,7 +502,7 @@ export class PaneReturn {
     if (this.signInMissing(pane)) return 'sign-in'
     if (!pane.chat && !pane.begun) return 'unused'
     if (!pane.chat) return pane.agent !== 'codex' ? 'new' : pane.unsure ? 'unsure' : 'unnamed'
-    if (pane.worktree && this.otherProject.has(id)) return 'other-project'
+    if (pane.worktree && (pane.project === undefined || this.otherProject.has(id))) return 'other-project'
     // Two panes in one chat would write over each other. A live pane keeps every chat it used, also while nobody knows which one it is in now.
     const slots = this.deps.list.list()
     const at = slots.findIndex((slot) => slot.id === id)
@@ -532,20 +535,21 @@ export class PaneReturn {
     })
     if (!link) {
       this.missing.set(id, link === false ? 'no-project' : 'unlooked')
+      this.worktreeProjects.delete(id)
       return
     }
     this.missing.delete(id)
     this.otherProject.delete(id)
-    if (pane.project === undefined && link.project !== null) this.deps.list.projectKnown(id, link.project)
+    if (link.project !== null) this.worktreeProjects.set(id, link.project)
+    else this.worktreeProjects.delete(id)
     if (!pane.chat) return
-    const project = pane.project ?? link.project
-    if (project === null) {
+    if (pane.project === undefined) {
       this.otherProject.add(id)
       return
     }
-    const same = await diskLooks.ask(project, async () => {
+    const same = await diskLooks.ask(pane.project, async () => {
       try {
-        return (await gitCommonFolder(project)) === link.common
+        return (await gitCommonFolder(pane.project!)) === link.common
       } catch {
         return false
       }

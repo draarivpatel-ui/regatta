@@ -373,12 +373,6 @@ export class PaneList {
     if (this.saving) void this.check(slot)
   }
 
-  /** A waiting pane from an older file gets the project its healthy worktree names, once. */
-  projectKnown(id: string, project: string): void {
-    const slot = this.find(id)
-    if (slot && slot.pane.project === undefined && isFolder(project)) this.patch(id, { project })
-  }
-
   /** The pane is gone for good. */
   closed(id: string): boolean {
     if (this.ended || !this.find(id)) return false
