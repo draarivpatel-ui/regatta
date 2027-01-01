@@ -1,14 +1,14 @@
 // What an agent says itself about its state.
 //
-// Codex and Qwen Code report it with OSC 7501 (https://www.superlogical.com/rex/docs/build/program-status):
+// Codex, Qwen Code and OpenCode report it with OSC 7501 (https://www.superlogical.com/rex/docs/build/program-status):
 //
 //   ESC ] 7501 ; state=blocked:kind=permission:app=codex ESC \
 //
 // It is only data from a program. Whatever can write to the pane's terminal can write the same bytes, so nothing here
 // decides alone: the tracker goes by it only where the screen does not say otherwise (see StatusTracker.onWord).
 //
-// Checked with Codex 0.180.0 (codex-rs/tui/src/terminal_program_status.rs) and Qwen Code 0.35.1
-// (packages/cli/src/ui/hooks/use-program-status.ts).
+// Checked with Codex 0.180.0 (codex-rs/tui/src/terminal_program_status.rs), Qwen Code 0.35.1
+// (packages/cli/src/ui/hooks/use-program-status.ts) and OpenCode 2.7.0.
 
 import type { AgentKind } from '../../shared/types'
 
@@ -16,7 +16,7 @@ import type { AgentKind } from '../../shared/types'
 export type Word = 'works' | 'asks' | 'rests' | 'silent'
 
 /** The name each agent reports under. Others are not listened to, also not when they say the same. */
-const APPS: Partial<Record<AgentKind, string>> = { codex: 'codex', qwen: 'qwen-code' }
+const APPS: Partial<Record<AgentKind, string>> = { codex: 'codex', qwen: 'qwen-code', opencode: 'opencode' }
 
 const STATES: Record<string, Word> = { working: 'works', blocked: 'asks', idle: 'rests', done: 'rests', error: 'rests', clear: 'silent' }
 

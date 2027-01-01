@@ -108,5 +108,55 @@ export const TURNS = {
       asks: '\x1b]7501;state=blocked:kind=permission:app=qwen-code:msg=UGVybWlzc2lvbiBuZWVkZWQ6IFNoZWxs\x1b\\\x1b]0;✳︎ Qwen - project\x07',
       rests: '\x1b]7501;state=idle:app=qwen-code\x1b\\\x1b]0;Qwen - project\x07'
     }
+  },
+  /** OpenCode 2.7.0. Its own record is the one without an id, each session has one too. */
+  opencode: {
+    works: ` ⠋ Short title                   +
+
+  ┃
+  ┃  T:sh cat log.txt
+  ┃
+
+     Running it.
+
+     + 1 command
+
+     Command f
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Test Model Mine
+  ╹${'▀'.repeat(96)}
+   ⬝⬝⬝⬝■■■■ esc interrupt                                               1.3K (1%)  ctrl+p commands`,
+    over: `   Short title                   +
+
+  ┃
+  ┃  T:sh cat log.txt
+  ┃
+
+     Running it.
+
+     + 1 command
+
+     Command finished.
+
+     Build · Test Model · 5.0s · 109.3 tok/s
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Test Model Mine
+  ╹${'▀'.repeat(96)}
+  /tmp/project  1.3K (1%)  ctrl+p commands`,
+    says: {
+      works:
+        '\x1b]7501;state=working:app=opencode:title=U2hvcnQgdGl0bGU=\x1b\\' +
+        '\x1b]7501;state=working:id=ses_d3129cd5dffeOnO92Tg5Zluezq:app=opencode:title=U2hvcnQgdGl0bGU=\x1b\\',
+      asks:
+        '\x1b]7501;state=blocked:kind=permission:app=opencode:title=U2hvcnQgdGl0bGU=:msg=UGVybWlzc2lvbiBuZWVkcyBpbnB1dA==\x1b\\' +
+        '\x1b]7501;state=blocked:id=ses_d3129cd5dffeOnO92Tg5Zluezq:kind=permission:app=opencode:title=U2hvcnQgdGl0bGU=:msg=UGVybWlzc2lvbiBuZWVkcyBpbnB1dA==\x1b\\',
+      rests: '\x1b]7501;state=clear:id=ses_d3129cd5dffeOnO92Tg5Zluezq\x1b\\\x1b]7501;state=idle:app=opencode\x1b\\'
+    }
   }
 } satisfies Record<string, Turn>
