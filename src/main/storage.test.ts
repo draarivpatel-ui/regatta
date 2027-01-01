@@ -822,18 +822,19 @@ describe('scanStorage worktree state', () => {
     expect(row.ignoredFiles.length).toBeGreaterThan(0)
   }, 30000)
 
-  it('does not treat node_modules as derived when a package in it is a git repository', async () => {
+  it('lets node_modules stay derived when a package repository in it is clean and covered', async () => {
     const repo = makeRepo('node_modules/\n')
     const worktreesDir = temp('regatta-storage-state-modules-clone-')
     for (const [name, pkg] of [['plain', 'left'], ['scoped', '@me/left']] as const) {
       const clone = join(addWorktree(repo, worktreesDir, 'proj', name), 'node_modules', pkg)
       mkdirSync(clone, { recursive: true })
       sh(['init', '-b', 'main'], clone)
-      sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], clone)
+      sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'covered copy'], clone)
+      sh(['update-ref', 'refs/remotes/origin/main', 'HEAD'], clone)
     }
 
     const report = await scanStorage(deps({ worktreesDir }))
-    for (const name of ['plain', 'scoped']) expect(rowOf(report, name)).toMatchObject({ state: 'ignored', ignoredFiles: ['node_modules'] })
+    for (const name of ['plain', 'scoped']) expect(rowOf(report, name)).toMatchObject({ state: 'merged', ignoredFiles: [] })
   }, 30000)
 
   it('keeps a lane when a repository hidden in node_modules holds work or cannot be checked', async () => {
@@ -876,7 +877,7 @@ describe('scanStorage worktree state', () => {
 
     const covered = makeLane('nested-covered', 'covered')
     sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'covered copy'], covered)
-    sh(['branch', 'copy'], covered)
+    sh(['update-ref', 'refs/remotes/origin/main', 'HEAD'], covered)
 
     const report = await scanStorage(deps({ worktreesDir }))
     for (const name of ['nested-unique', 'nested-scoped', 'nested-changed', 'nested-stash', 'nested-broken', 'nested-linked']) {
@@ -885,6 +886,10 @@ describe('scanStorage worktree state', () => {
       expect(row.removable).toBe(false)
       expect(row.reason).toContain('node_modules')
     }
+    expect(rowOf(report, 'nested-unique').reason).toContain('commits that exist nowhere else')
+    expect(rowOf(report, 'nested-changed').reason).toContain('changed files')
+    expect(rowOf(report, 'nested-stash').reason).toContain('has a stash')
+    expect(rowOf(report, 'nested-broken').reason).toContain('could not look inside')
     expect(rowOf(report, 'nested-covered')).toMatchObject({ state: 'merged', removable: true })
   }, 60000)
 

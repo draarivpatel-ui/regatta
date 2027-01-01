@@ -6,7 +6,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { lstat, opendir, type Dirent } from 'node:fs'
 import { lstat as lstatLater, readdir, readFile, readlink, realpath } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { EmptyTrashResult, TrashSelection, WorktreeSelection, LeftoverWorktree, LeftoverWorktreeState, LicenseNotice, StorageItem, StorageMeasurement, StorageReport } from '../shared/types'
 import { COULD_NOT_CHECK, TRASH_DIR_NAME, TRASH_LOCK_REASON, countCommitsOnlyOnBranch, countCommitsOnlyOnBranches, emptyTrash, inUseInside, listTrash, mapLimit, operationInGitDir, operationInProgress, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity } from './heats/git-ops'
 import { withRepoLock } from './heats/repo-lock'
@@ -282,10 +282,11 @@ interface GitResult {
 
 type GitCommandParts = { settings: string[]; env: NodeJS.ProcessEnv }
 
-async function gitCommandParts(cwd: string): Promise<GitCommandParts> {
+async function gitCommandParts(cwd: string, extraEnv: Record<string, string> = {}): Promise<GitCommandParts> {
   // No inherited GIT_WORK_TREE and friends: they would aim git at another folder than `cwd`.
   const env = {
     ...withoutRepoRouting({ ...process.env }),
+    ...extraEnv,
     GIT_NO_REPLACE_OBJECTS: '1',
     GIT_NO_LAZY_FETCH: '1',
     GIT_ALLOW_PROTOCOL: '',
@@ -296,10 +297,10 @@ async function gitCommandParts(cwd: string): Promise<GitCommandParts> {
 }
 
 /** Runs git with an argument list (never a shell string) in `cwd`, with replace refs, hooks and filters switched off. */
-async function runGit(args: string[], cwd: string, input: string | Buffer = '', timeout = GIT_TIMEOUT_MS): Promise<GitResult> {
+async function runGit(args: string[], cwd: string, input: string | Buffer = '', timeout = GIT_TIMEOUT_MS, extraEnv: Record<string, string> = {}): Promise<GitResult> {
   let parts: GitCommandParts
   try {
-    parts = await gitCommandParts(cwd)
+    parts = await gitCommandParts(cwd, extraEnv)
   } catch (err) {
     return { stdout: '', stderr: err instanceof Error ? err.message : String(err), failed: true, exitCode: null }
   }
@@ -716,78 +717,221 @@ async function hasTrackedFiles(real: string, path: string, deadline: number): Pr
   return found
 }
 
-/** True when a package in this node_modules folder is a git repository: a clone somebody works in, not an installed copy. */
-async function hasClonedPackage(modules: string, deadline: number): Promise<boolean> {
-  if (await pathExists(join(modules, '.git'))) return true
-  for (const name of await readdir(modules)) {
-    ignoredBudgetLeft(deadline)
-    const path = join(modules, name)
-    if (await pathExists(join(path, '.git'))) return true
-    if (name.startsWith('@') && (await isRealFolder(path)) && (await hasClonedPackage(path, deadline))) return true
+interface NestedScanItem {
+  path: string
+  kind: 'modules' | 'package'
+  /** True when this path or one of its parents is a link, so its real path is needed against loops. */
+  linked: boolean
+}
+
+/** Whether an entry can hold more entries, asking lstat only when the filesystem gave no type. */
+async function folderEntryBits(path: string, entry: Dirent): Promise<{ folder: boolean; linked: boolean } | null> {
+  let folder = entry.isDirectory()
+  let linked = entry.isSymbolicLink()
+  if (!folder && !linked && !entry.isFile()) {
+    try {
+      const stat = await lstatLater(path)
+      folder = stat.isDirectory()
+      linked = stat.isSymbolicLink()
+    } catch {
+      return null
+    }
   }
-  return false
+  return { folder, linked }
+}
+
+/** Directory entries, or null for a link that does not lead to a folder. Other errors mean the scan cannot answer. */
+async function directoryEntries(path: string): Promise<Dirent[] | null> {
+  try {
+    return await readdir(path, { withFileTypes: true })
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null
+    throw err
+  }
+}
+
+/**
+ * Git repositories at package roots inside a node_modules folder. The walk reads each package root once and
+ * follows only package-manager structure: scopes, pnpm's store and nested node_modules folders. It never reads a
+ * package's whole tree, so an ordinary install stays cheap, while links are keyed by their real path against loops.
+ */
+async function nestedRepositories(modules: string, deadline: number): Promise<string[]> {
+  const pending: NestedScanItem[] = [{ path: modules, kind: 'modules', linked: false }]
+  const seen = new Set<string>()
+  const repositories: string[] = []
+
+  let current: NestedScanItem[] = pending.splice(0)
+  while (current.length > 0) {
+    const following: NestedScanItem[] = []
+    await mapLimit(current, 4, async (item) => {
+      ignoredBudgetLeft(deadline)
+      const key = item.linked ? (await safeRealpath(item.path)) ?? item.path : item.path
+      const seenKey = `${item.kind}:${key}`
+      if (seen.has(seenKey)) return
+      seen.add(seenKey)
+      const entries = await directoryEntries(item.path)
+      if (entries === null) return
+      if (entries.some((entry) => entry.name === '.git')) repositories.push(item.path)
+
+      if (item.kind === 'package') {
+        const nested = entries.find((entry) => entry.name === 'node_modules')
+        if (nested) {
+          const nestedPath = join(item.path, 'node_modules')
+          const bits = await folderEntryBits(nestedPath, nested)
+          if (bits && (bits.folder || bits.linked)) following.push({ path: nestedPath, kind: 'modules', linked: item.linked || bits.linked })
+        }
+        return
+      }
+
+      for (const entry of entries) {
+        if (entry.name === '.git') continue
+        const path = join(item.path, entry.name)
+        const bits = await folderEntryBits(path, entry)
+        if (!bits || (!bits.folder && !bits.linked)) continue
+        const linked = item.linked || bits.linked
+        if (entry.name.startsWith('@') || entry.name === '.pnpm') {
+          const inside = await directoryEntries(path)
+          if (inside === null) continue
+          if (inside.some((child) => child.name === '.git')) repositories.push(path)
+          for (const child of inside) {
+            const childPath = join(path, child.name)
+            const childBits = await folderEntryBits(childPath, child)
+            if (!childBits || (!childBits.folder && !childBits.linked)) continue
+            following.push({ path: childPath, kind: 'package', linked: linked || childBits.linked })
+          }
+          continue
+        }
+        following.push({ path, kind: 'package', linked })
+      }
+    })
+    current = following
+  }
+  return repositories.sort()
+}
+
+/** True when git answered with only "this ref is not there", which is a fact, not a failure. */
+function missingGitRef(result: GitResult): boolean {
+  return result.failed && result.exitCode === 1 && result.stderr.trim().length === 0
+}
+
+/**
+ * Whether one repository hidden in node_modules holds work that would be lost with the lane.
+ * Null means git proved its head has a remote-tracking copy, with no changes and no stash.
+ */
+async function nestedRepositoryProblem(modules: string, candidate: string, repoPath: string, deadline: number): Promise<string | null> {
+  const inside = relative(modules, repoPath)
+  const shown = inside ? join(candidate, inside) : candidate
+  const cannot = `Regatta could not look inside a git repository inside node_modules at ${shown}, so it was kept.`
+  const problem = (what: string): string => `A git repository inside node_modules at ${shown} ${what}, so it was kept.`
+  try {
+    // Without a ceiling git would answer for the lane above a broken or emptied nested .git.
+    const ceiling = { GIT_CEILING_DIRECTORIES: dirname((await safeRealpath(repoPath)) ?? repoPath) }
+    const status = await runGit(
+      ['--no-optional-locks', '-c', 'submodule.recurse=false', 'status', '--porcelain=v1', '--untracked-files=normal', '-z'],
+      repoPath,
+      '',
+      ignoredBudgetLeft(deadline),
+      ceiling
+    )
+    if (status.failed) return cannot
+    if (statusShowsWork(status.stdout)) return problem('has changed files')
+
+    const stash = await runGit(['rev-parse', '--verify', '--quiet', 'refs/stash'], repoPath, '', ignoredBudgetLeft(deadline), ceiling)
+    if (!stash.failed && /^[0-9a-f]{40,64}$/.test(stash.stdout.trim())) return problem('has a stash')
+    if (stash.failed && !missingGitRef(stash)) return cannot
+
+    const tipOut = await runGit(['rev-parse', '--verify', '--quiet', 'HEAD'], repoPath, '', ignoredBudgetLeft(deadline), ceiling)
+    const tip = tipOut.failed ? '' : stripGitNewline(tipOut.stdout)
+    if (!tip) {
+      if (!missingGitRef(tipOut)) return cannot
+      return null
+    }
+    // Refs inside the nested repository go away with the lane, so they cannot prove that a copy survives.
+    // A remote-tracking ref is evidence of a copy outside it, the same evidence Storage accepts for a lane.
+    const uniqueOut = await runGit(['rev-list', '--count', tip, '--not', '--remotes'], repoPath, '', ignoredBudgetLeft(deadline), ceiling)
+    if (uniqueOut.failed || !/^\d+$/.test(uniqueOut.stdout.trim())) return cannot
+    return Number(uniqueOut.stdout.trim()) > 0 ? problem('has commits that exist nowhere else') : null
+  } catch {
+    return cannot
+  }
+}
+
+interface IgnoredWorkAnswer {
+  names: string[]
+  nestedProblem: string | null
 }
 
 /**
  * Ignored untracked files and folders that are someone's possible work, with up to two names kept for the row.
  * Entries are checked in large stdin batches, in git's order, and the scan ends as soon as two real ignored
  * names are known. check-ignore also decides whether a folder named node_modules itself is ignored; only then
- * can it be derived content, and only when it is a real folder, not a link, with nothing tracked in it. If the
+ * can it be derived content. A git repository hidden in a package is opened before that answer: its changes,
+ * stash or commits with no remote-tracking copy keep the lane, and so does a question git cannot answer. If the
  * short scan budget runs out first, the caller keeps the lane as unknown rather than risking a false "merged".
  */
-async function ignoredWorkFiles(real: string): Promise<string[]> {
+async function ignoredWorkFiles(real: string): Promise<IgnoredWorkAnswer> {
   const deadline = Date.now() + IGNORED_SCAN_BUDGET_MS
+  const empty: IgnoredWorkAnswer = { names: [], nestedProblem: null }
   const ignored = await runGit(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], real, '', ignoredBudgetLeft(deadline))
   if (ignored.failed) throw new Error(`git could not list ignored files${firstLine(ignored.stderr) ? ` (${firstLine(ignored.stderr)})` : ''}`)
   const entries = splitZ(ignored.stdout).map(withoutDirectorySlash).filter((path) => path.length > 0)
-  if (entries.length === 0) return []
+  if (entries.length === 0) return empty
 
-  type CandidateInfo = { derived: boolean | null }
+  type CandidateInspection = { derived: boolean; problem: string | null }
+  type CandidateInfo = { inspection: Promise<CandidateInspection> | null }
   const candidates = new Map<string, CandidateInfo>()
   const candidateFor = (path: string): string | null => {
     const candidate = nodeModulesCandidate(path)
-    if (candidate !== null && !candidates.has(candidate)) candidates.set(candidate, { derived: null })
+    if (candidate !== null && !candidates.has(candidate)) candidates.set(candidate, { inspection: null })
     return candidate
   }
 
-  const isDerived = async (candidate: string, ignoredPaths: Set<string>): Promise<boolean> => {
+  const inspectCandidate = async (candidate: string, itselfIgnored: boolean): Promise<CandidateInspection> => {
     const info = candidates.get(candidate)
-    if (!info) return false
-    if (info.derived !== null) return info.derived
-    info.derived = false
-    if (!ignoredPaths.has(candidate)) return false
-    if (!(await isRealFolder(join(real, candidate)))) return false
-    info.derived = !(await hasTrackedFiles(real, candidate, deadline)) && !(await hasClonedPackage(join(real, candidate), deadline))
-    return info.derived
+    if (!info) return { derived: false, problem: null }
+    info.inspection ??= (async (): Promise<CandidateInspection> => {
+      const modules = join(real, candidate)
+      const repositories = await nestedRepositories(modules, deadline)
+      for (const repoPath of repositories) {
+        const found = await nestedRepositoryProblem(modules, candidate, repoPath, deadline)
+        if (found !== null) return { derived: false, problem: found }
+      }
+      const tracked = await hasTrackedFiles(real, candidate, deadline)
+      const realFolder = await isRealFolder(modules)
+      const rootRepository = repositories.includes(modules)
+      return { derived: itselfIgnored && realFolder && !tracked && !rootRepository, problem: null }
+    })()
+    return info.inspection
   }
 
   const names: string[] = []
+  let nestedProblem: string | null = null
   for (let at = 0; at < entries.length && names.length < IGNORED_NAMES_AT_MOST; at += IGNORED_CHECK_BATCH) {
     ignoredBudgetLeft(deadline)
     const chunk = entries.slice(at, at + IGNORED_CHECK_BATCH)
     const chunkCandidates = [...new Set(chunk.map(candidateFor).filter((path): path is string => path !== null))]
     const toAsk = new Set<string>()
-    for (const path of chunk) {
-      const candidate = nodeModulesCandidate(path)
-      const info = candidate === null ? undefined : candidates.get(candidate)
-      if (info?.derived !== true) toAsk.add(path)
-    }
-    for (const candidate of chunkCandidates) {
-      if (candidates.get(candidate)?.derived === null) toAsk.add(candidate)
-    }
+    for (const path of chunk) toAsk.add(path)
+    for (const candidate of chunkCandidates) toAsk.add(candidate)
     const ignoredPaths = toAsk.size === 0 ? new Set<string>() : await reallyIgnoredSet(real, [...toAsk], deadline)
     for (let index = 0; index < chunk.length; index++) {
       if ((index & 127) === 0) ignoredBudgetLeft(deadline)
       const path = chunk[index]!
       const candidate = nodeModulesCandidate(path)
-      if (candidate !== null && (await isDerived(candidate, ignoredPaths))) continue
+      if (candidate !== null) {
+        const inspection = await inspectCandidate(candidate, ignoredPaths.has(candidate))
+        nestedProblem ??= inspection.problem
+        if (nestedProblem !== null) return { names, nestedProblem }
+        if (inspection.derived) continue
+      }
       if (!ignoredPaths.has(path)) continue
       names.push(path)
       if (names.length === IGNORED_NAMES_AT_MOST) break
     }
   }
   ignoredBudgetLeft(deadline)
-  return names
+  return { names, nestedProblem }
 }
 
 function combinedState(unsaved: boolean, unpublished: boolean, ignored: boolean): LeftoverWorktreeState {
@@ -804,6 +948,7 @@ function combinedState(unsaved: boolean, unpublished: boolean, ignored: boolean)
 interface FileFacts {
   unsaved: boolean
   ignoredFiles: string[]
+  nestedProblem: string | null
 }
 
 /** Null for a checked-out submodule. The list checks operation markers once it has the private git directory. */
@@ -817,8 +962,8 @@ async function worktreeFiles(real: string, checkOperation: boolean): Promise<Fil
   const unsaved = statusShowsWork(status.stdout) ||
     (checkOperation && (await operationInProgress(real)) !== null) ||
     (await unwatchedFileChanged(real, notes.unwatched))
-  const ignoredFiles = await ignoredWorkFiles(real)
-  return { unsaved, ignoredFiles }
+  const ignored = await ignoredWorkFiles(real)
+  return { unsaved, ignoredFiles: ignored.names, nestedProblem: ignored.nestedProblem }
 }
 
 async function currentTip(real: string): Promise<string> {
@@ -831,7 +976,7 @@ async function currentTip(real: string): Promise<string> {
 /** Before a move, repeat all checks for this lane alone, without using any part of a scan. */
 async function leftoverState(real: string, repo: string, branch: string | null): Promise<WorktreeStateAnswer> {
   const files = await worktreeFiles(real, true)
-  if (!files) return { state: 'unknown', ignoredFiles: [] }
+  if (!files || files.nestedProblem !== null) return { state: 'unknown', ignoredFiles: [] }
   const unpublished = (await countCommitsOnlyOnBranch(repo, branch ?? '', await currentTip(real))) > 0
   return { state: combinedState(files.unsaved, unpublished, files.ignoredFiles.length > 0), ignoredFiles: files.ignoredFiles }
 }
@@ -945,7 +1090,9 @@ function sentence(text: string): string {
   return /[.!?]$/.test(first) ? first : `${first}.`
 }
 
-interface HistoryCheck extends FileFacts {
+interface HistoryCheck {
+  unsaved: boolean
+  ignoredFiles: string[]
   row: LeftoverWorktree
   repo: string
   identity: string
@@ -985,6 +1132,10 @@ async function describeLeftover(candidate: Candidate, unknownUse: boolean, defer
     if (files instanceof Error) throw files
     if (!files) {
       row.reason ??= 'It holds a submodule, and git cannot see from here what is inside, so it was kept.'
+      return row
+    }
+    if (files.nestedProblem !== null) {
+      row.reason ??= files.nestedProblem
       return row
     }
     const unsaved = files.unsaved || (head.gitDir ? operationInGitDir(head.gitDir) : await operationInProgress(real)) !== null
