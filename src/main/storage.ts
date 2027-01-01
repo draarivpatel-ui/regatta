@@ -1067,7 +1067,7 @@ function hasUnshownWork(shown: LeftoverWorktreeState, now: LeftoverWorktreeState
   return now !== 'merged' && now.split('-').some((fact) => !shown.split('-').includes(fact))
 }
 
-async function report(deps: StorageDeps, kept: Map<string, string>, emptyErrors: ReadonlyMap<string, string> | undefined, options: StorageScanOptions, closedBefore: number): Promise<StorageReport> {
+async function report(deps: StorageDeps, kept: Map<string, string>, emptyErrors: ReadonlyMap<string, string> | undefined, options: StorageScanOptions, closedBefore: () => number): Promise<StorageReport> {
   const deferred = options.background === true
   const itemsThere: string[] = []
   for (const def of ITEM_DEFS) if (await pathExists(def.at(deps))) itemsThere.push(def.at(deps))
@@ -1079,7 +1079,7 @@ async function report(deps: StorageDeps, kept: Map<string, string>, emptyErrors:
   const scanId = ++scanSequence
   const next = { scanId, items, leftovers, trash, scannedAt: Date.now() }
   listedStates = Object.fromEntries(leftovers.map(({ path, state, repo, identity }) => [path, { state, repo, identity }]))
-  if (deferred && closedBefore === timesClosed) {
+  if (deferred && closedBefore() === timesClosed) {
     const lanes = leftovers.map((leftover) => leftover.path)
     startMeasurements(scanId, [...lanes, ...items.map((item) => item.path)], new Set([...lanes, ...itemsThere]), options.onMeasured)
   }
@@ -1152,7 +1152,7 @@ async function pumpScanQueue(): Promise<void> {
           onMeasured: (measurement) => {
             for (const callback of job.callbacks) callback(measurement)
           }
-        }, job.closedBefore)
+        }, () => job.closedBefore)
         job.resolve(reportOut)
       } catch (err) {
         job.reject(err)
