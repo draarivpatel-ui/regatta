@@ -8,7 +8,7 @@ import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AGENTS } from '../../shared/agents'
+import { agentDefinition } from '../../shared/agents'
 import type { CheckSpec } from '../../shared/heats'
 import type { NightTask, NightTaskRun } from '../../shared/nightwatch'
 import type { AgentKind } from '../../shared/types'
@@ -232,7 +232,7 @@ function makeHarness(options: { layout?: Layout; behave?: Behave; prepare?: (roo
     dataDir,
     root: () => root,
     env: () => ENV,
-    agents: () => (['claude', 'codex'] as AgentKind[]).map((kind) => ({ ...AGENTS[kind], installed: true, path: `/usr/bin/${AGENTS[kind].command}`, version: '1.0' })),
+    agents: () => (['claude', 'codex'] as AgentKind[]).map((kind) => ({ ...agentDefinition(kind), installed: true, path: `/usr/bin/${agentDefinition(kind).command}`, version: '1.0' })),
     run: (opts) => fakeAgent(behave, seen, opts),
     emit: () => undefined,
     keepAwake: () => undefined,
@@ -1343,11 +1343,11 @@ describe('a commit made on a detached head in a run\'s folder', () => {
 
     await harness.engine.discard(run.id)
     // A stash is popped or dropped one day, so it holds nothing: a keep commit does. Emptying the trash
-    // removes the folder; the branch stays, because the run was discarded, not merged, so its tested
-    // commit is on no other branch or tag.
+    // removes the folder, and the branch goes too: it still pointed at the recorded commit, so its
+    // work is parked and the branch is deleted.
     expect(existsSync(folder)).toBe(false)
     expect((await emptyTrash(harness.worktrees)).outcomes.filter((o) => o.status === 'deleted')).toHaveLength(1)
-    expect(branches(harness.repo)).toEqual([run.branch])
+    expect(branches(harness.repo)).toEqual([])
     expect(harness.engine.busyPaths()).toEqual([])
 
     sh([...IDENTITY, 'stash', 'pop'], harness.repo)

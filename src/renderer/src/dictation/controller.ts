@@ -1,6 +1,6 @@
 // Starts and stops dictation from the shortcut, the toolbar button and the menu.
 
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import { DICTATION_MAX_MS } from '@shared/dictation'
 import { useSessions } from '../store/sessions'
 import { useUi } from '../store/ui'
@@ -257,7 +257,7 @@ function deliver(text: string): void {
     ui.set({ phase: 'added', message: 'Added to your message', keptText: null, level: 0 })
   } else if (session && !useUi.getState().closeConfirm && session.exitCode === null && session.status.state !== 'failed' && session.status.state !== 'done') {
     bridge.send('session:write', session.id, text.replace(/\n/g, ' '))
-    ui.set({ phase: 'added', message: `Added to ${AGENTS[session.agent].name}`, keptText: null, level: 0 })
+    ui.set({ phase: 'added', message: `Added to ${agentDefinition(session.agent).name}`, keptText: null, level: 0 })
   } else {
     ui.set({ phase: 'added', message: 'Here is what you said', keptText: text, level: 0 })
   }

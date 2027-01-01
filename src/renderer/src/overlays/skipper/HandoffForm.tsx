@@ -1,7 +1,7 @@
 // Lead and backup use the same checks and dependency-copy setup as races.
 import { useEffect, useState } from 'react'
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import { HANDOFF_RANKING, suggestOrder } from '@shared/heats'
 import type { CheckSpec, HandoffHistory, HandoffPreference } from '@shared/heats'
 import type { AgentKind } from '@shared/types'
@@ -109,7 +109,7 @@ export function HandoffForm(): React.JSX.Element {
             <label key={kind} className="flex items-center gap-2 text-[12px]">
               <input type="checkbox" data-testid="handoff-agent" data-agent={kind} checked={picked.includes(kind)} onChange={() => {
                 setPicked((prev) => prev.includes(kind) ? prev.filter((agent) => agent !== kind) : [...prev, kind]); setCustomOrder(null)
-              }} className="accent-accent" />{AGENTS[kind].name}
+              }} className="accent-accent" />{agentDefinition(kind).name}
             </label>
           ))}</div>}
         </fieldset>
@@ -117,11 +117,11 @@ export function HandoffForm(): React.JSX.Element {
           <p className="mt-1 text-[11.5px] text-muted">Preference rules and completed hand-offs in this project guide the order. Move agents to choose your lead.</p>
           <ol data-testid="handoff-order" className="mt-2 divide-y divide-line rounded-lg border border-line bg-panel">
             {order.map((kind, index) => <li key={`${kind}-${index}`} data-testid="handoff-order-item" data-agent={kind} className="flex items-center gap-2 px-3 py-2 text-[12px]">
-              <span className="w-4 text-faint">{index + 1}</span><AgentBadge kind={kind} size={18} /><span className="flex-1">{AGENTS[kind].name}</span>
+              <span className="w-4 text-faint">{index + 1}</span><AgentBadge kind={kind} size={18} /><span className="flex-1">{agentDefinition(kind).name}</span>
               <span className="text-[11px] text-faint">{index === 0 ? 'Lead' : index < attempts ? 'Backup' : 'Not scheduled'}</span>
-              <button type="button" data-testid="handoff-order-up" disabled={index === 0} onClick={() => move(index, -1)} aria-label={`Move ${AGENTS[kind].name} up`} className="rounded p-1 text-muted hover:bg-hover disabled:opacity-30"><ArrowUp size={13} /></button>
-              <button type="button" data-testid="handoff-order-down" disabled={index === order.length - 1} onClick={() => move(index, 1)} aria-label={`Move ${AGENTS[kind].name} down`} className="rounded p-1 text-muted hover:bg-hover disabled:opacity-30"><ArrowDown size={13} /></button>
-              <button type="button" data-testid="handoff-agent-plus" data-agent={kind} disabled={order.length >= 4} onClick={() => { setCustomOrder([...order, kind]); setAttempts(Math.min(4, Math.max(attempts, order.length + 1))) }} aria-label={`Add another ${AGENTS[kind].name} attempt`} className="rounded p-1 text-muted hover:bg-hover disabled:opacity-30">+1</button>
+              <button type="button" data-testid="handoff-order-up" disabled={index === 0} onClick={() => move(index, -1)} aria-label={`Move ${agentDefinition(kind).name} up`} className="rounded p-1 text-muted hover:bg-hover disabled:opacity-30"><ArrowUp size={13} /></button>
+              <button type="button" data-testid="handoff-order-down" disabled={index === order.length - 1} onClick={() => move(index, 1)} aria-label={`Move ${agentDefinition(kind).name} down`} className="rounded p-1 text-muted hover:bg-hover disabled:opacity-30"><ArrowDown size={13} /></button>
+              <button type="button" data-testid="handoff-agent-plus" data-agent={kind} disabled={order.length >= 4} onClick={() => { setCustomOrder([...order, kind]); setAttempts(Math.min(4, Math.max(attempts, order.length + 1))) }} aria-label={`Add another ${agentDefinition(kind).name} attempt`} className="rounded p-1 text-muted hover:bg-hover disabled:opacity-30">+1</button>
             </li>)}
           </ol>
           {chosen.length === 0 && <p className="mt-2 text-[12px] text-muted">Pick an installed agent to lead.</p>}

@@ -1,5 +1,6 @@
 // Looking for installed agents again. The welcome and Settings share it, so one search runs at a time and both show it.
 
+import { registerAgentDefinitions } from '@shared/agents'
 import { create } from 'zustand'
 import { bridge } from '../lib/bridge'
 import { cleanError } from '../lib/format'
@@ -25,6 +26,7 @@ export const useAgentSearch = create<AgentSearchStore>((set, get) => ({
     set({ running: true, problem: null, found: '' })
     try {
       const { agents, problem } = await bridge.invoke('agents:rescan')
+      registerAgentDefinitions(agents)
       const missing = new Set(useSessions.getState().agents.filter((a) => !a.installed).map((a) => a.kind))
       const found = agents.filter((a) => a.installed && missing.has(a.kind)).map((a) => a.name)
       useSessions.setState({ agents })

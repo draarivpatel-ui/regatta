@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import type { CheckSpec } from '@shared/heats'
 import type { AgentKind } from '@shared/types'
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import { bridge } from '../../lib/bridge'
 import { cleanError } from '../../lib/format'
 import { useSessions } from '../../store/sessions'
@@ -149,11 +149,11 @@ function RaceForm(): React.JSX.Element {
                   data-agent={a.kind}
                   checked={on}
                   onChange={() => toggleAgent(a.kind)}
-                  aria-label={AGENTS[a.kind]?.name ?? a.kind}
+                  aria-label={agentDefinition(a.kind).name ?? a.kind}
                   className="h-3.5 w-3.5 shrink-0 accent-accent"
                 />
                 <AgentBadge kind={a.kind} size={18} />
-                <span className="min-w-0 flex-1 truncate text-[12.5px]">{AGENTS[a.kind]?.name ?? a.name}</span>
+                <span className="min-w-0 flex-1 truncate text-[12.5px]">{agentDefinition(a.kind).name ?? a.name}</span>
                 {count > 1 && <span className="text-[11.5px] text-muted">x{count}</span>}
                 <button
                   type="button"
@@ -161,8 +161,8 @@ function RaceForm(): React.JSX.Element {
                   data-agent={a.kind}
                   onClick={() => addAgain(a.kind)}
                   disabled={picked.length >= 4}
-                  title={`Add another ${AGENTS[a.kind]?.name ?? a.kind} lane`}
-                  aria-label={`Add another ${AGENTS[a.kind]?.name ?? a.kind} lane`}
+                  title={`Add another ${agentDefinition(a.kind).name ?? a.kind} lane`}
+                  aria-label={`Add another ${agentDefinition(a.kind).name ?? a.kind} lane`}
                   className="flex h-6 min-w-[28px] items-center justify-center rounded-md border border-line bg-raised px-1.5 text-[12px] text-muted transition-colors duration-150 hover:border-line-strong hover:text-fg disabled:opacity-40"
                 >
                   +1

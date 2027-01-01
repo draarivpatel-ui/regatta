@@ -1211,18 +1211,18 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
     expect(sh(['rev-list', 'refs/regatta/discarded/unrepaired-lost-rel'], repo)).toContain(relCommit)
   })
 
-  it('shows all Git warnings that kept a branch when checking other branches and tags', async () => {
+  it('deletes the branch at its recorded commit despite broken ref copies, because its commits are parked either way', async () => {
     const { repo, worktreesDir, branch, record } = await makeLane('warning')
     const tip = sh(['rev-parse', 'HEAD'], repo).trim()
+    record.expectedBranchTip = tip
     expect((await trashOwnedWorktree(record)).status).toBe('trashed')
-    // A sync tool left copies of the main ref with invalid names.
+    // A sync tool left copies of the main ref with invalid names. They no longer keep the branch:
+    // everything it could be the last holder of is parked under refs/regatta/discarded before the delete.
     writeFileSync(join(repo, '.git', 'refs', 'heads', 'main 2'), tip + '\n')
     writeFileSync(join(repo, '.git', 'refs', 'heads', 'main 3'), tip + '\n')
     const { outcomes } = await emptyTrash(worktreesDir)
-    expect(outcomes).toMatchObject([{ status: 'deleted', branch, branchDeleted: false }])
-    expect(sh(['rev-parse', 'refs/heads/' + branch], repo).trim()).toBe(tip)
-    expect(outcomes[0]!.reason).toContain('main 2')
-    expect(outcomes[0]!.reason).toContain('main 3')
+    expect(outcomes).toMatchObject([{ status: 'deleted', branch, branchDeleted: true }])
+    expect(sh(['branch', '--list', branch], repo).trim()).toBe('')
   })
 
   it('explains a changed recorded tip without guessing who made the commit', async () => {
@@ -1235,7 +1235,7 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
     expect(outcomes[0]!.reason).toContain('no longer points to the recorded commit')
   })
 
-  it('keeps the branch at its recorded commit when no other branch or tag holds that commit', async () => {
+  it('deletes the branch at its recorded commit even when no other branch or tag holds that commit, and says how much only it held', async () => {
     const { repo, worktreesDir, path, branch, record } = await makeLane('recorded-private')
     // The agent's own commit in the lane, recorded as the tip Regatta knows: no other ref holds it.
     writeFileSync(join(path, 'work.txt'), 'lane work\n')
@@ -1250,12 +1250,89 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
     const { outcomes } = await emptyTrash(worktreesDir)
     expect(outcomes).toHaveLength(1)
     expect(outcomes[0]!.status).toBe('deleted')
-    expect(outcomes[0]!.branchDeleted).toBe(false)
-    expect(outcomes[0]!.reason).toContain('no other branch or tag contains its latest commit')
-    // The folder and its git folder are gone; the branch stays at the recorded commit, and the keep
-    // ref holds the work, so nothing is lost either way.
-    expect(sh(['rev-parse', `refs/heads/${branch}`], repo).trim()).toBe(tip)
+    expect(outcomes[0]!.branchDeleted).toBe(true)
+    expect(outcomes[0]!.branchUniqueCommits).toBe(1)
+    // Folder, git folder and branch are gone; the keep ref holds the work, so nothing is lost.
+    expect(sh(['branch', '--list', branch], repo).trim()).toBe('')
     expect(sh(['rev-list', moved.keepRef!], repo)).toContain(tip)
+  })
+
+  it('keeps a branch at its recorded commit when a copy of it was pushed to a remote', async () => {
+    const { repo, worktreesDir, path, branch, record } = await makeLane('recorded-pushed')
+    writeFileSync(join(path, 'work.txt'), 'lane work\n')
+    sh(['add', 'work.txt'], path)
+    sh([...IDENTITY, 'commit', '-q', '-m', 'lane work'], path)
+    const tip = sh(['rev-parse', 'HEAD'], path).trim()
+    record.expectedBranchTip = tip
+    const moved = await trashOwnedWorktree(record)
+    expect(moved.status).toBe('trashed')
+    // The person pushed the lane's branch: a copy of it sits under the remote's refs.
+    sh(['remote', 'add', 'origin', join(repo, '..', 'nowhere.git')], repo)
+    sh(['update-ref', `refs/remotes/origin/${branch}`, tip], repo)
+
+    const { outcomes } = await emptyTrash(worktreesDir)
+    expect(outcomes).toHaveLength(1)
+    expect(outcomes[0]!.status).toBe('deleted')
+    expect(outcomes[0]!.branchDeleted).toBe(false)
+    expect(outcomes[0]!.reason).toContain('pushed')
+    expect(sh(['rev-parse', `refs/heads/${branch}`], repo).trim()).toBe(tip)
+  })
+
+  it.each(['rebase', 'bisect', 'bare HEAD', 'other capitals', 'renamed to other capitals'] as const)('keeps a branch at its recorded commit that a person uses: %s', async (use) => {
+    const { repo, worktreesDir, path, branch, record } = await makeLane('recorded-used')
+    writeFileSync(join(path, 'work.txt'), 'lane work\n')
+    sh(['add', 'work.txt'], path)
+    sh([...IDENTITY, 'commit', '-q', '-m', 'lane work'], path)
+    const tip = sh(['rev-parse', 'HEAD'], path).trim()
+    record.expectedBranchTip = tip
+    expect((await trashOwnedWorktree(record)).status).toBe('trashed')
+    const other = branch.replace('used', 'USED')
+    const mine = join(temp('regatta-trash-mine-'), 'mine')
+    const folds = existsSync(join(repo, '.GIT'))
+    if (use === 'bare HEAD') {
+      sh(['checkout', '-q', '--detach'], repo)
+      sh(['config', 'core.bare', 'true'], repo)
+      sh(['symbolic-ref', 'HEAD', `refs/heads/${branch}`], repo)
+    } else if (use === 'renamed to other capitals') {
+      if (!folds) return
+      sh(['branch', '-M', branch, other], repo)
+    } else if (use === 'other capitals') {
+      if (!folds) return
+      sh(['worktree', 'add', '-q', '-f', mine, other], repo)
+    } else {
+      sh(['worktree', 'add', '-q', '--detach', mine, 'main'], repo)
+      sh(['checkout', '-q', '--ignore-other-worktrees', branch], mine)
+      if (use === 'bisect') {
+        sh(['bisect', 'start', branch, 'main'], mine)
+        sh(['checkout', '-q', '--detach'], mine)
+      } else {
+        // The rebase stops at a command that fails, as it does at a conflict.
+        expect(() => sh([...IDENTITY, 'rebase', '-q', '--force-rebase', '--exec', 'false', 'main'], mine)).toThrow()
+      }
+    }
+
+    const { outcomes } = await emptyTrash(worktreesDir)
+    expect(outcomes[0]).toMatchObject({ status: 'deleted', branchDeleted: false })
+    expect(sh(['rev-parse', `refs/heads/${use === 'renamed to other capitals' ? other : branch}`], repo).trim()).toBe(tip)
+  })
+
+  it('keeps a branch at its recorded commit when its upstream is set', async () => {
+    const { repo, worktreesDir, path, branch, record } = await makeLane('recorded-upstream')
+    writeFileSync(join(path, 'work.txt'), 'lane work\n')
+    sh(['add', 'work.txt'], path)
+    sh([...IDENTITY, 'commit', '-q', '-m', 'lane work'], path)
+    const tip = sh(['rev-parse', 'HEAD'], path).trim()
+    record.expectedBranchTip = tip
+    const moved = await trashOwnedWorktree(record)
+    expect(moved.status).toBe('trashed')
+    sh(['config', `branch.${branch}.remote`, 'origin'], repo)
+    sh(['config', `branch.${branch}.merge`, `refs/heads/${branch}`], repo)
+
+    const { outcomes } = await emptyTrash(worktreesDir)
+    expect(outcomes).toHaveLength(1)
+    expect(outcomes[0]!.branchDeleted).toBe(false)
+    expect(outcomes[0]!.reason).toContain('upstream')
+    expect(sh(['rev-parse', `refs/heads/${branch}`], repo).trim()).toBe(tip)
   })
 
   it.each(['branch', 'tag', 'remote-tracking branch'] as const)(
@@ -1801,11 +1878,11 @@ describe('trash: the git folder, re-attached worktrees, the last check, keep ref
     const { outcomes } = await emptyTrash(worktreesDir, withRepoLock)
     expect(outcomes).toHaveLength(1)
     expect(outcomes[0]!.status).toBe('deleted')
-    // The recorded commit is on no other branch or tag, so the branch stays; the keep ref still
+    // The branch still points at the recorded commit and the worktree went detached before the late
+    // commit, so nothing in the branch moved: it is deleted, its commits parked. The keep ref still
     // leads with the worktree's HEAD, the commit made in the trash.
-    expect(outcomes[0]!.branchDeleted).toBe(false)
-    expect(outcomes[0]!.reason).toContain('no other branch or tag contains its latest commit')
-    expect(sh(['rev-parse', `refs/heads/${branch}`], repo).trim()).toBe(recorded)
+    expect(outcomes[0]!.branchDeleted).toBe(true)
+    expect(sh(['branch', '--list', branch], repo).trim()).toBe('')
     expect(outcomes[0]!.keepRef).toBe(res.keepRef)
     expect(sh(['rev-parse', `${res.keepRef!}^1`], repo).trim()).toBe(late)
   })

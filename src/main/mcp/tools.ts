@@ -1,7 +1,7 @@
 // The tools Regatta's MCP server offers.
 // Other packages (tasks, schedules) add their own tools later through the same McpTool shape.
 
-import { AGENTS } from '../../shared/agents'
+import { agentDefinition } from '../../shared/agents'
 import type { HeatState } from '../../shared/heats'
 import type { Teammate } from '../../shared/chat'
 import type { AgentKind, GitStatus, SearchQuery, SearchResult, SessionInfo, WorkspaceInfo } from '../../shared/types'
@@ -95,7 +95,7 @@ export function plainLines(raw: string): string[] {
 }
 
 function agentName(kind: AgentKind): string {
-  return AGENTS[kind]?.name ?? kind
+  return agentDefinition(kind).name ?? kind
 }
 
 /** "42 s", "3 m", "1 h 4 m". */

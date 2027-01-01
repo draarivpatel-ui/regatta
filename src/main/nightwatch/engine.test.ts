@@ -5,7 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { AGENTS } from '../../shared/agents'
+import { agentDefinition } from '../../shared/agents'
 import type { CheckSpec, GateResult } from '../../shared/heats'
 import type { NightState, NightTaskRun } from '../../shared/nightwatch'
 import type { AgentKind, DetectedAgent } from '../../shared/types'
@@ -174,9 +174,9 @@ function makeHarness(kinds: AgentKind[], plan: Partial<Record<AgentKind, Scenari
 
 function detectedAgents(kinds: AgentKind[]): DetectedAgent[] {
   return kinds.map((kind) => ({
-    ...AGENTS[kind],
+    ...agentDefinition(kind),
     installed: true,
-    path: `/usr/bin/${AGENTS[kind].command}`,
+    path: `/usr/bin/${agentDefinition(kind).command}`,
     version: '1.0'
   }))
 }
@@ -560,8 +560,8 @@ describe('discarding a run', () => {
     expect(existsSync(worktree)).toBe(false)
     expect(await listTrash(harness.worktrees)).toHaveLength(1)
     await emptyTrash(harness.worktrees)
-    // The run was discarded, not merged, so its tested commit is on no other branch or tag: the branch stays.
-    expect(sh(['branch', '--list', branch], harness.repo).trim()).toBe(branch)
+    // The branch still pointed at the recorded commit, so Empty trash deleted it and parked the work.
+    expect(sh(['branch', '--list', branch], harness.repo).trim()).toBe('')
   }, 60000)
 
   it('refuses to discard a merged run', async () => {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ClipboardCopy, Ellipsis, Eraser, History, Maximize2, Minimize2, RotateCcw, Square, X } from 'lucide-react'
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import type { BudgetState } from '@shared/budgets'
 import type { SessionInfo } from '@shared/types'
 import { useSessions } from '../../store/sessions'
@@ -143,7 +143,7 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
                 )}
                 <MenuItem
                   icon={<RotateCcw size={14} />}
-                  label={`Restart ${AGENTS[session.agent].name}`}
+                  label={`Restart ${agentDefinition(session.agent).name}`}
                   onClick={() => {
                     close()
                     void restartSession(id)
@@ -193,7 +193,7 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
           role="status"
           className="pointer-events-none absolute inset-x-3 bottom-3 rounded-lg border border-line-strong bg-raised/95 px-3 py-2 text-[12px] text-muted shadow-xl backdrop-blur animate-fade-up"
         >
-          Making an undo point before {AGENTS[session.agent].name} starts.
+          Making an undo point before {agentDefinition(session.agent).name} starts.
         </div>
       )}
       {(session.notice || ended) && (
@@ -231,7 +231,7 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
           {ended && (
             <div className="flex shrink-0 items-center gap-2 rounded-lg border border-line-strong bg-raised/95 px-3 py-2 text-[12px] shadow-xl backdrop-blur animate-fade-up">
               <span className="text-muted">
-                {AGENTS[session.agent].name} {status.state === 'done' ? 'finished' : 'stopped'} ({status.reason}).
+                {agentDefinition(session.agent).name} {status.state === 'done' ? 'finished' : 'stopped'} ({status.reason}).
               </span>
               <button type="button" className="ml-auto font-medium text-accent hover:text-accent-bright" onClick={() => void restartSession(id)}>
                 Restart

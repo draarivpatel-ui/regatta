@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { DetectedAgent } from '@shared/types'
 import type { NewVideo, VideoAgent, VideoAspect } from '@shared/video'
 import { VIDEO_SIZES } from '@shared/video'
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import { Button } from '../../components/ui'
 import { Modal } from '../../components/overlay'
 import { useVideo } from '../../store/video'
@@ -137,7 +137,7 @@ export function NewVideoDialog({ agents, onClose }: { agents: DetectedAgent[]; o
                     data-testid={`video-agent-${a.kind}`}
                     onClick={() => setAgent(a.kind as VideoAgent)}
                   >
-                    {AGENTS[a.kind]?.name ?? a.name}
+                    {agentDefinition(a.kind).name ?? a.name}
                   </Button>
                 ))}
               </div>

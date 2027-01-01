@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Radio, Users } from 'lucide-react'
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import type { SessionInfo } from '@shared/types'
 import { Modal } from '../components/overlay'
 import { AgentBadge, StatusChip } from '../components/marks'
@@ -44,7 +44,7 @@ export function BroadcastDialog({ onClose }: { onClose: () => void }): React.JSX
       const exited = picked
         .map((id) => after[id])
         .filter((s) => !s || s.status.state === 'done' || s.status.state === 'failed')
-        .map((s) => ({ short: s ? AGENTS[s.agent].short : 'a pane' }))
+        .map((s) => ({ short: s ? agentDefinition(s.agent).short : 'a pane' }))
       setResult({ summary: sentSummary(sent, picked.length), notSent: notSentLine(exited) })
       window.setTimeout(onClose, 2500)
     } catch {
@@ -170,10 +170,10 @@ export function BroadcastDialog({ onClose }: { onClose: () => void }): React.JSX
                   checked={on}
                   onChange={() => toggle(s.id)}
                   className="h-3.5 w-3.5 shrink-0 accent-accent"
-                  aria-label={`Send to ${AGENTS[s.agent].name} in ${basename(s.cwd)}`}
+                  aria-label={`Send to ${agentDefinition(s.agent).name} in ${basename(s.cwd)}`}
                 />
                 <AgentBadge kind={s.agent} size={18} />
-                <span className="shrink-0 font-mono text-[12.5px] font-medium text-fg">{AGENTS[s.agent].short}</span>
+                <span className="shrink-0 font-mono text-[12.5px] font-medium text-fg">{agentDefinition(s.agent).short}</span>
                 <span className="truncate text-[11px] text-faint" title={s.cwd}>
                   {basename(s.cwd)}
                 </span>

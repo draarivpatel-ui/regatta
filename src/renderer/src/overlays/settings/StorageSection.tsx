@@ -19,6 +19,7 @@ export function StorageSection(): React.JSX.Element {
   const [scanning, setScanning] = useState(true)
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [showConfirm, setShowConfirm] = useState(false)
+  const [branchCounts, setBranchCounts] = useState<Record<string, number> | null>(null)
   const [removing, setRemoving] = useState(false)
   const [removeError, setRemoveError] = useState<string | null>(null)
   const [scanError, setScanError] = useState<string | null>(null)
@@ -107,6 +108,13 @@ export function StorageSection(): React.JSX.Element {
   const openEmptyConfirm = (): void => {
     setEmptyError(null)
     setShowEmptyConfirm(true)
+    // Counted only now, never on a scan: the sentence fills in when the counting comes back,
+    // and the confirmation never waits for it.
+    setBranchCounts(null)
+    void bridge
+      .invoke('storage:countTrashBranches')
+      .then((counts) => setBranchCounts(counts))
+      .catch(() => setBranchCounts({}))
   }
 
   const doEmptyTrash = (): void => {
@@ -225,6 +233,7 @@ export function StorageSection(): React.JSX.Element {
         now={now}
         scanning={scanning}
         emptying={emptying}
+        branchCounts={branchCounts}
         showConfirm={showEmptyConfirm}
         emptyError={emptyError}
         outcomes={emptyOutcomes}

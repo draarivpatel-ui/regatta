@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { SlideOver } from '../components/overlay'
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import type { SessionInfo, SessionState } from '@shared/types'
 import { useSessions } from '../store/sessions'
 import { useUi } from '../store/ui'
@@ -49,7 +49,7 @@ function InboxRow({ s, now }: { s: SessionInfo; now: number }): React.JSX.Elemen
       <AgentBadge kind={s.agent} size={20} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
-          <span className="truncate text-[12.5px] font-medium text-fg">{AGENTS[s.agent].name}</span>
+          <span className="truncate text-[12.5px] font-medium text-fg">{agentDefinition(s.agent).name}</span>
           <span className="truncate text-[11px] text-faint">{basename(s.cwd)}</span>
           <span className="ml-auto shrink-0">
             <StatusChip status={s.status} now={now} />

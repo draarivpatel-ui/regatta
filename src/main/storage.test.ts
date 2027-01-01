@@ -731,6 +731,19 @@ describe('removeWorktrees', () => {
     expect(existsSync(path)).toBe(true)
   }, 30000)
 
+  it('keeps the branch of an isolated pane the person committed on before moving it to trash', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-pane-')
+    const d = deps({ worktreesDir })
+    const lane = addWorktree(repo, worktreesDir, '', 'pane')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'days of work'], lane)
+    await removeWorktrees(d, [lane])
+
+    const { outcomes } = await emptyStorageTrash(d)
+    expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: false }])
+    expect(branchExists(repo, 'regatta/pane')).toBe(true)
+  }, 30000)
+
   it('keeps the only lane holding two commits after main moves back', async () => {
     const repo = makeRepo()
     const worktreesDir = temp('regatta-storage-only-')

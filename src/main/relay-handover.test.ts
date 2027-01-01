@@ -123,8 +123,8 @@ async function handover(kind: AgentKind, screens: string[], opts: { pasteDelay?:
     manager,
     relay,
     id,
-    /** Every input the new agent got, one entry per submitted line. */
-    inputs: (): string[] => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string) : []),
+    /** Every input the new agent got, one entry per submitted line. An entry still being written has no line break yet. */
+    inputs: (): string[] => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l) as string) : []),
     card: () => manager.get(old.id)?.limit ?? null,
     notice: () => manager.get(id)?.notice,
     shows: (text: string) => vi.waitUntil(() => manager.screenText(id).includes(text), { timeout: 15_000, interval: 50 })

@@ -6,6 +6,7 @@ import { readlinkSync, symlinkSync, unlinkSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { INVOKE_CHANNELS, type EventChannels, type InvokeChannels, type SendChannels } from '../shared/ipc'
 import type { DetectedAgent, SessionStatus } from '../shared/types'
+import { isCustomAgentKind } from '../shared/agents'
 import { detectAgents, oneAtATime } from './agents'
 import { cleanEnv, findOnPath, loadShellEnv, stripRepoRoutingFromProcess } from './env'
 import { listDir, readFile, writeFile } from './files'
@@ -21,6 +22,7 @@ import { BudgetGuard } from './budgets'
 import { SpotFixEngine } from './spotfix'
 import { related } from './paths'
 import { emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, type StorageDeps } from './storage'
+import { countCommitsOnlyOnBranch } from './heats/git-ops'
 import type { StorageReport } from '../shared/types'
 import type { RunOptions } from './heats/runner'
 import { SkillStore } from './skills'
@@ -221,6 +223,7 @@ else if (!isFirst) {
   const defaultRoot = process.env['REGATTA_CWD'] || app.getPath('home')
   if (process.env['REGATTA_CWD']) settings.setWorkspace(process.env['REGATTA_CWD'])
   const root = (): string => settings.root(defaultRoot)
+  const detectAll = (): Promise<DetectedAgent[]> => detectAgents(shellEnv, { includeFake: isTest, appPath: app.getAppPath(), customAgents: settings.customAgents() })
 
   // The theme is known already: without it a light window would open dark.
   handle('prefs:get', () => settings.prefs())
@@ -251,7 +254,7 @@ else if (!isFirst) {
   })
 
   shellEnv = await loadShellEnv()
-  agents = await detectAgents(shellEnv, { includeFake: isTest, appPath: app.getAppPath() })
+  agents = await detectAll()
 
   let sessions: SessionManager | null = null
   const hooks = new HookServer((id, event, payload) => sessions?.onHook(id, event, payload))
@@ -321,6 +324,10 @@ else if (!isFirst) {
     emit,
     quietAfterSec: () => settings.prefs().quietAfterSec,
     createWorktree: (name, project) => createWorktree(project, name),
+    projectSetup: (project) => {
+      const command: unknown = settings.prefs().projectSetupCommands?.[project]
+      return typeof command === 'string' ? command : ''
+    },
     steps: {
       prepare: (id, cwd) => void checkpoints.prepare(id, cwd),
       release: (id) => checkpoints.release(id),
@@ -456,6 +463,17 @@ else if (!isFirst) {
     if (/^https?:\/\//.test(url)) await shell.openExternal(url)
   })
   handle('agents:list', () => agents)
+  handle('agents:saveCustom', async (draft) => {
+    settings.saveCustomAgent(draft)
+    agents = await detectAll()
+    return agents
+  })
+  handle('agents:removeCustom', async (id) => {
+    if (!isCustomAgentKind(id)) throw new Error('That is not a custom agent.')
+    settings.removeCustomAgent(id)
+    agents = await detectAll()
+    return agents
+  })
   handle(
     'agents:rescan',
     oneAtATime(async () => {
@@ -464,7 +482,7 @@ else if (!isFirst) {
       shellEnv = await loadShellEnv(shellEnv, () => {
         problem = 'Your login shell could not be read, so an agent you just installed can be missing here.'
       })
-      agents = await detectAgents(shellEnv, { includeFake: isTest, appPath: app.getAppPath() })
+      agents = await detectAll()
       return { agents, problem }
     })
   )
@@ -612,6 +630,20 @@ else if (!isFirst) {
   let lastScan: StorageReport | null = null
   handle('storage:scan', async () => (lastScan = await scanStorage(storageDeps)))
   handle('storage:removeWorktrees', async (paths) => (lastScan = await removeWorktrees(storageDeps, paths)))
+  handle('storage:countTrashBranches', async () => {
+    // Counted only when the person opens the Empty trash confirmation, never on a scan, and one git
+    // process at a time: a big repository pays nothing for a panel it only looks at.
+    const out: Record<string, number> = {}
+    for (const entry of lastScan?.trash ?? []) {
+      if (!entry.branch?.startsWith('regatta/') || !entry.root) continue
+      try {
+        out[entry.trashPath] = await countCommitsOnlyOnBranch(entry.root, entry.branch)
+      } catch {
+        // A branch that cannot be counted simply adds nothing to the sentence.
+      }
+    }
+    return out
+  })
   handle('storage:emptyTrash', async () => {
     const res = await emptyStorageTrash(storageDeps)
     lastScan = res.report

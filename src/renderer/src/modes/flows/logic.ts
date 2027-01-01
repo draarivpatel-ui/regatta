@@ -1,7 +1,7 @@
 // Pure helpers for Flows mode. No React and no bridge, so every one of them runs in a unit test.
 
 import type { CSSProperties } from 'react'
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import type { Flow, FlowRun, FlowStep, StepKind, StepStatus } from '@shared/flows'
 import type { AgentKind, DetectedAgent, SessionState } from '@shared/types'
 
@@ -50,7 +50,7 @@ export interface AgentChoice {
 export function agentChoices(detected: DetectedAgent[], current: AgentKind | null): AgentChoice[] {
   const installed = (kind: AgentKind): boolean => detected.some((a) => a.kind === kind && a.installed)
   const kinds = HEADLESS_AGENTS.filter((kind) => installed(kind) || kind === current)
-  return kinds.map((kind) => ({ kind, name: AGENTS[kind].name, installed: installed(kind) }))
+  return kinds.map((kind) => ({ kind, name: agentDefinition(kind).name, installed: installed(kind) }))
 }
 
 /** The agent a new agent step starts with: the first installed real agent (never the Test Agent), else Claude Code. */
@@ -77,7 +77,7 @@ export function stepRole(step: FlowStep, detected: DetectedAgent[]): { text: str
     return { text: command ? `Check · ${command}` : 'Check · no command yet', warn: command.length === 0 }
   }
   if (step.agent === null) return { text: 'Coding agent · none picked', warn: true }
-  const name = AGENTS[step.agent].name
+  const name = agentDefinition(step.agent).name
   const installed = detected.some((a) => a.kind === step.agent && a.installed)
   return installed ? { text: `Coding agent · ${name}`, warn: false } : { text: `Coding agent · ${name} (not installed)`, warn: true }
 }

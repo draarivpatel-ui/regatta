@@ -446,7 +446,8 @@ describe('deleteOwnedBranch', () => {
     expect(await deleteOwnedBranch(repo, 'regatta/heat-x-claude', tip)).toEqual({
       deleted: true,
       reason: null,
-      parked: 'refs/regatta/discarded/heat-x-claude'
+      parked: 'refs/regatta/discarded/heat-x-claude',
+      uniqueCommits: 1
     })
     expect(sh(['branch', '--list', 'regatta/*'], repo).trim()).toBe('')
     // Gone already: not an error and nothing to say.
@@ -505,7 +506,7 @@ describe('deleteOwnedBranch keeps everything, unconditionally', () => {
     const mine = commit(repo, { 'users.txt': "the user's own commit\n" }, 'user commit in the lane')
     sh(['checkout', '-q', 'main'], repo)
     const result = await deleteOwnedBranch(repo, 'regatta/heat-x-claude', mine)
-    expect(result).toEqual({ deleted: true, reason: null, parked: keepRef })
+    expect(result).toEqual({ deleted: true, reason: null, parked: keepRef, uniqueCommits: 1 })
     expect(sh(['branch', '--list', 'regatta/*'], repo).trim()).toBe('')
     // One keep commit with an empty tree; the tip is its first parent.
     expect(sh(['rev-parse', `${keepRef}^1`], repo).trim()).toBe(mine)
@@ -611,7 +612,7 @@ describe('deleteOwnedBranch keeps everything, unconditionally', () => {
     const tip = lane(repo, { 'a.txt': 'a\n' }, 'regatta/heat-x-claude')
     sh(['merge', '--ff-only', tip], repo)
     const result = await deleteOwnedBranch(repo, 'regatta/heat-x-claude', tip)
-    expect(result).toEqual({ deleted: true, reason: null, parked: keepRef })
+    expect(result).toEqual({ deleted: true, reason: null, parked: keepRef, uniqueCommits: 0 })
   }, 30000)
 
   it('chains the keep commits when there are more commits than one holds', async () => {
@@ -641,6 +642,46 @@ describe('deleteOwnedBranch keeps everything, unconditionally', () => {
     expect(result.deleted).toBe(false)
     expect(result.reason).toContain('copy of its commits could not be made')
     expect(sh(['rev-parse', 'regatta/heat-x-claude'], repo).trim()).toBe(tip)
+  }, 30000)
+
+  it('says when the copy was made but the history could not be checked again', async () => {
+    const repo = makeRepo()
+    const tip = lane(repo, { 'a.txt': 'a\n' }, 'regatta/heat-x-claude')
+    const bin = temp('regatta-safety-copy-check-')
+    const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+    const q = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`
+    const log = join(repo, '.git', 'logs', 'refs', 'heads', 'regatta', 'heat-x-claude')
+    const savedLog = join(bin, 'reflog')
+    writeFileSync(
+      join(bin, 'git'),
+      [
+        '#!/bin/sh',
+        'case " $* " in',
+        '  *" update-ref refs/regatta/discarded/heat-x-claude "*)',
+        `    ${q(real)} "$@"`,
+        '    status=$?',
+        `    if [ "$status" -eq 0 ] && [ -f ${q(log)} ]; then mv ${q(log)} ${q(savedLog)}; mkdir ${q(log)}; fi`,
+        '    exit "$status"',
+        '    ;;',
+        'esac',
+        `exec ${q(real)} "$@"`,
+        ''
+      ].join('\n'),
+      { mode: 0o755 }
+    )
+    const saved = process.env['PATH']
+    process.env['PATH'] = `${bin}:${saved}`
+    let result
+    try {
+      result = await deleteOwnedBranch(repo, 'regatta/heat-x-claude', tip)
+    } finally {
+      process.env['PATH'] = saved
+    }
+    expect(result.deleted).toBe(false)
+    expect(result.parked).toBe(keepRef)
+    expect(result.reason).toContain(`a copy of its commits is at ${keepRef}`)
+    expect(result.reason).toContain('could not be checked again')
+    expect(result.reason).not.toContain('could not be made')
   }, 30000)
 })
 

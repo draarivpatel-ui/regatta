@@ -567,6 +567,40 @@ export async function branchCheckedOut(cwd: string, branch: string): Promise<boo
 }
 
 /**
+ * How a branch is in use, or null. `git worktree list` alone does not tell: during a rebase or a bisect the worktree is
+ * detached, a bare repository shows no branch, and on a disk that folds capitals another spelling is the same ref.
+ * Throws when a git folder cannot be read, so an unsure answer never deletes.
+ */
+async function branchInUse(root: string, name: string): Promise<string | null> {
+  const fold = (text: string): string => text.trim().replace(/^ref:\s*/, '').replace(/^refs\/heads\//, '').normalize('NFC').toLowerCase()
+  const wanted = fold(name)
+  if ((await registeredWorktrees(root)).some((entry) => entry.branch !== null && fold(entry.branch) === wanted)) return 'it is checked out in a worktree'
+  const read = <T>(get: () => T, missing: T): T => {
+    try {
+      return get()
+    } catch (err) {
+      if (['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '')) return missing
+      throw err
+    }
+  }
+  const common = await commonGitDir(root)
+  const linked = join(common, 'worktrees')
+  const uses: [file: string, why: string][] = [
+    ['HEAD', 'it is checked out in a worktree'],
+    ['rebase-merge/head-name', 'a rebase of it is not finished'],
+    ['rebase-merge/update-refs', 'a rebase that moves it is not finished'],
+    ['rebase-apply/head-name', 'a rebase of it is not finished'],
+    ['BISECT_START', 'a bisect that began on it is not finished']
+  ]
+  for (const dir of [common, ...read(() => readdirSync(linked), []).map((entry) => join(linked, entry))]) {
+    for (const [file, why] of uses) {
+      if (read(() => readFileSync(join(dir, file), 'utf8'), '').split('\n').some((line) => fold(line) === wanted)) return why
+    }
+  }
+  return null
+}
+
+/**
  * Creates a branch only when it is still free, in one git ref update. Returns false when another
  * actor won the race; anything else throws, and then the branch is left alone because ownership is unsure.
  */
@@ -629,6 +663,11 @@ export interface BranchDeletion {
   parked?: string
   /** Not used any more: the keep commit holds the reflog commits too. */
   parkedMore?: string[]
+  /**
+   * How many commits the tip reaches that no other branch, remote-tracking branch or tag reaches,
+   * counted just before the delete. Undefined when the count could not be made or no delete was tried.
+   */
+  uniqueCommits?: number
 }
 
 export interface DeleteBranchOptions {
@@ -835,12 +874,59 @@ async function otherRefContaining(root: string, ref: string, tip: string): Promi
 }
 
 /**
+ * How many commits `tip` reaches that no branch, remote-tracking branch or tag other than
+ * `refs/heads/<name>` reaches. The parked copies under refs/regatta/discarded do not count on
+ * purpose: this is the number a person would lose sight of if the branch went away without them,
+ * which is what the Empty trash dialog shows. Throws when git cannot say.
+ */
+export async function countCommitsOnlyOnBranch(root: string, name: string, tip?: string): Promise<number> {
+  const ref = `refs/heads/${name}`
+  const start = tip ?? (await git(['rev-parse', '--verify', '--quiet', ref], root)).trim()
+  const { stdout, stderr } = await gitFull(['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes', 'refs/tags'], root)
+  if (stderr.trim()) throw new Error(stderr.trim())
+  const negative = stdout.split('\n').filter((line) => line.length > 0 && line !== ref)
+  const input = [start, ...negative.map((other) => `^${other}`)].join('\n') + '\n'
+  const out = await git(['rev-list', '--count', '--stdin'], root, { input })
+  const count = Number(out.trim())
+  if (!Number.isSafeInteger(count) || count < 0) throw new Error('git rev-list gave no count')
+  return count
+}
+
+/**
+ * Evidence that a person pushed the branch or means to: an upstream set for it, or a copy of it
+ * under a configured remote's refs. Null when neither is found. Throws when git cannot say, so an
+ * unsure answer never deletes.
+ */
+async function branchPushEvidence(root: string, name: string): Promise<string | null> {
+  const sandbox = hooksSandbox()
+  const runEnv = { ...withoutRepoRouting({ ...process.env }), ...SANDBOX_ENV_OVERRIDES }
+  const configOut = await queryConfigRegexp('^branch\\..*\\.(remote|merge)$', root, runEnv, sandbox)
+  for (const { key, value } of parseConfigRecords(configOut)) {
+    const match = key.match(/^branch\.([\s\S]+)\.(remote|merge)$/)
+    if (match?.[1] === name && value.trim().length > 0) {
+      return 'its upstream is set, so a person pushed it or means to'
+    }
+  }
+  const remotes = (await git(['remote'], root)).split('\n').map((line) => line.trim()).filter(Boolean)
+  if (remotes.length === 0) return null
+  const { stdout, stderr } = await gitFull(['for-each-ref', '--format=%(refname)', 'refs/remotes'], root)
+  if (stderr.trim()) throw new Error(stderr.trim())
+  const refs = stdout.split('\n').filter(Boolean)
+  for (const remote of remotes) {
+    if (refs.includes(`refs/remotes/${remote}/${name}`)) {
+      return `a copy of it sits at refs/remotes/${remote}/${name}, so a person pushed it`
+    }
+  }
+  return null
+}
+
+/**
  * Deletes a branch the engine made, and only that: it must not be a symbolic ref, must not be
- * checked out in any worktree, and must point exactly at `expectedSha` (the tested commit, or the
- * commit a lane that never committed was started at). With null, another branch or tag must
- * contain the current tip at deletion time; `opts.requireOtherRef` asks for that even with a
- * recorded `expectedSha`. A branch that moved, was made symbolic or is
- * in use is kept, with the reason. A branch that is already gone is not an error.
+ * checked out in any worktree, must not be pushed or given an upstream, and must point exactly at
+ * `expectedSha` (the tested commit, or the commit a lane that never committed was started at).
+ * With null, another branch or tag must contain the current tip at deletion time. A branch that
+ * moved, was made symbolic, was pushed or is in use is kept, with the reason. A branch that is
+ * already gone is not an error.
  *
  * Deleting also drops the branch's reflog, so before it goes everything it could be the last
  * holder of is kept with `keepCommits`: the tip and the old and new id of every reflog entry, in
@@ -876,7 +962,29 @@ export async function deleteOwnedBranch(
     return { deleted: false, reason: null }
   }
   if (expectedSha !== null && tip !== expectedSha) return keep(`Branch ${name} was kept: it no longer points to the recorded commit.`)
-  if (await branchCheckedOut(root, name)) return keep(`Branch ${name} was kept: it is checked out in a worktree.`)
+  try {
+    // Also a branch that only another spelling names now: a person renamed it.
+    const listed = (await git(['for-each-ref', '--format=%(refname)', 'refs/heads'], root)).split('\n').includes(ref)
+    if (!listed) return keep(`Branch ${name} was kept: it is spelled differently now, so a person renamed it.`)
+    const used = await branchInUse(root, name)
+    if (used) return keep(`Branch ${name} was kept: ${used}.`)
+  } catch (err) {
+    return keep(`Branch ${name} was kept: Git could not check whether it is in use (${errorText(err)}).`)
+  }
+  try {
+    const pushed = await branchPushEvidence(root, name)
+    if (pushed) return keep(`Branch ${name} was kept: ${pushed}.`)
+  } catch (err) {
+    return keep(`Branch ${name} was kept: Git could not check whether it was pushed (${errorText(err)}).`)
+  }
+  // Counted now so the Empty trash result can say how much only this branch held. The count is
+  // best-effort: the commits are parked below before the delete either way, so nothing depends on it.
+  let uniqueCommits: number | undefined
+  try {
+    uniqueCommits = await countCommitsOnlyOnBranch(root, name, tip)
+  } catch {
+    uniqueCommits = undefined
+  }
 
   let other = null
   if (expectedSha === null || opts.requireOtherRef === true) {
@@ -894,7 +1002,7 @@ export async function deleteOwnedBranch(
     }
   }
 
-  let parked: string
+  let parked = ''
   let common = ''
   let logPath = ''
   let snapshot = ''
@@ -912,16 +1020,26 @@ export async function deleteOwnedBranch(
     // Keeping takes a moment, and the user can commit on the branch and reset it back meanwhile: a reflog that grew
     // holds commits that were not kept, and deleting the branch would drop them.
     if ((await reflogSnapshot(common, logPath)) !== snapshot) {
-      return { deleted: false, reason: `Branch ${name} was kept: its history changed while its commits were being kept, so it will be looked at again.`, parked }
+      return { deleted: false, reason: `Branch ${name} was kept: its history changed while its commits were being kept, so it will be looked at again.`, parked, uniqueCommits }
     }
   } catch (err) {
-    return keep(`Branch ${name} was kept: a copy of its commits could not be made (${err instanceof Error ? err.message : String(err)}).`)
+    const why = err instanceof Error ? err.message : String(err)
+    if (parked) {
+      return {
+        deleted: false,
+        reason: `Branch ${name} was kept: a copy of its commits is at ${parked}, but its history could not be checked again (${why}).`,
+        parked,
+        uniqueCommits
+      }
+    }
+    return keep(`Branch ${name} was kept: a copy of its commits could not be made (${why}).`)
   }
   // The last looks before the delete: someone may have checked it out or added reflog entries while we were looking.
-  if (await branchCheckedOut(root, name)) return { deleted: false, reason: `Branch ${name} was kept: it is checked out in a worktree.`, parked }
   try {
+    const used = await branchInUse(root, name)
+    if (used) return { deleted: false, reason: `Branch ${name} was kept: ${used}.`, parked, uniqueCommits }
     if ((await reflogSnapshot(common, logPath)) !== snapshot) {
-      return { deleted: false, reason: `Branch ${name} was kept: its history changed after the final worktree check, so it will be looked at again.`, parked }
+      return { deleted: false, reason: `Branch ${name} was kept: its history changed after the final worktree check, so it will be looked at again.`, parked, uniqueCommits }
     }
     if (other) {
       // Verify both values in one transaction. A concurrent fetch or tag deletion must cancel the delete.
@@ -930,9 +1048,9 @@ export async function deleteOwnedBranch(
     } else {
       await git(['update-ref', '--no-deref', '-d', ref, tip], root)
     }
-    return { deleted: true, reason: null, parked }
+    return { deleted: true, reason: null, parked, uniqueCommits }
   } catch (err) {
-    return { deleted: false, reason: `Branch ${name} was kept: ${err instanceof Error ? err.message : String(err)}`, parked }
+    return { deleted: false, reason: `Branch ${name} was kept: ${err instanceof Error ? err.message : String(err)}`, parked, uniqueCommits }
   }
 }
 
@@ -1733,6 +1851,8 @@ export interface EmptyTrashOutcome {
   keepRef?: string
   branchDeleted?: boolean
   branchParked?: string
+  /** Commits only the branch held, counted just before it was deleted. */
+  branchUniqueCommits?: number
   branchOutcome?: string | null
 }
 
@@ -2155,6 +2275,10 @@ export async function trashOwnedWorktree(record: OwnedWorktree): Promise<Worktre
   })()
 
   const branch = record.branch !== undefined ? record.branch : readWorktreeBranchFromIdentity(record.identity)
+  // Only the engines record the tip (when they retire a lane). A caller that gives none, like a
+  // leftover pane moved to trash from Settings > Storage, leaves it unset: the person may have
+  // built on that branch for days, so Empty trash applies the stricter rule to it.
+  const expectedBranchTip = record.expectedBranchTip
   let keepRef: string
   try {
     keepRef = await keepWorktreeHistory(
@@ -2212,7 +2336,7 @@ export async function trashOwnedWorktree(record: OwnedWorktree): Promise<Worktre
     originalPath: target,
     root: effectiveRoot,
     branch,
-    expectedBranchTip: record.expectedBranchTip,
+    expectedBranchTip,
     identity: record.identity,
     keepRef,
     movedAt: new Date().toISOString(),
@@ -3654,17 +3778,21 @@ export async function emptyTrash(
         }
       }
 
-      // 7. The branch is deleted only while another branch or tag holds its latest commit, recorded
-      //    commit or not (requireOtherRef): a recorded commit can be one no other ref holds, and
-      //    then this branch is its only branch, so it stays with the reason.
+      // 7. The branch: with a recorded commit it is deleted when it still points exactly there, is
+      //    not checked out anywhere and was never pushed, because everything it could be the last
+      //    holder of was parked under refs/regatta/discarded above. Without a recorded commit (an
+      //    entry written before Regatta recorded tips) the old rule stays: another branch or tag
+      //    must hold its latest commit, or the branch stays with the reason.
       let branchDeleted = false
       let branchParked: string | undefined
       let branchReason: string | null = gitFolderKept
+      let branchUniqueCommits: number | undefined
       if (!gitFolderKept && deletableBranch) {
-        const deleted = await deleteOwnedBranch(entryRoot, deletableBranch, meta.expectedBranchTip ?? null, { parkAs: baseName, requireOtherRef: true })
+        const deleted = await deleteOwnedBranch(entryRoot, deletableBranch, meta.expectedBranchTip ?? null, { parkAs: baseName })
         branchDeleted = deleted.deleted
         branchParked = deleted.parked
         branchReason = deleted.reason
+        branchUniqueCommits = deleted.uniqueCommits
         if (branchParked && meta?.keepRef) {
           await chainKeepRef(entryRoot, meta.keepRef, branchParked, baseName, headTip ?? undefined)
         }
@@ -3681,6 +3809,7 @@ export async function emptyTrash(
         keepRef: meta?.keepRef || latestKeepRef,
         branchDeleted,
         ...(branchParked ? { branchParked } : {}),
+        ...(branchUniqueCommits !== undefined ? { branchUniqueCommits } : {}),
         branchOutcome: branchReason ?? (branchDeleted && deletableBranch ? `Deleted branch ${deletableBranch}.` : null)
       })
     }

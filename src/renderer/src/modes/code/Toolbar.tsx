@@ -15,7 +15,7 @@ import {
   Users,
   Workflow
 } from 'lucide-react'
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import { LAYOUTS, getLayout, layoutFits, layoutFitReason, type LayoutDef, type LayoutId } from '@shared/layouts'
 import { useSessions } from '../../store/sessions'
 import { useUi, type Density, type SidePanel } from '../../store/ui'
@@ -195,7 +195,7 @@ export function NewPaneMenu({ compact = false }: { compact?: boolean }): React.J
                 {missing.map((a) => (
                   <span key={a.kind} className="inline-flex items-center gap-1 rounded-md bg-panel px-1.5 py-0.5 text-[11px] text-faint" title={`Install "${a.command}" to use ${a.name}`}>
                     <AgentBadge kind={a.kind} size={13} />
-                    {AGENTS[a.kind].name}
+                    {agentDefinition(a.kind).name}
                   </span>
                 ))}
               </div>

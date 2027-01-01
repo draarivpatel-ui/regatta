@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, expect, vi } from 'vitest'
-import { AGENTS } from '../../shared/agents'
+import { agentDefinition } from '../../shared/agents'
 import type { Flow, FlowRun, FlowStep } from '../../shared/flows'
 import type { AgentKind, DetectedAgent } from '../../shared/types'
 import { FlowEngine } from './engine'
@@ -121,7 +121,7 @@ export interface Harness {
 }
 
 export function detectedAgents(kinds: AgentKind[]): DetectedAgent[] {
-  return kinds.map((kind) => ({ ...AGENTS[kind], installed: true, path: `/usr/bin/${AGENTS[kind].command}`, version: '1.0' }))
+  return kinds.map((kind) => ({ ...agentDefinition(kind), installed: true, path: `/usr/bin/${agentDefinition(kind).command}`, version: '1.0' }))
 }
 
 export function makeHarness(plan: Partial<Record<AgentKind, Scenario>>, patch: Partial<FlowEngineDeps> = {}): Harness {

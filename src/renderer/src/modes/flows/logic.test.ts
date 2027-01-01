@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AGENTS } from '@shared/agents'
+import { AGENTS, agentDefinition } from '@shared/agents'
 import type { Flow, FlowRun, FlowStep, StepRun } from '@shared/flows'
 import type { AgentKind, DetectedAgent } from '@shared/types'
 import { headlessArgs } from '../../../../main/heats/runner'
@@ -56,7 +56,7 @@ function run(partial: Partial<FlowRun> = {}): FlowRun {
 }
 
 function detected(installed: AgentKind[]): DetectedAgent[] {
-  return (Object.keys(AGENTS) as AgentKind[]).map((kind) => ({ ...AGENTS[kind], installed: installed.includes(kind), path: installed.includes(kind) ? '/bin/x' : null, version: null }))
+  return (Object.keys(AGENTS) as AgentKind[]).map((kind) => ({ ...agentDefinition(kind), installed: installed.includes(kind), path: installed.includes(kind) ? '/bin/x' : null, version: null }))
 }
 
 describe('the agent list', () => {

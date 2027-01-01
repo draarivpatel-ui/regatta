@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronRight, RotateCcw, Undo2 } from 'lucide-react'
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import type { CheckpointStep, RollbackFile, RollbackResult } from '@shared/checkpoints'
 import { bridge } from '../lib/bridge'
 import { basename, cleanError } from '../lib/format'
@@ -83,7 +83,9 @@ function StepRow({
   whole,
   confirming,
   plan,
+  open,
   busy,
+  onOpen,
   onRollback,
   onConfirm,
   onCancel,
@@ -96,7 +98,10 @@ function StepRow({
   confirming: boolean
   /** What the roll back would do, once the engine has looked. */
   plan: RollbackResult | null
+  /** In the project list: its files are open. */
+  open: boolean
   busy: boolean
+  onOpen: (open: boolean) => void
   onRollback: () => void
   onConfirm: () => void
   onCancel: () => void
@@ -106,11 +111,10 @@ function StepRow({
   const view = viewStep(step)
   const leftOut = leftOutNote(step)
   const asking = confirming && (view.canRollback || view.canRetry)
-  const [open, setOpen] = useState(false)
   const ask = useRef<HTMLButtonElement>(null)
   const planned = plan && !plan.refused ? planText(plan.files) : null
   // An agent this version does not know can be in the saved list.
-  const agent = AGENTS[step.agent]
+  const agent = agentDefinition(step.agent)
   const name = `checkpoint-label-${step.id}`
   return (
     <div role="listitem" data-testid="checkpoint-step" className="rounded-lg border border-line px-3 py-2.5">
@@ -133,7 +137,7 @@ function StepRow({
                 data-testid="checkpoint-files"
                 aria-expanded={open}
                 aria-describedby={name}
-                onClick={() => setOpen(!open)}
+                onClick={() => onOpen(!open)}
                 className="inline-flex items-center gap-0.5 rounded outline-none transition-colors hover:text-fg focus-visible:ring-2 focus-visible:ring-accent/50"
               >
                 {totals(step.files)}
@@ -325,6 +329,10 @@ export function CheckpointsPanel({ onClose }: { onClose: () => void }): React.JS
 
   // Null until the first answer: a pane without steps of its own begins with those of the project.
   const [scope, setScope] = useState<Scope | null>(null)
+  /** A scope the person clicked. Only an automatic project scope may change into the pane's own. */
+  const [chosen, setChosen] = useState<Scope | null>(null)
+  /** Project steps whose files are open. While one is, the list does not jump away under the reader. */
+  const [openSteps, setOpenSteps] = useState<string[]>([])
   const [steps, setSteps] = useState<CheckpointStep[]>([])
   /** The step the user is asked about, with the plan of its roll back. */
   const [asked, setAsked] = useState<{ id: string; plan: RollbackResult | null } | null>(null)
@@ -333,12 +341,14 @@ export function CheckpointsPanel({ onClose }: { onClose: () => void }): React.JS
   const [busy, setBusy] = useState(false)
   const latest = useRef(0)
   const body = useRef<HTMLDivElement>(null)
+  /** True while jumping away would take the person's question or open files away. */
+  const scopeHeld = asked !== null || openSteps.length > 0
 
   const refresh = useCallback(async () => {
     const turn = ++latest.current
     try {
-      const own = sessionId && scope !== 'project' ? await bridge.invoke('checkpoints:list', sessionId) : []
-      const wanted = scope ?? (own.length > 0 ? 'pane' : 'project')
+      const own = sessionId && chosen !== 'project' ? await bridge.invoke('checkpoints:list', sessionId) : []
+      const wanted = chosen ?? (own.length > 0 && (scope !== 'project' || !scopeHeld) ? 'pane' : scope ?? 'project')
       const next = wanted === 'project' && cwd ? await bridge.invoke('checkpoints:project', cwd) : own
       if (turn !== latest.current) return
       setSteps(next)
@@ -346,7 +356,7 @@ export function CheckpointsPanel({ onClose }: { onClose: () => void }): React.JS
     } catch {
       // main is not answering yet; the next change event will retry
     }
-  }, [sessionId, cwd, scope])
+  }, [sessionId, cwd, scope, chosen, scopeHeld])
 
   useEffect(() => {
     void refresh()
@@ -395,7 +405,7 @@ export function CheckpointsPanel({ onClose }: { onClose: () => void }): React.JS
   }
 
   const undone = result && result.direction !== 'redo' ? steps.find((s) => s.id === result.stepId) : undefined
-  const subtitle = session ? `${AGENTS[session.agent].name} in ${basename(session.cwd)}` : cwd && basename(cwd)
+  const subtitle = session ? `${agentDefinition(session.agent).name} in ${basename(session.cwd)}` : cwd && basename(cwd)
 
   return (
     <SlideOver title="Checkpoints" subtitle={subtitle} onClose={onClose} testId="checkpoints-panel">
@@ -418,6 +428,7 @@ export function CheckpointsPanel({ onClose }: { onClose: () => void }): React.JS
                 aria-pressed={scope === id}
                 onClick={() => {
                   setAsked(null)
+                  setChosen(id)
                   setScope(id)
                 }}
                 className={cx(
@@ -457,6 +468,8 @@ export function CheckpointsPanel({ onClose }: { onClose: () => void }): React.JS
                   busy={busy}
                   confirming={asked?.id === step.id}
                   plan={asked?.id === step.id ? asked.plan : null}
+                  open={openSteps.includes(step.id)}
+                  onOpen={(open) => setOpenSteps((now) => (open ? [...now, step.id] : now.filter((id) => id !== step.id)))}
                   onRollback={() => void ask(step.id)}
                   onCancel={() => setAsked(null)}
                   onConfirm={() => void doRollback(step.id, asked?.plan ? planText(asked.plan.files).changes : [])}

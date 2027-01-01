@@ -4,7 +4,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import type { ChatAgent, Teammate } from '@shared/chat'
 import { CHAT_AGENTS } from '@shared/chat'
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import { cleanError } from '../../lib/format'
 import { useSessions } from '../../store/sessions'
 import { useSkills } from '../../store/skills'
@@ -159,7 +159,7 @@ export function CrewModal({ initialTeammate, onClose, onSave }: CrewModalProps):
           >
             {availableAgents.map((kind) => (
               <option key={kind} value={kind}>
-                {AGENTS[kind]?.name ?? kind}
+                {agentDefinition(kind).name ?? kind}
               </option>
             ))}
           </select>

@@ -4,7 +4,7 @@
 
 import { useRef, type KeyboardEvent } from 'react'
 import type { Teammate } from '@shared/chat'
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import { Send, Square } from 'lucide-react'
 import { Button, IconButton } from '../../components/ui'
 import { useChatDraft } from '../chat/useChatDraft'
@@ -26,7 +26,7 @@ export function Composer({
 }: ComposerProps): React.JSX.Element {
   const [text, setText] = useChatDraft(chatId)
   const sending = useRef(new Set<string>())
-  const agentName = AGENTS[teammate.agent]?.name ?? teammate.agent
+  const agentName = agentDefinition(teammate.agent).name ?? teammate.agent
 
   const handleSend = async (): Promise<void> => {
     const trimmed = text.trim()

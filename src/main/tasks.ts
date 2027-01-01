@@ -4,7 +4,7 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { AGENTS } from '../shared/agents'
+import { isBuiltInAgentKind } from '../shared/agents'
 import type { CheckSpec, HeatState } from '../shared/heats'
 import type { StartHeatOptions } from '../shared/ipc'
 import type { AgentKind } from '../shared/types'
@@ -313,12 +313,12 @@ function validate(input: NewTask): NewTask {
   const assignee = input.assignee
   if (!assignee || (assignee.kind !== 'agent' && assignee.kind !== 'crew')) throw new Error('Pick an agent or a crew member.')
   if (assignee.kind === 'agent') {
-    if (!AGENTS[assignee.agent]) throw new Error('Pick an agent Regatta knows.')
+    if (!isBuiltInAgentKind(assignee.agent)) throw new Error('Pick an agent Regatta knows.')
   } else if (!assignee.teammateId || !assignee.teammateId.trim()) {
     throw new Error('Pick a crew member.')
   }
   const backups = Array.isArray(input.backups) ? [...new Set(input.backups)] : []
-  for (const kind of backups) if (!AGENTS[kind]) throw new Error('Pick agents Regatta knows.')
+  for (const kind of backups) if (!isBuiltInAgentKind(kind)) throw new Error('Pick agents Regatta knows.')
   if (backups.length > 3) throw new Error('Take at most three backups (four attempts in all).')
   const checks = (Array.isArray(input.checks) ? input.checks : []).map((check) => ({
     name: (check.name ?? '').trim(),
@@ -407,9 +407,9 @@ function sanitize(raw: unknown): Task | null {
   if (createdBy !== 'you' && createdBy !== 'mcp' && createdBy !== 'crew') return null
   const assignee = r['assignee'] as Task['assignee'] | undefined
   if (!assignee || (assignee.kind !== 'agent' && assignee.kind !== 'crew')) return null
-  if (assignee.kind === 'agent' && !AGENTS[assignee.agent]) return null
+  if (assignee.kind === 'agent' && !isBuiltInAgentKind(assignee.agent)) return null
   if (assignee.kind === 'crew' && typeof assignee.teammateId !== 'string') return null
-  const backups = Array.isArray(r['backups']) ? (r['backups'] as AgentKind[]).filter((kind) => Boolean(AGENTS[kind])) : []
+  const backups = Array.isArray(r['backups']) ? (r['backups'] as AgentKind[]).filter((kind) => isBuiltInAgentKind(kind)) : []
   const checks = Array.isArray(r['checks']) ? (r['checks'] as CheckSpec[]).filter(isCheck) : []
   const heatId = typeof r['heatId'] === 'string' && r['heatId'] ? r['heatId'] : null
   const num = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : Date.now())

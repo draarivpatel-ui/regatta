@@ -6,7 +6,7 @@ import { useNow } from '../../lib/useNow'
 import { STATE_COLOR, ago, basename } from '../../lib/format'
 import { AgentBadge, StatusDot } from '../../components/marks'
 import { IconButton, cx } from '../../components/ui'
-import { AGENTS } from '@shared/agents'
+import { agentDefinition } from '@shared/agents'
 import { PreviewPanel } from '../../panels/PreviewPanel'
 
 const GROUPS: { title: string; states: SessionState[]; empty?: string }[] = [
@@ -20,7 +20,7 @@ const GROUPS: { title: string; states: SessionState[]; empty?: string }[] = [
 function FleetRow({ s, now }: { s: SessionInfo; now: number }): React.JSX.Element {
   const focus = useSessions((st) => st.focus)
   const focused = useSessions((st) => st.focusedId === s.id)
-  const name = AGENTS[s.agent].name
+  const name = agentDefinition(s.agent).name
   const cwd = basename(s.cwd)
   return (
     <button

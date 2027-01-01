@@ -337,6 +337,31 @@ describe('a later step exchanges a file and a folder', () => {
     expect((await c.rollback(one)).verified).toBe(true)
     expect(read(cwd, 'page')).toBe('old')
   })
+
+  it.each([
+    { names: ['a'], words: 'put a back' },
+    { names: ['a', 'c'], words: 'put a and c back' },
+    { names: ['a', 'c', 'd', 'e'], words: 'put a, c, d and e back' }
+  ])('names the files that must be put back when only some held files need it', async ({ names, words }) => {
+    const initial: Files = { basket: 'file' }
+    for (const name of names) initial[name] = 'old'
+    const { c, cwd, turn } = setup(initial)
+    const changes: Files = {}
+    for (const name of names) changes[name] = 'new'
+    changes['basket'] = null
+    changes['basket/inner'] = 'made'
+    const one = await turn(cwd, 'one', changes)
+    for (const name of names) {
+      renameSync(join(cwd, name), join(cwd, `${name}.saved`))
+      mkdirSync(join(cwd, name))
+      writeFileSync(join(cwd, name, 'block'), 'mine')
+    }
+    writeFileSync(join(cwd, 'basket', 'inner'), 'mine')
+
+    const first = await c.rollback(one)
+    expect(first.verified).toBe(false)
+    expect(first.summary).toContain(`Move them away and ${words}, then use Retry`)
+  })
 })
 
 describe('steps come off in order', () => {
