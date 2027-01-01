@@ -563,6 +563,7 @@ export class StatusTracker {
   /** Its sign of work is gone and it sends nothing any more. What the user changes from now on is not its work. */
   private turnLooksOver(t: number): boolean {
     if (!this.mayGoOn && (!SHOWS_WORK.has(this.agent) || this.awaitsWork)) return false
+    if (this.helperRuns) return false
     return this.restful && t - this.lastBytesAt >= Math.min(TURN_OVER_MS, this.quietAfterMs)
   }
 
