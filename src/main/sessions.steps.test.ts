@@ -1,8 +1,13 @@
 // Tests for how SessionManager drives checkpoint steps: the opening snapshot comes before submitted input
 // reaches the agent (finding 8), and Claude Code steps follow hook events, not status changes (finding 16).
 
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { DetectedAgent } from '../shared/types'
+import { Checkpoints } from './checkpoints'
 
 interface FakePty {
   pid: number
@@ -1620,3 +1625,47 @@ describe('the end of a turn of Codex (as 0.180.0 reports and paints it)', () => 
     expect(calls).toEqual(['start', 'end', 'start', 'end', 'start'])
   })
 })
+
+it('keeps the last agent write but not a file made three seconds after Gemini finished', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'regatta-turn-'))
+  const base = mkdtempSync(join(tmpdir(), 'regatta-steps-'))
+  onTestFinished(() => {
+    vi.useRealTimers()
+    for (const dir of [cwd, base]) rmSync(dir, { recursive: true, force: true })
+  })
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd, timeout: 5000 })
+  const store = new Checkpoints({ baseDir: () => base, emitChanged() {} })
+  vi.useFakeTimers()
+  let opening: Promise<void> | undefined
+  let closing: Promise<void> | undefined
+  const { manager, steps } = setup(agent('gemini', 'output'), (): Promise<void> => {
+    opening = store.stepStart(id, 'gemini', cwd, 'write agent.txt')
+    return opening
+  }, undefined, 8)
+  const { id } = await manager.create({ agent: 'gemini', cwd, cols: 80, rows: 24 })
+  steps.end.mockImplementation(() => {
+    closing = store.stepEnd(id)
+    return closing
+  })
+  manager.write(id, 'write agent.txt\r')
+  await vi.advanceTimersByTimeAsync(0)
+  await opening
+  await vi.advanceTimersByTimeAsync(0)
+  const pty = ptys[0]!
+  expect(pty.write).toHaveBeenCalledWith('write agent.txt\r')
+  const draw = (line: string) => pty.data(`\x1b[2J\x1b[H${line}\r\n${'▄'.repeat(80)}\r\n *   Type your message or @path/to/file\r\n${'▀'.repeat(80)}`)
+  draw(' ⠋ Thinking... (esc to cancel, 6s)')
+  await vi.advanceTimersByTimeAsync(200)
+  writeFileSync(join(cwd, 'agent.txt'), 'agent\n')
+  await vi.advanceTimersByTimeAsync(1000)
+  draw('✦ Wrote agent.txt.')
+  await vi.advanceTimersByTimeAsync(3000)
+  await closing
+  writeFileSync(join(cwd, 'mine.txt'), 'mine\n')
+  await vi.advanceTimersByTimeAsync(9000)
+  await closing
+  const history = store.list(id)
+  expect(history).toHaveLength(1)
+  expect(history[0]!.unprotected).toBeFalsy()
+  expect(history[0]!.files.map((file) => file.path)).toEqual(['agent.txt'])
+}, 20_000)
