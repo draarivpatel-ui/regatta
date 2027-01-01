@@ -157,6 +157,16 @@ it('does not treat a Codex prompt by itself as proof that a helper stopped', () 
   expect(p.after(3000)).toBe('working')
 })
 
+it('keeps the usual wait after Escape in Codex while a helper can still go on', () => {
+  const p = pane('codex')
+  p.draw(AGENTS.codex!.works)
+  p.s.onInput('\x1b')
+  // Codex 0.180.0 names the chat in its status line once it has started a helper. Escape does not stop that one.
+  p.draw(AGENTS.codex!.over.replace('T:slow 9', 'T:slow 9 · Main [default]'))
+  expect(p.after(7000)).toBe('working')
+  expect(p.after(1000)).toBe('idle')
+})
+
 it('leaves a question waiting and requires new work after the answer', () => {
   const p = pane('gemini')
   p.draw(AGENTS.gemini!.works)

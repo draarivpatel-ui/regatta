@@ -59,8 +59,9 @@ function returnedPrompt(agent: AgentKind, bottom: string): boolean {
     case 'gemini':
       return inputBoxOpen(agent, rows)
     case 'codex':
-      // A helper can outlive a normal answer. Only take the unreported end after Escape.
-      return /^■ Conversation interrupted\b.*\n[›»] Ask Codex/mu.test(bottom) && inputBoxOpen(agent, rows)
+      // A helper can outlive a normal answer, and Escape. Only take the unreported end after Escape of a chat without one:
+      // with a helper the status line names the chat.
+      return !/\bMain \[default\]/u.test(bottom) && /^■ Conversation interrupted\b.*\n[›»] Ask Codex/mu.test(bottom) && inputBoxOpen(agent, rows)
     case 'opencode':
       return (
         rows.at(-4)?.trim() === '┃' &&
