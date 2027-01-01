@@ -217,3 +217,17 @@ it('keeps the usual wait while OpenCode still counts a command in the background
   expect(p.after(7000)).toBe('working')
   expect(p.after(1000)).toBe('quiet')
 })
+
+it.each([
+  ['opencode', 'a key', '\x1b[1;3A'],
+  ['opencode', 'a click', '\x1b[<0;12;1M'],
+  ['grok', 'a key', '\t'],
+  ['grok', 'a click', '\x1b[<0;90;1M']
+] as [AgentKind, string, string][])('keeps the usual wait in %s after %s that can show another chat', (agent, _, input) => {
+  const p = pane(agent)
+  p.draw(AGENTS[agent]!.works)
+  p.s.onInput(input)
+  p.draw(AGENTS[agent]!.over)
+  expect(p.after(7000)).toBe('working')
+  expect(p.after(1000)).toBe('quiet')
+})

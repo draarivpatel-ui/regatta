@@ -297,7 +297,8 @@ export class StatusTracker {
     if (this.turnWork && !isTerminalReport(data)) this.returnedAt = Infinity
     if (!data && this.turnWork) this.turnWork = 'sent' // a resize can hide the work row
     // A key or a click can move Gemini's focus into a command that still runs. It then hides its work row, and the command may be silent.
-    if (this.agent === 'gemini' && data && (!isTerminalReport(data) || data.includes('\x1b[<0;'))) this.turnWork = null
+    // In OpenCode and Grok it can show another chat, which is at rest. Codex keeps its sign: there the end comes from Escape.
+    if (this.agent !== 'codex' && data && (!isTerminalReport(data) || data.includes('\x1b[<0;'))) this.turnWork = null
     if (!submit) {
       this.touchedAt = this.now()
       return null
