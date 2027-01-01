@@ -592,8 +592,13 @@ describe('scanStorage scan sharing', () => {
     try {
       const first = scanStorage(deps({ worktreesDir: firstTrees }))
       const second = scanStorage(deps({ worktreesDir: secondTrees }))
+      const calls = () => shim.calls().filter(([cmd, sub]) => cmd === 'worktree' && sub === 'list')
+      for (let waited = 0; waited < 200 && calls().length === 0; waited++) {
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+      expect(calls()).toHaveLength(1)
       await new Promise((resolve) => setTimeout(resolve, 150))
-      expect(shim.calls().filter(([cmd, sub]) => cmd === 'worktree' && sub === 'list')).toHaveLength(1)
+      expect(calls()).toHaveLength(1)
       await Promise.all([first, second])
       expect(shim.calls().filter(([cmd, sub]) => cmd === 'worktree' && sub === 'list')).toHaveLength(2)
     } finally {
@@ -608,7 +613,7 @@ describe('scanStorage git answer limits', () => {
     const worktreesDir = temp('regatta-storage-slow-config-')
     addWorktree(repo, worktreesDir, 'proj', 'slow-config')
     const marker = join(temp('regatta-storage-config-marker-'), 'slowed')
-    const shim = wrapGit(`if [ "$sub" = config ] && [ "$sub2" = -z ] && [ ! -e '${marker}' ]; then touch '${marker}'; sleep 16; fi`)
+    const shim = wrapGit(`if [ "$sub" = config ] && [ "$sub2" = -z ] && [ ! -e '${marker}' ]; then touch '${marker}'; sleep 20; fi`)
     try {
       const row = rowOf(await scanStorage(deps({ worktreesDir })), 'slow-config')
       expect(row.state).toBe('unknown')
