@@ -319,6 +319,7 @@ export default async function panesReturn() {
       const button = returned(t, 0).locator('[data-testid=returned-start]')
       t.check('after a restart its chat can go on', (await button.innerText()) === 'Continue chat')
       await button.click()
+      await until(t, async () => (await t.win.locator('[data-testid=returned-pane]').count()) === 2)
       await returned(t, 1).locator('[data-testid=returned-start]').click()
       await until(t, async () => (await t.textOf(0)).includes('codex continues ' + chat().chat))
       t.check('a click that gives it the keys is still kept', (await press(t, 'codex')) === '' && chat().chat !== null)
