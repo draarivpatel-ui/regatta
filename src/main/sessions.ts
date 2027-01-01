@@ -1198,7 +1198,7 @@ export class SessionManager {
     if (event === 'UserPromptSubmit' && typeof payload === 'object' && payload !== null) {
       const prompt = (payload as Record<string, unknown>)['prompt']
       // Sent while it is at work: it has the id of the turn at work.
-      if (s.stepOpen && !s.onlyHelpers && s.promptId && s.promptId === fields['prompt_id'] && !isOwnNote(prompt)) {
+      if (s.stepOpen && !s.onlyHelpers && (s.promptId ? s.promptId === fields['prompt_id'] : s.mayGoOn) && !isOwnNote(prompt)) {
         s.waitingPrompts = (s.waitingPrompts ?? 0) + 1
         s.waitedOn ??= s.lastPrompt
       }
