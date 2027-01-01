@@ -1802,6 +1802,8 @@ export interface OwnedWorktree {
   modulesClone?: ModulesClone | null
   /** The name to keep its commits under, below `refs/regatta/discarded/`. Defaults to the folder's name. */
   keepAs?: string
+  /** Storage checks its selection again after parking commits, before the final process check and rename. */
+  beforeMove?: () => Promise<void>
   /**
    * True for a temporary worktree that exists only during one operation and is never shown: a
    * baseline, the one checks run in, the one a merge is built in. It is removed (forced) whatever
@@ -2443,6 +2445,14 @@ export async function trashOwnedWorktree(record: OwnedWorktree): Promise<Worktre
     }
   }
 
+  try {
+    await record.beforeMove?.()
+  } catch (err) {
+    await tryGit(['worktree', 'unlock', target], effectiveRoot).catch(() => null)
+    cleanupFailedEntry()
+    return { ...keep(`${path} was kept: ${errorText(err)}`), keepRef }
+  }
+
   // Ask who is inside once more, directly before the move: a program may have started in the lane
   // while the steps above ran (each git step can take seconds), and the first check is then stale.
   // What is found now keeps the lane with the same sentence, and undoes what the steps before did
@@ -2457,6 +2467,7 @@ export async function trashOwnedWorktree(record: OwnedWorktree): Promise<Worktre
   }
 
   try {
+    if (!sameWorktree(target, record.identity) || !lstatSync(target).isDirectory()) throw new Error('The worktree changed before the move.')
     renameSync(target, trashPath)
   } catch (err) {
     await tryGit(['worktree', 'unlock', target], effectiveRoot).catch(() => null)

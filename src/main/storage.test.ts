@@ -10,6 +10,7 @@ import { basename, join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import type { LeftoverWorktree, StorageMeasurement, StorageReport } from '../shared/types'
 import { listTrash, provideModules, setGitOpsHooksSandbox } from './heats/git-ops'
+import { withRepoLock } from './heats/repo-lock'
 import { cancelStorageMeasurements, closeStorage, emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, waitForStorageMeasurements, type StorageDeps, type StorageScanOptions } from './storage'
 
 vi.setConfig({ hookTimeout: 120_000 })
@@ -1834,6 +1835,53 @@ describe('removeWorktrees', () => {
       shim.stop()
     }
     expect(rowOf(await scanStorage(d), 'clean').removable).toBe(true)
+  }, 30000)
+
+  it('keeps a different branch checked out while Move waits for the repository', async () => {
+    const { repo, deps: d, clean } = setup()
+    const shown = rowOf(await scanStorage(d), 'clean')
+    let moving!: ReturnType<typeof removeWorktrees>
+    await withRepoLock(repo, async () => {
+      const gate = join(temp('regatta-storage-queued-'), 'go')
+      const shim = wrapGit(gitWaitsBySignal(`[ "$sub2" = --git-common-dir ] && [ "$PWD" = '${realpathSync(repo)}' ]`, gate))
+      try {
+        moving = removeWorktrees(d, [clean], {}, { [clean]: shown })
+        await vi.waitUntil(() => existsSync(`${gate}.once`), { timeout: 10_000, interval: 10 })
+        sh(['switch', '-qc', 'regatta/other'], clean)
+        sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], clean)
+      } finally {
+        writeFileSync(gate, 'go')
+        shim.stop()
+      }
+    })
+    const result = await moving
+    expect(result.moved).toEqual([])
+    expect(rowOf(result, 'clean').reason).toMatch(/branch/i)
+    expect(sh(['log', '-1', '--format=%s'], clean).trim()).toBe('only here')
+  }, 30000)
+
+  it('keeps a changed branch even at the same commit until it is selected again', async () => {
+    const { deps: d, clean } = setup()
+    await scanStorage(d)
+    sh(['switch', '-q', '--detach'], clean)
+    const result = await removeWorktrees(d, [clean])
+    expect(result.moved).toEqual([])
+    expect(rowOf(result, 'clean').reason).toMatch(/branch/i)
+    expect((await removeWorktrees(d, [clean])).moved).toEqual([clean])
+  }, 30000)
+
+  it('keeps a branch switched while its commits are being parked', async () => {
+    const { deps: d, clean } = setup()
+    await scanStorage(d)
+    const shim = wrapGit(`if [ "$sub" = commit-tree ]; then '${REAL_GIT}' -C '${clean}' switch -qc regatta/other || exit 1; fi`)
+    try {
+      const result = await removeWorktrees(d, [clean])
+      expect(result.moved).toEqual([])
+      expect(rowOf(result, 'clean').reason).toMatch(/branch/i)
+      expect(sh(['branch', '--show-current'], clean).trim()).toBe('regatta/other')
+    } finally {
+      shim.stop()
+    }
   }, 30000)
 
   it('ignores input that is not a list of paths', async () => {
