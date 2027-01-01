@@ -90,9 +90,7 @@ function folderId(path: string): string | null {
   try {
     const st = statSync(path, { bigint: true })
     return st.isDirectory() ? `${st.ino}:${st.birthtimeNs}` : null
-  } catch {
-    return null
-  }
+  } catch { return null }
 }
 
 /** The real folder a setup command was typed for. Links are followed even while their target is not there, with a loop limit. */
@@ -105,15 +103,10 @@ function realFolder(path: string): string | null {
     seen.add(at)
     let next: string | null = null
     try {
-      for (let part = at; part !== dirname(part); part = dirname(part)) {
-        if (lstatSync(part, { throwIfNoEntry: false })?.isSymbolicLink()) {
-          next = resolve(dirname(part), readlinkSync(part), relative(part, at))
-          break
-        }
+      for (let part = at; part !== dirname(part) && !next; part = dirname(part)) {
+        if (lstatSync(part, { throwIfNoEntry: false })?.isSymbolicLink()) next = resolve(dirname(part), readlinkSync(part), relative(part, at))
       }
-    } catch {
-      return null
-    }
+    } catch { return null }
     if (!next) return links > 0 ? canonical(at) : null
     at = next
   }
@@ -128,17 +121,16 @@ function whichFolder(path: string): string {
 /**
  * Setup commands keyed by the folder itself, not by one spelling of it. A direct path to the folder
  * wins over a link or another spelling of the same folder; anything left is kept in order. This is
- * what lets Settings show, replace and clear the same command main will run. `folderOf` says null for
- * a folder that is not there.
+ * what lets Settings show, replace and clear the same command main will run.
  */
-function bySetupFolder(commands: Record<string, string>, folderOf: (spelling: string, command: string) => SetupFolder | null): { commands: Record<string, string>; folders: Record<string, SetupFolder> } {
+function bySetupFolder(commands: Record<string, string>, folderOf: (spelling: string, command: string) => SetupFolder): { commands: Record<string, string>; folders: Record<string, SetupFolder> } {
   const entries = Object.entries(commands).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
   const best = new Map<string, { command: string; score: number }>()
   const folders: Record<string, SetupFolder> = {}
   for (const [spelling, command] of entries) {
     const note = folderOf(spelling, command)
-    if (note) folders[spelling] = { ...note, command }
-    const key = note?.folder ?? spelling
+    folders[spelling] = { ...note, command }
+    const key = note.folder
     const score = spellingScore(spelling, key)
     const old = best.get(key)
     if (!old || score > old.score) best.set(key, { command, score })
@@ -211,19 +203,11 @@ export class SettingsStore {
   }
 
   /** Which folder one setup spelling means, using the note it already has when there is one. */
-  private setupFolderOf(spelling: string, command: string, changing = false): SetupFolder | null {
+  private setupFolderOf(spelling: string, command: string, changing = false): SetupFolder {
     const real = realFolder(spelling)
     const now = real ? folderId(spelling) : null
-    const stored = this.data.setupFolders
-    const notes: [string, SetupFolder][] = []
-    if (typeof stored === 'object' && stored !== null) {
-      for (const [at, note] of Object.entries(stored)) {
-        if (typeof note === 'object' && note !== null && typeof note.folder === 'string') notes.push([at, note])
-      }
-    }
-    const written =
-      notes.find(([at, note]) => at === spelling && note.command === command)?.[1] ??
-      notes.find(([, note]) => note.command === command && (note.folder === real || note.folder === spelling))?.[1] ??
+    const notes = Object.entries(this.data.setupFolders ?? {}).filter((entry): entry is [string, SetupFolder] => typeof entry[1] === 'object' && entry[1] !== null && typeof entry[1].folder === 'string')
+    const written = notes.find(([at, note]) => at === spelling && note.command === command)?.[1] ?? notes.find(([, note]) => note.command === command && (note.folder === real || note.folder === spelling))?.[1] ??
       (changing ? notes.find(([, note]) => note.folder === real || note.folder === spelling)?.[1] : undefined)
     if (written) {
       if (typeof written.id === 'string') return { folder: now === written.id && real !== null ? real : written.folder, id: written.id, command }
