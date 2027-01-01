@@ -371,8 +371,6 @@ export interface WorkspaceInfo {
   root: string
   name: string
   recent: string[]
-  /** The same folder with links and capitalization resolved, for per-project settings keys. */
-  canonicalRoot?: string
 }
 
 export interface AppInfo {

@@ -104,7 +104,7 @@ export function GeneralSection({ prefs, onPatch }: SectionProps): React.JSX.Elem
         <div className="min-w-0 flex-1">
           <p className="text-[13px] font-medium">Setup command for isolated panes</p>
         </div>
-        <ProjectSetupCommand key={workspace?.canonicalRoot ?? workspace?.root ?? ''} prefs={prefs} onPatch={onPatch} root={workspace?.canonicalRoot ?? workspace?.root ?? ''} />
+        <ProjectSetupCommand key={workspace?.root ?? ''} prefs={prefs} onPatch={onPatch} root={workspace?.root ?? ''} />
       </div>
       <div className="mt-5 flex items-center gap-3">
         <div className="min-w-0 flex-1">

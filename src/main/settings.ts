@@ -1,31 +1,21 @@
 // Small JSON settings file in the app's user data folder.
 
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { isCustomAgentKind } from '../shared/agents'
 import type { CustomAgentConfig, CustomAgentDraft, Prefs, WorkspaceInfo } from '../shared/types'
 import { writeFileAtomic } from './atomic'
-import { canonical } from './paths'
-
-interface SetupFolder {
-  folder: string
-  /** Inode and birth time of that folder, when known: they let a moved folder be followed without trusting a link. */
-  id?: string
-  /** 0.1.15 may write another one under the same spelling. That one is for the folder the spelling leads to then. */
-  command: string
-}
 
 interface StoredSettings {
   workspaceRoot: string | null
   recent: string[]
   prefs: Prefs
   customAgents: CustomAgentConfig[]
-  /** By the spelling used in `prefs.projectSetupCommands`: the real folder each command was written for. 0.1.15 keeps this and does not use it. */
-  setupFolders?: Record<string, SetupFolder>
 }
 
 export const DEFAULT_PREFS: Prefs = { notifications: true, quietAfterSec: 8, confirmClosePane: false, theme: 'harbor', accent: null, labs: { video: false, board: false, anywhere: false }, welcomeSeen: false }
+
 
 function sanitizeCustomAgent(raw: unknown): CustomAgentConfig | null {
   if (typeof raw !== 'object' || raw === null) return null
@@ -68,81 +58,6 @@ function validDraft(draft: CustomAgentDraft): { name: string; command: string; a
   return { name, command, args: [...draft.args] }
 }
 
-function diskOf(path: string): string | undefined {
-  return /^\/Volumes\/[^/]+/.exec(path)?.[0]
-}
-
-function pathParts(path: string): string[] {
-  return path.split(/[\\/]/).filter(Boolean)
-}
-
-/** How much of `folder`'s real spelling matches its canonical key, counted from the folder upward. */
-function spellingScore(folder: string, key: string): number {
-  const a = pathParts(folder)
-  const b = pathParts(key)
-  let score = 0
-  while (score < a.length && score < b.length && a[a.length - score - 1] === b[b.length - score - 1]) score += 1
-  return score
-}
-
-function folderId(path: string): string | null {
-  try {
-    const st = statSync(path, { bigint: true })
-    return st.isDirectory() ? `${st.ino}:${st.birthtimeNs}` : null
-  } catch {
-    return null
-  }
-}
-
-/** The real folder a setup command was typed for. Links are followed even while their target is not there, with a loop limit. */
-function realFolder(path: string): string | null {
-  let at = resolve(path)
-  const seen = new Set<string>()
-  for (let links = 0; links < 20; links++) {
-    if (existsSync(at)) return canonical(at)
-    if (seen.has(at)) return null
-    seen.add(at)
-    let next: string | null = null
-    try {
-      for (let part = at; part !== dirname(part); part = dirname(part)) {
-        if (lstatSync(part, { throwIfNoEntry: false })?.isSymbolicLink()) {
-          next = resolve(dirname(part), readlinkSync(part), relative(part, at))
-          break
-        }
-      }
-    } catch {
-      return null
-    }
-    if (!next) return links > 0 ? canonical(at) : null
-    at = next
-  }
-  return null
-}
-
-function whichFolder(path: string): string {
-  return realFolder(path) ?? canonical(path)
-}
-
-/**
- * Setup commands keyed by the folder itself, not by one spelling of it. A direct path to the folder
- * wins over a link or another spelling of the same folder; anything left is kept in order. This is
- * what lets Settings show, replace and clear the same command main will run.
- */
-function bySetupFolder(commands: Record<string, string>, folderOf: (spelling: string, command: string) => SetupFolder): { commands: Record<string, string>; folders: Record<string, SetupFolder> } {
-  const entries = Object.entries(commands).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-  const best = new Map<string, { command: string; score: number }>()
-  const folders: Record<string, SetupFolder> = {}
-  for (const [spelling, command] of entries) {
-    const note = folderOf(spelling, command)
-    folders[spelling] = { ...note, command }
-    const key = note.folder
-    const score = spellingScore(spelling, key)
-    const old = best.get(key)
-    if (!old || score > old.score) best.set(key, { command, score })
-  }
-  return { commands: Object.fromEntries([...best.entries()].map(([key, entry]) => [key, entry.command])), folders }
-}
-
 export class SettingsStore {
   private data: StoredSettings = { workspaceRoot: null, recent: [], prefs: { ...DEFAULT_PREFS }, customAgents: [] }
   private readonly file: string
@@ -163,7 +78,6 @@ export class SettingsStore {
     } catch {
       // A broken settings file falls back to defaults.
     }
-    this.setupCommands()
   }
 
   private save(next: StoredSettings): void {
@@ -184,10 +98,7 @@ export class SettingsStore {
 
   workspace(fallbackRoot: string): WorkspaceInfo {
     const root = this.openFolder(fallbackRoot)
-    const key = whichFolder(root)
-    // A folder on another disk is another one, without a look at it.
-    const elsewhere = (path: string): boolean => path.startsWith('/Volumes/') && diskOf(path) !== diskOf(key)
-    return { root, name: basename(root) || root, recent: this.data.recent.filter((r) => r !== root && (elsewhere(r) || canonical(r) !== key)), canonicalRoot: key }
+    return { root, name: basename(root) || root, recent: this.data.recent.filter((r) => r !== root) }
   }
 
   /**
@@ -204,61 +115,18 @@ export class SettingsStore {
   }
 
   prefs(): Prefs {
-    return this.data.prefs.projectSetupCommands ? { ...this.data.prefs, projectSetupCommands: this.setupCommands() } : this.data.prefs
+    return this.data.prefs
   }
 
-  private setupFolderOf(spelling: string, command: string): SetupFolder {
-    const real = realFolder(spelling)
-    const now = real ? folderId(spelling) : null
-    const notes = Object.entries(this.data.setupFolders ?? {}).filter((entry): entry is [string, SetupFolder] =>
-      typeof entry[1] === 'object' && entry[1] !== null && typeof entry[1].folder === 'string'
-    )
-    // The spelling is the only tie to its note after a link is pointed at another project.
-    const bySpelling = notes.find(
-      ([at, note]) => at === spelling && note.command === command
-    )?.[1]
-    // The visible key can already be normalized away from the spelling that first made the note.
-    const byFolder = notes.find(
-      ([, note]) => note.command === command && (note.folder === real || note.folder === spelling)
-    )?.[1]
-    const written = bySpelling ?? byFolder
-    if (written) {
-      if (real === written.folder) return { folder: written.folder, ...(now ? { id: now } : {}), command }
-      if (typeof written.id === 'string') return { folder: now === written.id && real !== null ? real : written.folder, id: written.id, command }
-      const old = folderId(written.folder)
-      return { folder: written.folder, ...(old ? { id: old } : {}), command }
-    }
-    return { folder: real ?? canonical(spelling), ...(now ? { id: now } : {}), command }
-  }
-
-  /**
-   * The setup commands by their real folders. A spelling is looked up once and the folder written down: a link that is
-   * pointed at another project later does not take the command there. When the folder itself moves, its number says so.
-   */
-  private setupCommands(): Record<string, string> {
-    const known = this.data.setupFolders ?? {}
-    const { commands, folders } = bySetupFolder(this.data.prefs.projectSetupCommands ?? {}, (spelling, command) => this.setupFolderOf(spelling, command))
-    if (JSON.stringify(folders) !== JSON.stringify(known)) {
-      const data = { ...this.data, setupFolders: folders }
-      try {
-        this.save(data)
-      } catch {
-        // A full disk: it holds for now, and the next start tries again.
-        this.data = data
-      }
-    }
-    return commands
-  }
-
-  /** The setup command typed for this project, found by the folder itself rather than its spelling. */
+  /** The setup command stored under exactly this project path. */
   projectSetup(project: string): string {
-    return this.setupCommands()[whichFolder(project)] ?? ''
+    const command: unknown = this.data.prefs.projectSetupCommands?.[project]
+    return typeof command === 'string' ? command : ''
   }
 
   /** Remembers a folder chosen for a pane with the recent projects, without making it the open project. */
   rememberFolder(root: string): void {
-    const key = canonical(root)
-    const recent = [root, ...this.data.recent.filter((r) => r !== root && canonical(r) !== key)].slice(0, 8)
+    const recent = [root, ...this.data.recent.filter((r) => r !== root)].slice(0, 8)
     this.save({ ...this.data, recent })
   }
 
@@ -289,28 +157,12 @@ export class SettingsStore {
   }
 
   setPrefs(patch: Partial<Prefs>): Prefs {
-    const next = { ...patch }
-    let { setupFolders } = this.data
-    if (next.projectSetupCommands) {
-      // The window names folders the way `prefs` did. One of those stays what it is, also when a link took its place.
-      // This also leaves only whole notes.
-      this.setupCommands()
-      const result = bySetupFolder(next.projectSetupCommands, (spelling, command) => this.setupFolderOf(spelling, command))
-      next.projectSetupCommands = result.commands
-      setupFolders = Object.fromEntries(
-        Object.entries(result.commands).flatMap(([folder, command]) => {
-          const note = Object.values(result.folders).find((written) => written.folder === folder && written.command === command)
-          return note ? [[folder, note]] : []
-        })
-      )
-    }
-    this.save({ ...this.data, ...(setupFolders ? { setupFolders } : {}), prefs: { ...this.data.prefs, ...next } })
-    return this.prefs()
+    this.save({ ...this.data, prefs: { ...this.data.prefs, ...patch } })
+    return this.data.prefs
   }
 
   setWorkspace(root: string): void {
-    const key = canonical(root)
-    const recent = [root, ...this.data.recent.filter((r) => r !== root && canonical(r) !== key)].slice(0, 8)
+    const recent = [root, ...this.data.recent.filter((r) => r !== root)].slice(0, 8)
     this.save({ ...this.data, workspaceRoot: root, recent })
     this.opened = null
   }
