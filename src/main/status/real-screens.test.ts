@@ -172,7 +172,7 @@ describe('a working row beats the input box', () => {
     expect(rest('gemini', `${GEMINI_READY}\n${below}`)).toBe('quiet')
   })
 
-  it('gemini: still working right after a prompt was sent, idle again after eight silent seconds', () => {
+  it('gemini: still working right after a prompt was sent, idle again once its sign of work is gone and it is silent', () => {
     let at = 1_000_000
     const s = tracker('gemini', () => at)
     s.onScreen(GEMINI_READY)
@@ -190,7 +190,7 @@ describe('a working row beats the input box', () => {
     at += 20_000
     s.onOutput('x')
     s.onScreen(GEMINI_READY)
-    at += 7_000
+    at += 1_000
     s.tick()
     expect(s.get().state).toBe('working')
     at += 1_000

@@ -1584,3 +1584,19 @@ describe('the end of a turn of Codex (as 0.180.0 reports and paints it)', () => 
     expect(calls).toEqual(['start', 'end', 'start', 'end', 'start'])
   })
 })
+
+describe('the end of a turn that no agent reports', () => {
+  const BOX = `${'▄'.repeat(80)}\r\n *   Type your message or @path/to/file\r\n${'▀'.repeat(80)}\r\n`
+
+  it('closes the step soon, so what the person changes next is not in it', async () => {
+    const { manager, calls } = setup(agent('gemini', 'output'), () => {})
+    const { id } = await manager.create({ agent: 'gemini', cols: 80, rows: 24 })
+    manager.write(id, 'write a.txt\r')
+    await flush()
+    ptys[0]!.data(`\x1b[2J\x1b[H ⠋ Thinking... (esc to cancel, 6s)\r\n${BOX}`)
+    await vi.waitUntil(() => manager.get(id)!.status.reason.startsWith('busy'))
+    ptys[0]!.data(`\x1b[2J\x1b[H✦ Wrote a.txt.\r\n${BOX}`)
+    await vi.waitUntil(() => calls.includes('end'), { timeout: 3500 })
+    expect([manager.get(id)!.status.state, calls]).toEqual(['idle', ['start', 'end']])
+  })
+})

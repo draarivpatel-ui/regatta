@@ -9,6 +9,7 @@
 //   tick      time passing
 //
 // Silence never counts as finished. A silent agent is "quiet" until something says otherwise.
+// Silence together with a sign of work that left the screen does: see SHOWS_WORK.
 
 import { isCustomAgentKind } from '../../shared/agents'
 import type { AgentKind, SessionState, SessionStatus, SignalSource } from '../../shared/types'
@@ -33,6 +34,16 @@ const ANSWER_MARKS: Partial<Record<AgentKind, RegExp>> = { claude: /^\s*⏺/u, q
 const ECHO_MS = 1000
 /** Codex reports the end of a turn before it paints it. A sign of work on the screen this soon after is the old one. */
 const LAST_PAINT_MS = 500
+/**
+ * These agents keep a sign of work on the screen for the whole turn and draw all the time meanwhile: measured with Codex
+ * 0.180.0, Gemini CLI 0.74.1, Qwen Code 0.35.1, OpenCode 2.7.0 and Grok 2.0.31, they sent something at least every 0.4 s, also
+ * in a long tool, a stalled answer or a retry. So the sign gone and nothing sent for this long is the end of the turn.
+ * One of both is not enough: a narrow pane cuts the sign off, and a frozen agent sends nothing.
+ */
+const SHOWS_WORK: ReadonlySet<AgentKind> = new Set<AgentKind>(['codex', 'gemini', 'qwen', 'opencode', 'grok'])
+const TURN_OVER_MS = 1500
+/** A spinner at the start of a row, whatever stands behind it. */
+const SPINS = /^\s*[\u2801-\u28ff]\s/mu
 
 /**
  * Claude Code runs its helper agents in the background: it ends the turn, they go on, and it starts again by itself when one
@@ -58,6 +69,12 @@ export class StatusTracker {
   private bare = false
   /** The screen, as last read, ends with the agent's empty input box and shows no sign of work. */
   private boxOpen = false
+  /** A prompt or an answer went in, and no sign of work was on the screen since. */
+  private awaitsWork = false
+  /** The screen, as last read, shows no sign of work and no question. */
+  private restful = false
+  /** When the agent last sent anything at all, also what nobody sees. */
+  private lastBytesAt = -Infinity
   /** Text of the question currently shown, and of the last question the user answered. */
   private liveQuestion: string | null = null
   private answeredQuestion: string | null = null
@@ -116,6 +133,8 @@ export class StatusTracker {
 
   /** Raw output arrived. Only counts as activity. */
   onOutput(chunk: string): SessionStatus | null {
+    this.restful = false // until the screen is read again
+    this.lastBytesAt = this.now()
     // For a program Regatta does not know, the bell alone is a sign of life too.
     const rang = !this.screenGuesses && chunk.includes('\x07')
     if (this.isFinal() || (!hasVisibleText(chunk) && !rang)) return null
@@ -159,6 +178,7 @@ export class StatusTracker {
     const lastLine = filled[filled.length - 1]?.text ?? ''
     this.bare = looksLikeShellPrompt(this.agent, lastLine) || looksLikeAgentPrompt(this.agent, lastLine)
     this.boxOpen = false
+    this.restful = false
     if (!this.screenGuesses) {
       // A program Regatta does not know may use the same words and prompts for something else entirely.
       // Output activity, the bell, time and the process exit are all its status may use.
@@ -174,6 +194,9 @@ export class StatusTracker {
     this.liveDialog = dialog?.text ?? null
     if (!dialog) this.answeredDialog = null
     else if (dialog.text !== this.answeredDialog) return this.set('waiting', dialog.label, 'output')
+
+    if (matchWorking(screen) !== null || SPINS.test(screen)) this.awaitsWork = false
+    else this.restful = !dialog
 
     // The lowest question on screen is live if the cursor sits on it, or if nobody answered it
     // and the agent has not started working again below it.
@@ -219,7 +242,7 @@ export class StatusTracker {
   /** The user typed into the pane, or it got another size (no data). Enter counts as a submit. */
   onInput(data: string, submit = /[\r\n]/.test(data)): SessionStatus | null {
     if (this.isFinal()) return null
-    this.boxOpen = false // until the screen is read again
+    this.boxOpen = this.restful = false // until the screen is read again
     if (!submit) {
       this.touchedAt = this.now()
       return null
@@ -227,6 +250,7 @@ export class StatusTracker {
     this.touchedAt = -Infinity
     this.lastSubmitAt = this.now()
     this.turnEndedAt = -Infinity
+    this.awaitsWork = true
     const s = this.status.state
     if (s === 'waiting') {
       if (this.liveDialog !== null) this.answeredDialog = this.liveDialog
@@ -330,6 +354,9 @@ export class StatusTracker {
     const s = this.status.state
     if (s !== 'working' && s !== 'starting' && !(s === 'quiet' && this.boxOpen)) return null
     if (this.status.source === 'hook' && this.hookAuthority(t)) return null
+    if (s === 'working' && this.turnLooksOver(t)) {
+      return this.boxOpen ? this.set('idle', 'at its input box', 'timer') : this.set('quiet', 'shows no work', 'timer')
+    }
     const silentFor = t - Math.max(this.lastOutputAt, this.status.since)
     if (s === 'quiet' ? t - this.lastOutputAt >= this.quietAfterMs : silentFor >= this.quietAfterMs) {
       // Silent for so long, its input box empty and no sign of work on the screen: it is ready for a prompt.
@@ -337,6 +364,11 @@ export class StatusTracker {
       return this.set('quiet', `no output for ${Math.round(silentFor / 1000)} s`, 'timer')
     }
     return null
+  }
+
+  /** Its sign of work is gone and it sends nothing any more. What the user changes from now on is not its work. */
+  private turnLooksOver(t: number): boolean {
+    return SHOWS_WORK.has(this.agent) && this.restful && !this.awaitsWork && t - this.lastBytesAt >= Math.min(TURN_OVER_MS, this.quietAfterMs)
   }
 
   /** Agents with hooks are trusted over screen guesses once they have spoken. */
