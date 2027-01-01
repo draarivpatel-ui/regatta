@@ -182,6 +182,16 @@ describe('a scheduled resume and the message on the screen', () => {
     expect(pane.written).toEqual(['my own words'])
   })
 
+  it('clears the hold in the tracker when the card is dismissed', async () => {
+    const { manager, id, print } = await setup()
+    await print('Usage limit reached. Try again in 1h.\r\n\r\n› Ask Codex to do anything\r\n\r\n  GPT-6 Sol default · /tmp/project\r\n')
+    expect(manager.get(id)!.status).toMatchObject({ state: 'waiting', reason: expect.stringMatching(/^hit its usage limit/) })
+    manager.dismissLimit(id)
+    expect(manager.get(id)!.status).toMatchObject({ state: 'idle', reason: 'at its input box' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(manager.get(id)!.status.state).toBe('idle')
+  })
+
   it('types nothing once the message, and the card with it, is gone', async () => {
     const { id, relay, limit, print, pane } = await setup()
     await print('Usage limit reached. Try again in 1h.\r\n')

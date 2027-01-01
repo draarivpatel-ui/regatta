@@ -125,6 +125,15 @@ describe.each(Object.entries(AGENTS) as [AgentKind, Case][])('the end of a turn 
     p.silent(2000)
     expect(p.state()).toBe(rests)
   })
+
+  it.each(['thinking', 'reasoning'])('is not held back by the bare word %s in the answer', (word) => {
+    const p = pane(agent)
+    p.s.onInput('fix the tests\r')
+    p.draws(works)
+    p.draws(`The answer mentions ${word}.\n\n${over}`)
+    p.silent(2000)
+    expect(p.state()).toBe(rests)
+  })
 })
 
 it('a narrow pane that cuts the sign of work off does not end the turn: the spinner is still there', () => {

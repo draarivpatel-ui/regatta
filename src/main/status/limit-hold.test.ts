@@ -129,4 +129,14 @@ describe('at its usage limit', () => {
     expect(s.onLimitGone()).toMatchObject({ state: 'working', reason: 'answered' })
     expect(s.onLimitGone()).toBeNull()
   })
+
+  it('lets Aider work again when a silent retry succeeds after the quiet timer made the hold', () => {
+    const { s, wait, draw } = pane('aider')
+    s.onInput('T:limit\r')
+    draw(`⠋ Waiting for openai/test-model\n${AIDER}`)
+    expect(s.onLimit('')).toBeNull()
+    expect(wait(9000)).toBe('waiting')
+    draw(`${AIDER}\nwrote a.ts\n${'─'.repeat(100)}\n>`)
+    expect(s.get().state).toBe('working')
+  })
 })

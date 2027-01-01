@@ -1654,4 +1654,34 @@ describe('a prompt sent while Claude Code is at work (as 2.1.358 reports it)', (
     await hook('Interrupt', { prompt_id: 'two', source: 'user', reason: 'stop' })
     expect([state(), calls]).toEqual(['idle', ['start', 'end', 'start', 'end']])
   })
+
+  it.each([
+    ['PreCompact before SessionStart', ['PreCompact', 'SessionStart']],
+    ['SessionStart before PreCompact', ['SessionStart', 'PreCompact']]
+  ] as const)('keeps its step open through an automatic compaction, with %s', async (_, events) => {
+    const { calls, hook } = await atWork()
+    await hook('UserPromptSubmit', { prompt: 'second', prompt_id: 'one' })
+    await hook('Stop', { prompt_id: 'one' })
+    expect(calls).toEqual(['start', 'end', 'start'])
+    for (const event of events) await hook(event, event === 'SessionStart' ? { source: 'compact' } : { trigger: 'auto' })
+    await hook('PreToolUse', { prompt_id: 'two' })
+    expect(calls).toEqual(['start', 'end', 'start'])
+    await hook('PostToolUse', { prompt_id: 'two' })
+    await hook('Stop', { prompt_id: 'two' })
+    expect(calls).toEqual(['start', 'end', 'start', 'end'])
+  })
+
+  it('keeps its step open when the person types /compact in its turn', async () => {
+    const { manager, id, calls, hook } = await atWork()
+    await hook('UserPromptSubmit', { prompt: 'second', prompt_id: 'one' })
+    await hook('Stop', { prompt_id: 'one' })
+    manager.write(id, '/compact\r')
+    await flush()
+    await hook('PreCompact', { trigger: 'manual' })
+    await hook('SessionStart', { source: 'compact' })
+    await hook('PreToolUse', { prompt_id: 'two' })
+    expect(calls).toEqual(['start', 'end', 'start'])
+    await hook('Stop', { prompt_id: 'two' })
+    expect(calls).toEqual(['start', 'end', 'start', 'end'])
+  })
 })
