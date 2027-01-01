@@ -16,7 +16,7 @@ import type { AgentKind, SessionState, SessionStatus, SignalSource } from '../..
 import { hasVisibleText } from './ansi'
 import { openDialog } from './dialogs'
 import { inputBoxOpen } from './input-box'
-import { looksLikeAgentPrompt, looksLikeShellPrompt, matchWaiting, matchWorking } from './patterns'
+import { looksLikeAgentPrompt, looksLikeShellPrompt, matchWaiting, matchWorking, matchWorkingSign } from './patterns'
 
 export interface TrackerOptions {
   now?: () => number
@@ -213,7 +213,7 @@ export class StatusTracker {
       return status
     }
 
-    this.busy = this.agent === 'claude' ? CLAUDE_WORKS.test(bottom) : matchWorking(screen) !== null || SPINS.test(screen)
+    this.busy = this.agent === 'claude' ? CLAUDE_WORKS.test(bottom) : matchWorkingSign(screen) !== null || SPINS.test(screen)
     if (this.busy) this.awaitsWork = false
     else this.restful = !dialog
 
@@ -258,7 +258,7 @@ export class StatusTracker {
     }
     // The rich input boxes of Gemini, Qwen and the others in input-box.ts are no bare prompt. They also stand there
     // while the agent works, and right after a prompt was sent, so alone they say nothing: see tick.
-    this.boxOpen = !authority && inputBoxOpen(this.agent, bottom.split('\n')) && matchWorking(screen) === null
+    this.boxOpen = !authority && inputBoxOpen(this.agent, bottom.split('\n')) && matchWorkingSign(screen) === null
     return null
   }
 
@@ -394,6 +394,14 @@ export class StatusTracker {
     return this.set('working', 'answered', 'output')
   }
 
+  onLimitDismiss(): SessionStatus | null {
+    const held = this.limit !== null && this.status.state === 'waiting' && this.status.reason === this.limit
+    this.limit = null
+    if (!held) return null
+    if (this.busy) return this.set('working', 'shows work', 'output')
+    return this.set(this.boxOpen ? 'idle' : 'quiet', this.boxOpen ? 'at its input box' : 'limit card dismissed', 'output')
+  }
+
   /** Call about once a second for transitions that come from time passing. */
   tick(): SessionStatus | null {
     if (this.isFinal()) return null
@@ -433,7 +441,7 @@ export class StatusTracker {
     this.hooked = false
     this.mayGoOn = false
     // It rests, but below the message that its usage limit is reached.
-    if (this.limit !== null && (state === 'idle' || state === 'quiet')) return this.set('waiting', this.limit, source)
+    if (this.limit !== null && (state === 'idle' || state === 'quiet')) return this.set('waiting', this.limit, 'output')
     if (this.status.state === state && this.status.reason === reason) return null
     const since = this.status.state === state ? this.status.since : this.now()
     this.status = { state, since, reason, source }

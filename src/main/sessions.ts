@@ -616,6 +616,7 @@ export class SessionManager {
     if (!s) return
     const handled = s.info.limit ?? detectLimit(readScreen(s).screen, Date.now())
     s.limitHandled = handled ? { ...handled } : null
+    this.applyStatus(s, s.tracker.onLimitDismiss())
     if (s.info.limit) {
       s.info.limit = null
       this.deps.emit('session:limit', { id, limit: null })
@@ -1169,6 +1170,7 @@ export class SessionManager {
     if (TURN_ENDS.includes(event)) s.endedPromptId = fields['prompt_id']
     if ((event === 'Stop' || event === 'Interrupt') && s.waitingPrompts && !helpersGoOn(event, payload)) return this.nextPrompt(s)
     if (!s.waitingPrompts) s.waitedOn = undefined
+    if (event === 'PreCompact' || (event === 'SessionStart' && fields['source'] === 'compact')) s.mayGoOn = false
     this.applyStatus(s, s.tracker.onHook(event, payload))
     if (!this.usesHooks(s) || !this.deps.steps || s.info.agent === 'shell') return
     if (event === 'UserPromptSubmit') {
