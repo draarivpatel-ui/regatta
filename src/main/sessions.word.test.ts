@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentKind, DetectedAgent } from '../shared/types'
-import { LISTENS } from './status/word'
+import { LISTENS, readWord } from './status/word'
 import { CODEX, QWEN_HELPER, TURNS, type Recorded, type Turn } from './status/word.screens'
 
 let print: (data: string) => void = () => {}
@@ -33,7 +33,7 @@ afterEach(() => {
 
 /** A pane of this agent. `steps` counts what goes into a step: opened and closed. */
 async function pane(kind: AgentKind) {
-  const agent = { kind, name: kind, short: kind, command: kind, args: [], monogram: 'AG', color: '#000000', installed: true, path: `/bin/${kind}`, version: null, signals: kind === 'codex' ? 'notify' : 'output' } as DetectedAgent
+  const agent = { kind, name: kind, short: kind, command: kind, args: [], monogram: 'AG', color: '#000000', installed: true, path: `/bin/${kind}`, version: null, signals: kind === 'codex' ? 'notify' : kind === 'claude' ? 'hooks' : 'output' } as DetectedAgent
   const seen: string[] = []
   let open = false
   const m = (manager = new SessionManager({
@@ -301,6 +301,49 @@ it('takes Qwen Code for working while its helper agent goes on, so what that wri
   await p.wait(1000)
   expect(p.state()).toBe('idle')
   expect(p.stepOpen()).toBe(false)
+})
+
+it('takes Qwen Code for working when the row of its helper is selected', async () => {
+  const { works, says } = TURNS.qwen
+  const p = await pane('qwen')
+  await p.works({ screen: works }, says.works)
+  p.seen.length = 0
+  await p.sends(says.rests)
+  const selected = QWEN_HELPER.replace('    ○︎ Helper task', '  ▸ ○︎ Helper task')
+  expect(selected).not.toBe(QWEN_HELPER)
+  for (let s = 1; s < 6; s++) {
+    await p.shows({ screen: selected.replace('▶ 3s', `▶ ${s}s`) })
+    await p.wait(850)
+  }
+  expect(p.state()).toBe('working')
+  expect(p.stepOpen()).toBe(true)
+})
+
+it.each([
+  ['claude', 'claude-code'],
+  ['aider', 'aider'],
+  ['cursor', 'cursor'],
+  ['amp', 'amp']
+] as const)('does not let a report into a %s pane', async (kind, app) => {
+  const p = await pane(kind)
+  await p.types('fix the tests\r')
+  await p.shows({ screen: '  The answer stands here without a sign of work' })
+  expect(p.state()).toBe('working')
+  for (const state of LOG) await p.sends(say(app, state))
+  await p.wait(1800)
+  expect(p.state()).toBe('working')
+  expect(p.stepOpen()).toBe(true)
+})
+
+it('keeps one timer for a pane when reports arrive in a flood', async () => {
+  const p = await pane('codex')
+  const before = vi.getTimerCount()
+  await p.sends(Array.from({ length: 20 }, () => say('codex', 'working')).join(''))
+  expect(vi.getTimerCount() - before).toBe(1)
+})
+
+it('does not mistake an object property for a reported state', () => {
+  expect(readWord('codex', 'state=constructor:app=codex')).toBeNull()
 })
 
 it('tells Grok once that somebody listens, and no other agent', async () => {
