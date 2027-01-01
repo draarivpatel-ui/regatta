@@ -424,28 +424,69 @@ export default async function twoProjects() {
     })
 
     await t.step('panes with a sign-in menu keep their name and their project', async () => {
+      const shops = ['client-one', 'client-two'].map((client) => join(fixture, client, 'shop'))
+      for (const shop of shops) mkdirSync(shop, { recursive: true })
       for (const session of await invoke(win, 'session:list')) await invoke(win, 'session:remove', session.id)
-      for (const cwd of [outer, inner, plain, outer, inner, plain]) await invoke(win, 'session:create', { agent: 'claude', cols: 80, rows: 24, cwd })
+      for (const cwd of [...shops, inner, ...shops, plain]) await invoke(win, 'session:create', { agent: 'claude', cols: 80, rows: 24, cwd })
       await t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1000))
-      await win.waitForFunction(() => document.querySelectorAll('[data-testid=pane-account]').length === 6, undefined, { timeout: 10000 })
-      const heads = () => win.locator('[data-testid=pane]').evaluateAll((panes) =>
-        panes.map((pane) => ({
+      const heads = () => win.locator('[data-testid=pane]').evaluateAll((panes) => {
+        // What a person can read of a text that is cut with "…" at the end.
+        const seen = (el) => {
+          const box = el?.getBoundingClientRect()
+          if (!box?.width) return ''
+          const text = el.firstChild
+          if (el.scrollWidth <= el.clientWidth || getComputedStyle(el).display === 'inline') return text.data
+          const range = document.createRange()
+          range.selectNodeContents(el)
+          const room = box.right - parseFloat(getComputedStyle(el).fontSize)
+          let length = 0
+          while (length < text.length && (range.setStart(text, length), range.setEnd(text, length + 1), range.getBoundingClientRect().right <= room)) length++
+          return text.data.slice(0, length) + '…'
+        }
+        return panes.map((pane) => ({
           width: Math.round(pane.getBoundingClientRect().width),
-          title: Math.round(pane.querySelector('header .font-mono.font-medium')?.getBoundingClientRect().width ?? 0),
-          project: Math.round(pane.querySelector('[data-testid=pane-project]')?.getBoundingClientRect().width ?? 0),
-          // A short name needs less room.
-          needs: Math.min(45, pane.querySelector('[data-testid=pane-project]')?.scrollWidth || 45)
+          name: seen(pane.querySelector('[data-testid=pane-title]')),
+          project: seen(pane.querySelector('[data-testid=pane-project]')),
+          folder: pane.querySelector('[data-testid=pane-project]')?.title ?? ''
         }))
-      )
-      await win.waitForTimeout(700)
-      await t.shot('04-sign-in-menus-beside-a-panel')
-      const narrow = await heads()
-      t.check('each project can be read beside an open panel', narrow.every((head) => head.project >= head.needs), JSON.stringify(narrow.slice(0, 3)))
+      })
+      const settled = async (panes) => {
+        await win.waitForFunction((count) => document.querySelectorAll('[data-testid=pane-project]').length === count, panes, { timeout: 10000 })
+        let last = ''
+        for (let i = 0; i < 40; i++) {
+          const now = JSON.stringify(await heads())
+          if (now === last) return JSON.parse(now)
+          last = now
+          await win.waitForTimeout(150)
+        }
+        return JSON.parse(last)
+      }
+      const apart = (all) => all.every((one) => one.project.length > 4 && all.every((other) => one.folder === other.folder || one.project !== other.project))
+      const told = (all) => JSON.stringify(all.map(({ width, name, project }) => `${width}: ${name} ${project}`))
+
+      const beside = await settled(6)
+      t.check('beside the open Files panel two projects named shop read differently', apart(beside), told(beside))
       await win.click('[data-testid=panel-files]')
-      await win.waitForTimeout(700)
-      await t.shot('05-sign-in-menus')
-      const wide = await heads()
-      t.check('each name and project can be read', wide.every((head) => head.title > 20 && head.project >= head.needs), JSON.stringify(wide.slice(0, 3)))
+      await win.waitForTimeout(400)
+      const wide = await settled(6)
+      await t.shot('04-sign-in-menus-1600')
+      t.check('at 1600 px each pane says its whole name', wide.every((head) => head.name === 'claude'), told(wide))
+      t.check('at 1600 px two projects named shop read differently', apart(wide), told(wide))
+      await t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 800))
+      await win.waitForTimeout(400)
+      const narrow = await settled(6)
+      await t.shot('05-sign-in-menus-1280')
+      t.check('at 1280 px two projects named shop read differently', apart(narrow), told(narrow))
+
+      const first = win.locator('[data-testid=pane]').first()
+      t.check('the narrow pane has no sign-in button', !(await first.locator('[data-testid=pane-account]').isVisible()))
+      await first.locator('[aria-label="Pane actions"]').click()
+      await win.click('[data-testid=pane-actions-account]')
+      await win.waitForTimeout(300)
+      await t.shot('06-sign-in-from-the-pane-menu')
+      const choices = await win.locator('[data-testid=pane-actions-menu] [popover]').innerText().catch((e) => e.message.slice(0, 80))
+      t.check('its menu offers the sign-ins instead', choices.includes('Default'), choices.replace(/\n/g, ' | '))
+      await win.keyboard.press('Escape')
     })
   } finally {
     results = await t.close()

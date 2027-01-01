@@ -88,7 +88,12 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
         <AgentBadge kind={session.agent} size={18} />
         <span
           data-testid="pane-title"
-          className={cx('whitespace-nowrap font-mono text-[12.5px] font-medium text-fg', severalProjects ? 'hidden min-w-0 shrink-[4] truncate @[22rem]:inline' : 'shrink-0')}
+          className={cx(
+            'whitespace-nowrap font-mono text-[12.5px] font-medium text-fg',
+            severalProjects ? 'hidden min-w-0 shrink-[4] truncate @[22rem]:inline' : 'shrink-0',
+            // The short name of an agent leaves room for the project here. A longer title or a budget warning does not.
+            severalProjects && !overBudget && session.title === agentDefinition(session.agent).short && '@[26rem]:shrink-0'
+          )}
         >
           {session.title}
         </span>
@@ -102,7 +107,7 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
           </span>
         )}
         {(session.agent === 'claude' || session.agent === 'codex') && (
-          // In a very narrow pane the project comes first. Maximized, the pane has the sign-in again.
+          // In a very narrow pane the project comes first, and the sign-in is in the menu of the pane.
           <div className={severalProjects ? 'hidden @[22rem]:block' : 'contents'}>
             <AccountPicker session={session} compact={severalProjects} />
           </div>
@@ -172,6 +177,11 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
                     void restartSession(id)
                   }}
                 />
+                {severalProjects && (
+                  <div className="@[22rem]:hidden">
+                    <AccountPicker session={session} inMenu />
+                  </div>
+                )}
                 {!ended && (
                   <MenuItem
                     icon={<Square size={13} />}

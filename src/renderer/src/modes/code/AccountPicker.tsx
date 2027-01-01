@@ -11,9 +11,11 @@ interface AccountPickerProps {
   session: SessionInfo
   /** In a narrow pane only its icon, so that the name of the project has room. */
   compact?: boolean
+  /** As a line of the menu of a pane that has no room for the button. */
+  inMenu?: boolean
 }
 
-export function AccountPicker({ session, compact }: AccountPickerProps): React.JSX.Element | null {
+export function AccountPicker({ session, compact, inMenu }: AccountPickerProps): React.JSX.Element | null {
   if (session.agent !== 'claude' && session.agent !== 'codex') return null
 
   const { accounts } = useAccounts()
@@ -52,7 +54,9 @@ export function AccountPicker({ session, compact }: AccountPickerProps): React.J
     <Popover
       align="end"
       width={200}
-      button={({ toggle, open }: { toggle: () => void; open: boolean }) => (
+      button={({ toggle, open }: { toggle: () => void; open: boolean }) => inMenu ? (
+        <MenuItem icon={<UserRound size={14} />} label="Switch sign-in" onClick={toggle} testId="pane-actions-account" />
+      ) : (
         <button
           type="button"
           onClick={toggle}
