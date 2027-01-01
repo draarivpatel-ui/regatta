@@ -306,7 +306,7 @@ async function runGit(args: string[], cwd: string, input: string | Buffer = '', 
   return new Promise((done) => {
     const child = execFile('git', [...parts.settings, ...args], { cwd, env: parts.env, timeout, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
       const code = (err as { code?: unknown } | null)?.code
-      done({ stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), failed: Boolean(err), exitCode: err === null ? 0 : typeof code === 'number' ? code : null })
+      done({ stdout: String(stdout ?? ''), stderr: err?.killed && typeof code !== 'string' ? 'git did not answer in time' : String(stderr ?? ''), failed: Boolean(err), exitCode: err === null ? 0 : typeof code === 'number' ? code : null })
     })
     // A command that never reads standard input may already be gone; its own exit answer is what counts.
     child.stdin?.on('error', () => undefined)
@@ -1081,7 +1081,7 @@ interface ScanJob {
   kept: Map<string, string>
   emptyErrors: ReadonlyMap<string, string> | undefined
   background: boolean
-  /** Only a plain list may share a scan already running. A scan after a move or an emptying is always fresh. */
+  /** True when a plain list asked for later may take this scan's answer. */
   reusable: boolean
   closedBefore: number
   callbacks: Set<(measurement: StorageMeasurement) => void>
@@ -1093,6 +1093,11 @@ interface ScanJob {
 const scanQueue: ScanJob[] = []
 let activeScanJob: ScanJob | null = null
 let scanPumpRunning = false
+
+/** Folders change now: no later request may take the answer of a scan that began before. */
+function stopSharingScans(): void {
+  for (const job of [activeScanJob, ...scanQueue]) if (job) job.reusable = false
+}
 
 /** The whole app gets one structural scan at a time. A matching list request made during one takes that answer. */
 function enqueueScanReport(
@@ -1112,6 +1117,9 @@ function enqueueScanReport(
       return existing.promise
     }
   }
+
+  // The folders just changed: no later request may take the answer of a scan that began before.
+  if (!reusable) stopSharingScans()
 
   let resolveJob!: (report: StorageReport) => void
   let rejectJob!: (err: unknown) => void
@@ -1134,8 +1142,8 @@ async function pumpScanQueue(): Promise<void> {
     while (scanQueue.length > 0) {
       const job = scanQueue.shift()!
       activeScanJob = job
-      // A newer structural scan always replaces the measurement of the scan before it.
-      cancelStorageMeasurements()
+      // A newer structural scan that can measure replaces the measurement of the scan before it.
+      if (job.closedBefore === timesClosed) cancelStorageMeasurements()
       try {
         const reportOut = await report(job.deps, job.kept, job.emptyErrors, {
           background: job.background,
@@ -1244,6 +1252,7 @@ async function removeOne(deps: StorageDeps, requested: string, base: string | nu
 
 export async function removeWorktrees(deps: StorageDeps, paths: string[], options: StorageScanOptions = {}, shown?: ShownStates): Promise<StorageReport & { moved: string[] }> {
   cancelStorageMeasurements()
+  stopSharingScans()
   const closedBefore = timesClosed
   const listed = listedStates
   const moved: string[] = []
@@ -1265,6 +1274,7 @@ export async function removeWorktrees(deps: StorageDeps, paths: string[], option
 
 export async function emptyStorageTrash(deps: StorageDeps, options: StorageScanOptions = {}, confirmed: TrashSelection[] = []): Promise<EmptyTrashResult> {
   cancelStorageMeasurements()
+  stopSharingScans()
   const closedBefore = timesClosed
   const { outcomes, errors } = await emptyTrash(deps.worktreesDir, withRepoLock, confirmed)
   const nextReport = await enqueueScanReport(deps, new Map(), errors, options, false, closedBefore)
