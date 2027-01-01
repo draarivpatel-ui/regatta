@@ -612,29 +612,30 @@ function related(a: string, b: string): boolean {
 }
 
 /**
- * Whether `inner` is in a repository of its own below `outer`. No roll back of `outer` writes there while that lasts. A snapshot
+ * The repository of its own below `outer` that `inner` is in, the outermost when there are several. No roll back of `outer` writes there while that lasts. A snapshot
  * of `outer` leaves its files out as well, except those it held before, or when git takes the `.git` for a broken one.
  */
-function repositoryBetween(outer: string, inner: string): boolean {
-  if (outer === inner || !isInside(outer, inner)) return false
+function repositoryBetween(outer: string, inner: string): string | null {
+  if (outer === inner || !isInside(outer, inner)) return null
+  let found: string | null = null
   for (let at = inner; at !== outer;) {
     let marker: Stats | undefined
     try {
       marker = lstatSync(join(at, '.git'), { throwIfNoEntry: false })
     } catch {
-      return false
+      return null
     }
-    if (marker) return true
+    if (marker) found = at
     const parent = dirname(at)
-    if (parent === at) return false
+    if (parent === at) return null
     at = parent
   }
-  return false
+  return found
 }
 
 function separateRepositories(a: string, b: string): boolean {
-  if (isInside(a, b)) return repositoryBetween(a, b)
-  if (isInside(b, a)) return repositoryBetween(b, a)
+  if (isInside(a, b)) return repositoryBetween(a, b) !== null
+  if (isInside(b, a)) return repositoryBetween(b, a) !== null
   return false
 }
 
@@ -3024,8 +3025,10 @@ export class Checkpoints {
     for (const [reg, other] of [[a, b], [b, a]] as const) {
       // One that ended while the other was not known to be a step yet.
       const step = this.allSteps.get(reg.id)
-      if (repositoryBetween(reg.root, other.root)) {
-        ;(reg.apart ??= new Set()).add(other.root)
+      // All of it and not only the folder of the other agent, which can write beside that folder as well.
+      const between = repositoryBetween(reg.root, other.root)
+      if (between) {
+        ;(reg.apart ??= new Set()).add(between)
         if (!step || !this.holdsApart(reg, step.files)) {
           if (step?.unsettled && reg.met.size === 0) {
             delete step.unsettled
@@ -3526,7 +3529,8 @@ export class Checkpoints {
         throw err
       }
       for (const next of open.followed ?? []) {
-        if (repositoryBetween(open.root, next.root)) (open.apart ??= new Set()).add(next.root)
+        const between = repositoryBetween(open.root, next.root)
+        if (between) (open.apart ??= new Set()).add(between)
         else if (begun.includes(next)) open.shared = true
       }
       close()

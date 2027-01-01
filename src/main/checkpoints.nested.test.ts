@@ -253,6 +253,24 @@ describe('a git repository in the folder', () => {
     expect(readFileSync(join(inner, 'draft.txt'), 'utf8')).toBe('inner agent\n')
   })
 
+  it('shares what an agent in a folder of the repository writes beside that folder, when the folder around it holds those files', async () => {
+    const cwd = temp()
+    const inner = join(cwd, 'inner')
+    mkdirSync(join(inner, 'web'), { recursive: true })
+    writeFileSync(join(cwd, 'page.txt'), 'before\n')
+    writeFileSync(join(inner, 'draft.txt'), 'before\n')
+    const c = make()
+    await turn(c, cwd, () => writeFileSync(join(cwd, 'page.txt'), 'first\n'))
+    git(inner, 'init', '-q')
+    const steps = await together(c, cwd, join(inner, 'web'), () => {
+      writeFileSync(join(cwd, 'page.txt'), 'outer agent\n')
+      writeFileSync(join(inner, 'draft.txt'), 'inner agent\n')
+    })
+    rmSync(join(inner, '.git'), { recursive: true })
+    expect((await c.rollback(steps.outer.id)).refused).toContain('cannot tell whose changes are whose')
+    expect(readFileSync(join(inner, 'draft.txt'), 'utf8')).toBe('inner agent\n')
+  })
+
   it('does not count an agent that was done, or had not begun, while a last snapshot is taken', async () => {
     const { cwd, inner } = project()
     const c = make()
