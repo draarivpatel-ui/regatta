@@ -2,7 +2,7 @@
 // copied the way heats copy them, or the project's typed setup command runs first, visibly and stoppably.
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -661,6 +661,59 @@ describe('pane project identity', () => {
     expect(second.project).toBe(other)
   }, 20_000)
 
+  it('runs the exact link spelling setup in a pane of the project opened by that link', async () => {
+    const target = makeRepo('linked open')
+    const parent = temp('regatta-link-parent-')
+    const link = join(parent, 'open-project')
+    symlinkSync(target, link, 'dir')
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp(), 'worktrees'))
+    const { manager } = setupManager(link, (root) => (root === link ? 'echo link > marker' : 'echo wrong > marker'))
+
+    const pane = await manager.create({ ...options, cwd: link, isolate: true })
+    await waitFor(() => spawned.length === 1)
+
+    expect(pane.project).toBe(link)
+    expect(readFileSync(join(pane.cwd, 'marker'), 'utf8').trim()).toBe('link')
+  }, 20_000)
+
+  it('runs the exact open spelling in a pane inside a worktree of a project opened by a link', async () => {
+    const target = makeRepo('linked worktree open')
+    const parent = temp('regatta-link-parent-')
+    const link = join(parent, 'open-project')
+    symlinkSync(target, link, 'dir')
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp(), 'worktrees'))
+    const lane = await createWorktree(target, 'lane')
+    const { manager } = setupManager(link, (root) => {
+      if (root === link) return 'echo open > marker'
+      if (root === lane.path) return ''
+      return 'echo wrong > marker'
+    })
+
+    const pane = await manager.create({ ...options, cwd: lane.path, isolate: true })
+    await waitFor(() => spawned.length === 1)
+
+    expect(pane.project).toBe(link)
+    expect(readFileSync(join(pane.cwd, 'marker'), 'utf8').trim()).toBe('open')
+  }, 20_000)
+
+  it('runs different exact setup commands in two projects side by side', async () => {
+    const one = makeRepo('one project')
+    const two = makeRepo('two project')
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp(), 'worktrees'))
+    const { manager } = setupManager(one, (root) => {
+      if (root === one) return 'echo one > marker'
+      if (root === two) return 'echo two > marker'
+      return ''
+    })
+
+    const first = await manager.create({ ...options, cwd: one, isolate: true })
+    const second = await manager.create({ ...options, cwd: two, isolate: true })
+    await waitFor(() => spawned.length === 2)
+
+    expect(readFileSync(join(first.cwd, 'marker'), 'utf8').trim()).toBe('one')
+    expect(readFileSync(join(second.cwd, 'marker'), 'utf8').trim()).toBe('two')
+  }, 20_000)
+
   it.each([true, false])('uses the linked checkout setup if present and the owning project otherwise (own command %s)', async (own) => {
     const other = makeRepo('background')
     vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp(), 'worktrees'))
@@ -693,7 +746,6 @@ describe('pane project identity', () => {
     expect(pane.project).toBe(there ? api : join(copy, 'api'))
     expect(existsSync(join(pane.cwd, 'marker')) ? readFileSync(join(pane.cwd, 'marker'), 'utf8').trim() : null).toBe(there ? 'api' : null)
   }, 20_000)
-
 
   it('does not make a pane again when it is closed during the project identity check', async () => {
     const folder = temp('regatta-pane-plain-')
