@@ -1072,10 +1072,86 @@ async function report(deps: StorageDeps, kept: Map<string, string>, emptyErrors:
   return next
 }
 
+interface ScanJob {
+  deps: StorageDeps
+  kept: Map<string, string>
+  emptyErrors: ReadonlyMap<string, string> | undefined
+  background: boolean
+  /** Only a plain list may share a scan already running. A scan after a move or an emptying is always fresh. */
+  reusable: boolean
+  closedBefore: number
+  callbacks: Set<(measurement: StorageMeasurement) => void>
+  promise: Promise<StorageReport>
+  resolve: (report: StorageReport) => void
+  reject: (err: unknown) => void
+}
+
+const scanQueue: ScanJob[] = []
+let activeScanJob: ScanJob | null = null
+let scanPumpRunning = false
+
+/** The whole app gets one structural scan at a time. A matching list request made during one takes that answer. */
+function enqueueScanReport(
+  deps: StorageDeps,
+  kept: Map<string, string>,
+  emptyErrors: ReadonlyMap<string, string> | undefined,
+  options: StorageScanOptions,
+  reusable: boolean,
+  closedBefore = timesClosed
+): Promise<StorageReport> {
+  const background = options.background === true
+  if (reusable) {
+    const existing = [activeScanJob, ...scanQueue].find((job) => job?.reusable && job.deps === deps && job.background === background)
+    if (existing) {
+      if (options.onMeasured) existing.callbacks.add(options.onMeasured)
+      return existing.promise
+    }
+  }
+
+  let resolveJob!: (report: StorageReport) => void
+  let rejectJob!: (err: unknown) => void
+  const promise = new Promise<StorageReport>((resolve, reject) => {
+    resolveJob = resolve
+    rejectJob = reject
+  })
+  const callbacks = new Set<(measurement: StorageMeasurement) => void>()
+  if (options.onMeasured) callbacks.add(options.onMeasured)
+  const job: ScanJob = { deps, kept, emptyErrors, background, reusable, closedBefore, callbacks, promise, resolve: resolveJob, reject: rejectJob }
+  scanQueue.push(job)
+  void pumpScanQueue()
+  return promise
+}
+
+async function pumpScanQueue(): Promise<void> {
+  if (scanPumpRunning) return
+  scanPumpRunning = true
+  try {
+    while (scanQueue.length > 0) {
+      const job = scanQueue.shift()!
+      activeScanJob = job
+      // A newer structural scan always replaces the measurement of the scan before it.
+      cancelStorageMeasurements()
+      try {
+        const reportOut = await report(job.deps, job.kept, job.emptyErrors, {
+          background: job.background,
+          onMeasured: (measurement) => {
+            for (const callback of job.callbacks) callback(measurement)
+          }
+        }, job.closedBefore)
+        job.resolve(reportOut)
+      } catch (err) {
+        job.reject(err)
+      } finally {
+        activeScanJob = null
+      }
+    }
+  } finally {
+    scanPumpRunning = false
+  }
+}
+
 export async function scanStorage(deps: StorageDeps, options: StorageScanOptions = {}): Promise<StorageReport> {
-  // A newer structural scan always replaces the measurement of the scan before it.
-  cancelStorageMeasurements()
-  return report(deps, new Map(), undefined, options, timesClosed)
+  return enqueueScanReport(deps, new Map(), undefined, options, true)
 }
 
 // Moving leftovers to trash and emptying trash.
@@ -1179,14 +1255,14 @@ export async function removeWorktrees(deps: StorageDeps, paths: string[], option
       skipped(requested, err instanceof Error ? firstLine(err.message) : String(err))
     }
   }
-  return { ...await report(deps, kept, undefined, options, closedBefore), moved }
+  return { ...await enqueueScanReport(deps, kept, undefined, options, false, closedBefore), moved }
 }
 
 export async function emptyStorageTrash(deps: StorageDeps, options: StorageScanOptions = {}, confirmed: TrashSelection[] = []): Promise<EmptyTrashResult> {
   cancelStorageMeasurements()
   const closedBefore = timesClosed
   const { outcomes, errors } = await emptyTrash(deps.worktreesDir, withRepoLock, confirmed)
-  const nextReport = await report(deps, new Map(), errors, options, closedBefore)
+  const nextReport = await enqueueScanReport(deps, new Map(), errors, options, false, closedBefore)
   return { report: nextReport, outcomes }
 }
 
