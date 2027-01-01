@@ -133,6 +133,36 @@ describe('the steps of a project', () => {
   })
 })
 
+describe('an overlap while a key is undecided', () => {
+  it('remembers the inner repository when it is moved and replaced before the key is settled', async () => {
+    const { cwd: home, base, c } = setup({ page: 'before' })
+    const inner = join(home, 'inner')
+    mkdirSync(inner)
+    const git = (cwd: string, ...args: string[]): void => void execFileSync('git', args, { cwd, timeout: 5000 })
+    git(inner, 'init', '-q')
+
+    await c.stepStart('outer', 'fake', home, 'outer', true)
+    await c.stepStart('inner', 'fake', inner, 'inner')
+    put(inner, { note: 'inner work' })
+    await c.stepEnd('inner')
+    renameSync(join(inner, '.git'), join(temp(), 'away-git'))
+    const library = join(home, 'library')
+    renameSync(inner, library)
+    mkdirSync(inner)
+    git(inner, 'init', '-q')
+    c.stepAnswered('outer')
+    put(home, { page: 'after' })
+    await c.stepEnd('outer')
+
+    const step = c.list('outer').find((s) => s.label === 'outer')
+    const undo = await start(base).c.rollback(step!.id)
+    expect(undo.verified).toBe(false)
+    expect(step?.shared).toBe(true)
+    expect(read(library, 'note')).toBe('inner work')
+    expect(read(home, 'page')).toBe('after')
+  }, 20_000)
+})
+
 describe('an earlier step after a restart', () => {
   it('rolls back and is redone after one more restart', async () => {
     const { cwd, base, turn } = setup({ page: '1', old: 'x' })

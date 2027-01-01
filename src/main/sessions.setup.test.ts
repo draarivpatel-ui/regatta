@@ -650,6 +650,26 @@ describe('pane project identity', () => {
     expect([again.cwd, again.project]).toEqual([pane.cwd, moved])
   }, 20_000)
 
+  it('restarts a manually linked checkout under its moved project, not a replacement at the old path', async () => {
+    const alpha = makeRepo('alpha project')
+    const beta = makeRepo('beta project')
+    const tree = join(temp('regatta-manual-tree-'), 'tree')
+    git(['worktree', 'add', '-q', '-b', 'side', tree], alpha)
+    const { manager } = setupManager(beta)
+    const pane = await manager.create({ ...options, cwd: tree })
+    expect(pane.project).toBe(alpha)
+
+    const moved = join(temp('regatta-moved-project-'), 'Moved')
+    renameSync(alpha, moved)
+    git(['worktree', 'repair', pane.cwd], moved)
+    const replacement = makeRepo('replacement project')
+    renameSync(replacement, alpha)
+    const again = await manager.restart(pane.id)
+
+    expect(again.cwd).toBe(pane.cwd)
+    expect(again.project).toBe(moved)
+  }, 20_000)
+
   it('identifies the same background project when Git opens a second pane in its worktree', async () => {
     const other = makeRepo('background')
     vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp(), 'worktrees'))

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AGENTS } from '../shared/agents'
+import { projectOf as realProjectOf, repositoryIdentity as realRepositoryIdentity } from './git'
 import type { DetectedAgent, ReturnedPanes } from '../shared/types'
 
 const disk = vi.hoisted(() => ({ calls: [] as string[], full: false as boolean | string, hang: '', refuse: '', ends: [] as (() => void)[] }))
@@ -98,7 +99,7 @@ const files = (): string[] => readdirSync(dir).filter((name) => name.startsWith(
 const saved = (name = PANES_FILE): Record<string, unknown>[] => JSON.parse(readFileSync(join(dir, name), 'utf8')).panes
 
 /** The app from its start on. `kill` is a crash, `quit` the normal way out. */
-function app({ on = true, locked = true, slow = false, agents = [agent('claude'), agent('codex'), agent('gemini'), agent('shell')], projectOf = undefined as ((folder: string, open: string | null) => Promise<string>) | undefined } = {}) {
+function app({ on = true, locked = true, slow = false, agents = [agent('claude'), agent('codex'), agent('gemini'), agent('shell')], projectOf = undefined as ((folder: string, open: string | null) => Promise<string>) | undefined, repositoryIdentity = undefined as ((folder: string) => Promise<string | null>) | undefined, root = undefined as string | undefined } = {}) {
   let last: ReturnedPanes | null = null
   const said: (string | null | undefined)[] = []
   const list = new PaneList({ dir, codexHome: () => dir, changed: () => back.changed() })
@@ -106,11 +107,12 @@ function app({ on = true, locked = true, slow = false, agents = [agent('claude')
     env: () => ({}),
     agents: () => agents,
     hooks: { claudeSettings: () => '{}', codexArgs: () => [] } as never,
-    workspaceRoot: () => dir,
+    workspaceRoot: () => root ?? dir,
     emit: () => undefined,
     quietAfterSec: () => 60,
     createWorktree: async () => { throw new Error('unused') },
     projectOf,
+    repositoryIdentity,
     projectSetup: () => 'touch setup-ran',
     accounts: { resolve: (_, account) => account ?? 'the-default', envFor: () => ({}) },
     panes: list
@@ -195,6 +197,53 @@ describe('panes that came back', () => {
     expect(back.state().order).toEqual(order)
     expect(manager.list().map((s) => s.id)).toEqual([order[1]])
     expect(back.state().panes.map((p) => p.id)).toEqual([order[0], order[2]])
+  })
+
+  it('asks the project of a returned normal pane anew when its folder is another repository now', async () => {
+    const alpha = join(dir, 'Alpha')
+    const beta = join(dir, 'Beta')
+    const link = join(dir, 'current')
+    mkdirSync(alpha)
+    mkdirSync(beta)
+    initGit(alpha)
+    initGit(beta)
+    symlinkSync(alpha, link)
+    plant(pane({ agent: 'gemini', cwd: link, project: alpha, account: null, chat: null }))
+    rmSync(link)
+    symlinkSync(beta, link)
+    const { manager, press } = app({ root: beta, projectOf: realProjectOf, repositoryIdentity: realRepositoryIdentity })
+
+    await press()
+
+    expect(manager.list()).toHaveLength(1)
+    expect(manager.list()[0]).toMatchObject({ cwd: link, project: beta })
+  })
+
+  it('keeps a returned pane closed when its repository lookup answers after the close', async () => {
+    plant(pane({ agent: 'gemini', account: null, chat: null }))
+    let looking = false
+    let release: (value: null) => void = () => undefined
+    const gate = new Promise<null>((resolve) => {
+      release = resolve
+    })
+    const identity = async (): Promise<null> => {
+      looking = true
+      return gate
+    }
+    const { back, manager } = app({ repositoryIdentity: identity })
+    const { id, kind } = back.state().panes[0]!
+
+    const starting = back.start(id, kind, 80, 24)
+    await until(() => expect(looking).toBe(true))
+    expect(back.close(id)).toBe(true)
+    release(null)
+    await starting
+    await wait(600)
+
+    expect(spawned).toEqual([])
+    expect(manager.get(id)).toBeUndefined()
+    expect(back.state().panes).toEqual([])
+    expect(saved()).toEqual([])
   })
 
   it('start only one when a second press comes while the first is still at it', async () => {
