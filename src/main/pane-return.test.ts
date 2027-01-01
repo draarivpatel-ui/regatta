@@ -854,6 +854,19 @@ describe('release return faults', () => {
     expect(spawned.at(-1)?.args.slice(0, 2)).toEqual(['--resume', next])
   })
 
+  it('continues in a worktree of a project whose git folder is a link', async () => {
+    initGit(work)
+    renameSync(join(work, '.git'), join(dir, 'kept-elsewhere'))
+    symlinkSync(join(dir, 'kept-elsewhere'), join(work, '.git'))
+    const lane = join(dir, 'lane')
+    addWorktree(work, lane, 'saved-branch')
+    plant(pane({ cwd: lane, worktree: lane, project: work, branch: 'saved-branch' }))
+    const a = app()
+    await wait(10)
+    await a.back.lookAgain(a.back.state().panes[0]!.id)
+    expect(a.kinds()).toEqual(['chat'])
+  })
+
   it('does not continue in a repaired worktree when no project was saved, also after its branch changed', async () => {
     initGit(work)
     const lane = join(dir, 'lane')

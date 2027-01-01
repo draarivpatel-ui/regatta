@@ -92,7 +92,8 @@ async function gitCommonFolder(path: string): Promise<string> {
     const file = join(folder, '.git')
     let meta
     try {
-      meta = await lstat(file)
+      // The git folder itself can be a link.
+      meta = await stat(file)
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
       if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err
