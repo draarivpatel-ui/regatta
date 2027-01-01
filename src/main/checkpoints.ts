@@ -633,6 +633,17 @@ function repositoryBetween(outer: string, inner: string): string | null {
   return found
 }
 
+/** The repository at `root`, or null when there is none. Another folder in its place has another id. */
+function repositoryAt(root: string): string | null {
+  try {
+    if (!lstatSync(join(root, '.git'), { throwIfNoEntry: false })) return null
+    const st = lstatSync(root)
+    return `${st.dev}:${st.ino}`
+  } catch {
+    return null
+  }
+}
+
 function separateRepositories(a: string, b: string): boolean {
   if (isInside(a, b)) return repositoryBetween(a, b) !== null
   if (isInside(b, a)) return repositoryBetween(b, a) !== null
@@ -1302,8 +1313,8 @@ interface Registration extends OpenStep {
   unanswered?: boolean
   /** The steps of other sessions it would share the folder with, or that would share it with them. */
   met: Set<Registration>
-  /** Repositories inside its folder in which another session had a step at the same time. */
-  apart?: Set<string>
+  /** Repositories inside its folder in which another session had a step at the same time, with what `repositoryAt` said then. */
+  apart?: Map<string, string | null>
   /** Steps on the other side of such a border that began when this turn was over, while its last snapshot was still to come. */
   followed?: Set<Registration>
 }
@@ -3028,7 +3039,7 @@ export class Checkpoints {
       // All of it and not only the folder of the other agent, which can write beside that folder as well.
       const between = repositoryBetween(reg.root, other.root)
       if (between) {
-        ;(reg.apart ??= new Set()).add(between)
+        this.setApart(reg, between)
         if (!step || !this.holdsApart(reg, step.files)) {
           if (step?.unsettled && reg.met.size === 0) {
             delete step.unsettled
@@ -3047,9 +3058,19 @@ export class Checkpoints {
     }
   }
 
+  private setApart(reg: Registration, root: string): void {
+    reg.apart ??= new Map()
+    if (!reg.apart.has(root)) reg.apart.set(root, repositoryAt(root))
+  }
+
+  /** Whether a repository another agent worked in was moved or taken apart meanwhile. Its files can be anywhere in the folder now. */
+  private lostApart(reg: Registration): boolean {
+    return [...(reg.apart ?? [])].some(([root, id]) => id === null || repositoryAt(root) !== id)
+  }
+
   /** Whether a step has files of a repository inside its folder after all, in which another agent worked meanwhile. */
   private holdsApart(reg: Registration, files: StepFile[]): boolean {
-    return [...(reg.apart ?? [])].some((root) => files.some((f) => nameIn(root, reg.root, f.path) !== null))
+    return [...(reg.apart?.keys() ?? [])].some((root) => files.some((f) => nameIn(root, reg.root, f.path) !== null))
   }
 
   /** It is known now whether this was a step. If so, it shared its folder all along. */
@@ -3530,7 +3551,7 @@ export class Checkpoints {
       }
       for (const next of open.followed ?? []) {
         const between = repositoryBetween(open.root, next.root)
-        if (between) (open.apart ??= new Set()).add(between)
+        if (between) this.setApart(open, between)
         else if (begun.includes(next)) open.shared = true
       }
       close()
@@ -3580,7 +3601,7 @@ export class Checkpoints {
         ...(open.rootMade ? { rootMade: open.rootMade } : {}),
         ...leftOut
       }
-      if (open.shared || this.holdsApart(open, files)) {
+      if (open.shared || this.holdsApart(open, files) || this.lostApart(open)) {
         step.shared = true
         step.blockedReason = SHARED_REASON
       } else if (open.met.size > 0) step.unsettled = true
