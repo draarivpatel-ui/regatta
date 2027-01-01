@@ -1823,7 +1823,7 @@ export function trashEntryKey(entryPath: string): string | undefined {
     const folders = children.map((name) => directoryId(join(entryPath, name)))
     if (folders.includes(null)) return undefined
     const record = inspectEntryMetaFile(entryPath)
-    return JSON.stringify([entry, children, folders, record.kind === 'valid' ? record.meta.identity : null])
+    return JSON.stringify([entry, children, folders, record.kind === 'valid' ? [record.meta.identity, record.meta.movedAt] : null])
   } catch {
     return undefined
   }

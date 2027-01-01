@@ -85,7 +85,7 @@ import {
   addDetachedWorktree,
   addWorktree,
   commitAll,
-  emptyTrash as emptyWithoutConfirming,
+  emptyTrash as emptySelected,
   listTrash,
   LOST_ENTRY_RECORD,
   provideModules,
@@ -1007,7 +1007,7 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
 
     try {
       // The window does not send an entry that is in use. The person still reads why it stays.
-      const unsent = (await emptyWithoutConfirming(worktreesDir)).outcomes
+      const unsent = (await emptySelected(worktreesDir)).outcomes
       expect(unsent.find((o) => o.branch === branchB)?.reason).toContain('in use by')
       expect(unsent.find((o) => o.branch === branchA)?.reason).toContain('not selected for deletion')
       expect(existsSync(trashedA.trashPath!)).toBe(true)
@@ -1817,7 +1817,7 @@ describe('trash: the git folder, re-attached worktrees, the last check, keep ref
     expect(listed).toHaveLength(1)
     expect(listed[0]!.note).toBe(REATTACHED)
     // The window does not send this entry. The person still reads why it stays.
-    const unsent = await emptyWithoutConfirming(worktreesDir, withRepoLock)
+    const unsent = await emptySelected(worktreesDir, withRepoLock)
     expect(unsent.outcomes.map((o) => o.status)).toEqual(['skipped'])
     expect(unsent.outcomes[0]!.reason).toContain(REATTACHED)
     const { outcomes } = await emptyTrash(worktreesDir, withRepoLock)
@@ -2886,4 +2886,59 @@ describe('trash: the git folder, re-attached worktrees, the last check, keep ref
     }
     expect(imageHolds(img!, 'precious.txt')).toBe('on another volume\n')
   }, 60000)
+})
+
+describe('Empty trash confirmation', { timeout: 30_000 }, () => {
+  it('keeps a second project that arrived after the first window listed trash', async () => {
+    const { worktreesDir, record } = await makeLane('shown')
+    const first = await trashOwnedWorktree(record)
+    expect(first.status).toBe('trashed')
+    const shown = await listTrash(worktreesDir)
+    expect(shown.map((entry) => entry.trashPath)).toEqual([first.trashPath])
+
+    const repo = makeRepo()
+    const path = join(worktreesDir, 'late')
+    const branch = 'regatta/late'
+    await addWorktree(repo, path, branch, 'main')
+    writeFileSync(join(path, 'draft.txt'), 'uncommitted')
+    const late = await trashOwnedWorktree({ root: repo, path, branch, identity: worktreeIdentity(path), dir: worktreesDir })
+    expect(late.status).toBe('trashed')
+    const otherWindow = await listTrash(worktreesDir)
+    expect(otherWindow).toHaveLength(2)
+
+    const { outcomes } = await emptySelected(worktreesDir, withRepoLock, shown)
+    expect(existsSync(first.trashPath!)).toBe(false)
+    expect(readFileSync(join(late.trashPath!, 'draft.txt'), 'utf8')).toBe('uncommitted')
+    expect(outcomes.find((entry) => entry.trashPath === late.trashPath)).toMatchObject({ status: 'skipped', reason: expect.stringContaining('not selected') })
+  })
+
+  it('keeps a folder shown as in use even when the viewer exits before confirmation', async () => {
+    const { worktreesDir, record } = await makeLane('viewer')
+    const moved = await trashOwnedWorktree(record)
+    expect(moved.status).toBe('trashed')
+    const viewer = spawn('sleep', ['60'], { cwd: moved.trashPath!, stdio: 'ignore' })
+    const closed = new Promise<void>((resolve) => viewer.once('close', () => resolve()))
+    const shown = await listTrash(worktreesDir).finally(async () => {
+      viewer.kill()
+      await closed
+    })
+    expect(shown[0]?.inUse.some((name) => name.includes(String(viewer.pid)))).toBe(true)
+    const { outcomes } = await emptySelected(worktreesDir, withRepoLock, shown.filter((entry) => !entry.inUse.length))
+    expect(existsSync(moved.trashPath!)).toBe(true)
+    expect(outcomes[0]?.status).toBe('skipped')
+  })
+
+  it('rejects a different move recorded at the same place', async () => {
+    const { worktreesDir, record } = await makeLane('reused')
+    const moved = await trashOwnedWorktree(record)
+    expect(moved.status).toBe('trashed')
+    const shown = await listTrash(worktreesDir)
+    const file = join(shown[0]!.entryPath, 'entry.json')
+    const meta = JSON.parse(readFileSync(file, 'utf8')) as TrashEntryMeta
+    meta.movedAt = new Date(Date.parse(meta.movedAt) + 1000).toISOString()
+    writeFileSync(file, JSON.stringify(meta))
+    const { outcomes } = await emptySelected(worktreesDir, withRepoLock, shown)
+    expect(existsSync(moved.trashPath!)).toBe(true)
+    expect(outcomes[0]?.status).toBe('skipped')
+  })
 })
