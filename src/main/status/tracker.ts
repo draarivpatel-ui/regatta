@@ -4,6 +4,7 @@
 //   onOutput  raw pty chunks (only used as an activity signal)
 //   onScreen  the text currently visible on the session's screen (from a headless terminal)
 //   onInput   what the user typed
+//   onWord    what the agent says about its state in its output (see word.ts)
 //   onHook    events the agent reports itself (Claude Code hooks, Codex notify)
 //   onExit    process exit
 //   tick      time passing
@@ -17,6 +18,7 @@ import { hasVisibleText } from './ansi'
 import { openDialog } from './dialogs'
 import { inputBoxOpen } from './input-box'
 import { looksLikeAgentPrompt, looksLikeShellPrompt, matchWaiting, matchWorking, matchWorkingSign } from './patterns'
+import type { Word } from './word'
 
 export interface TrackerOptions {
   now?: () => number
@@ -42,6 +44,21 @@ const LAST_PAINT_MS = 500
  */
 const SHOWS_WORK: ReadonlySet<AgentKind> = new Set<AgentKind>(['codex', 'gemini', 'qwen', 'opencode', 'grok'])
 const TURN_OVER_MS = 1500
+/**
+ * How long an agent's own "I rest" must stand before it counts. Gemini CLI says it for 0.15 s between two prompts, and its sign
+ * of work leaves the screen within 0.02 s of the word.
+ */
+const WORD_STANDS_MS = 500
+/**
+ * After Enter Codex says within 0.8 s that it works, also for its own commands and those of the shell. When it still says the
+ * same after this, there is nothing to do. The others say nothing about some of their work, or say it late.
+ */
+const SAME_WORD_MS: Partial<Record<AgentKind, number>> = { codex: 3000 }
+/**
+ * Qwen Code says that it is done while a helper agent of it goes on in the background. Under its box stands a row for each then:
+ * "○ Helper task (Shell …) ▶ 8s · 60 tokens" (packages/cli/src/ui/components/background-view/LiveAgentPanel.tsx of 0.35.1).
+ */
+const HELPER_RUNS: Partial<Record<AgentKind, RegExp>> = { qwen: /^\s*○.* ▶ \d/mu }
 /** Claude Code says so in its last rows. It was silent for at most 0.7 s at work (2.1.358). */
 const CLAUDE_WORKS = /\besc to interrupt\b/
 /** A spinner at the start of a row, whatever stands behind it: Qwen Code has its tips there, and they push "esc to cancel" apart. */
@@ -81,6 +98,15 @@ export class StatusTracker {
   private limit: string | null = null
   /** The screen, as last read, shows a sign of work. */
   private busy = false
+  /** What the agent said last about itself, and since when it says so. */
+  private word: Word = 'silent'
+  private wordAt = -Infinity
+  /** It said so before the last Enter and nothing since. */
+  private wordIsOld = false
+  /** The screen, as last read, shows a helper agent at work that the word leaves out. */
+  private helperRuns = false
+  /** It has said once that it works. */
+  private hasWorked = false
   /** When the agent last sent anything at all, also what nobody sees. */
   private lastBytesAt = -Infinity
   /** Text of the question currently shown, and of the last question the user answered. */
@@ -158,6 +184,8 @@ export class StatusTracker {
       this.echo = false
       return this.status
     }
+    // It draws the end of its turn, a hint or what is typed, and has said since the last Enter that it rests. Work shows itself.
+    if (s === 'idle' && this.rests()) return null
     if (answers && (s === 'quiet' || ((s === 'starting' || s === 'idle') && submittedRecently))) {
       this.set('working', 'printing output', 'output')
       this.echo = true
@@ -189,6 +217,7 @@ export class StatusTracker {
     this.bare = looksLikeShellPrompt(this.agent, lastLine) || looksLikeAgentPrompt(this.agent, lastLine)
     this.boxOpen = false
     this.restful = false
+    this.helperRuns = HELPER_RUNS[this.agent]?.test(screen) ?? false
     if (!this.screenGuesses) {
       // A program Regatta does not know may use the same words and prompts for something else entirely.
       // Output activity, the bell, time and the process exit are all its status may use.
@@ -241,7 +270,8 @@ export class StatusTracker {
     const limited = this.limit !== null && this.status.reason === this.limit
     const stays = limited && !this.busy && (this.agent === 'claude' || SHOWS_WORK.has(this.agent))
     if (this.status.state === 'waiting' && (this.status.source === 'output' || this.hooked) && !stays) {
-      // The question left the screen or was answered.
+      // The question left the screen or was answered. Or nobody here knows the next one, but the agent says that it asks.
+      if (this.word === 'asks' && !this.busy && !inputBoxOpen(this.agent, bottom.split('\n'))) return null
       return this.set('working', 'answered', this.hooked ? 'hook' : 'output')
     }
 
@@ -260,7 +290,41 @@ export class StatusTracker {
     // The rich input boxes of Gemini, Qwen and the others in input-box.ts are no bare prompt. They also stand there
     // while the agent works, and right after a prompt was sent, so alone they say nothing: see tick.
     this.boxOpen = !authority && inputBoxOpen(this.agent, bottom.split('\n')) && !workSign
-    return null
+    return this.goesByWord(t)
+  }
+
+  /**
+   * The agent said in its output what it is doing. That changes nothing by itself: a printed file can hold the same bytes, and
+   * from here they look no different. So it only counts together with the screen.
+   */
+  onWord(word: Word): void {
+    if (word !== this.word || this.wordIsOld) this.wordAt = this.now()
+    this.word = word
+    this.wordIsOld = false
+    if (word === 'works') this.hasWorked = true
+  }
+
+  /** It has said since the last Enter that it rests, and no helper agent goes on. */
+  private rests(): boolean {
+    return this.word === 'rests' && !this.wordIsOld && !this.helperRuns
+  }
+
+  /**
+   * It says for a moment now that it rests or asks, and the screen shows no work and no question that Regatta knows.
+   * Without the word, the end of a turn takes a longer silence, and an unknown question would pass for one.
+   */
+  private goesByWord(t: number): SessionStatus | null {
+    if (!this.restful || this.echo || (this.word !== 'rests' && this.word !== 'asks')) return null
+    if (this.word === 'rests' && this.helperRuns) return null
+    // No work was seen since the last Enter, so that may still be to come.
+    if (t - this.wordAt < (this.wordIsOld ? (SAME_WORD_MS[this.agent] ?? Infinity) : this.awaitsWork ? TURN_OVER_MS : WORD_STANDS_MS)) return null
+    const s = this.status.state
+    if (this.word === 'asks') return (s === 'working' || s === 'starting') && !this.boxOpen ? this.set('waiting', 'waits for your answer', 'output') : null
+    // The Enter may have opened a menu.
+    if (this.wordIsOld && !this.boxOpen) return s === 'working' ? this.set('quiet', 'shows no work', 'output') : null
+    // Before its first work, a question that nobody here knows can stand in front of its input box.
+    const ready = s === 'working' || ((s === 'quiet' || s === 'starting') && (this.boxOpen || this.hasWorked))
+    return ready ? this.set('idle', 'says it is ready', 'output') : null
   }
 
   /** The user typed into the pane, or it got another size (no data). Enter counts as a submit. */
@@ -276,6 +340,8 @@ export class StatusTracker {
     this.turnEndedAt = -Infinity
     this.awaitsWork = true
     this.limit = null
+    this.wordIsOld = true
+    this.wordAt = this.now()
     const s = this.status.state
     if (s === 'waiting') {
       if (this.liveDialog !== null) this.answeredDialog = this.liveDialog
@@ -408,11 +474,15 @@ export class StatusTracker {
     if (this.isFinal()) return null
     const t = this.now()
     const s = this.status.state
-    if (s !== 'working' && s !== 'starting' && !(s === 'quiet' && this.boxOpen)) return null
     if (this.status.source === 'hook' && this.hookAuthority(t)) return null
+    const said = this.goesByWord(t)
+    if (said) return said
+    if (s !== 'working' && s !== 'starting' && !(s === 'quiet' && this.boxOpen)) return null
     if (s === 'working' && this.turnLooksOver(t)) {
-      return this.boxOpen || this.mayGoOn ? this.set('idle', 'at its input box', 'timer') : this.set('quiet', 'shows no work', 'timer')
+      return this.boxOpen || this.mayGoOn || this.rests() ? this.set('idle', 'at its input box', 'timer') : this.set('quiet', 'shows no work', 'timer')
     }
+    // Its answer stands still, but it says that it works, its sign of work stands there, and it is not frozen.
+    if (s === 'working' && this.word === 'works' && this.busy && t - this.lastBytesAt < TURN_OVER_MS) return null
     const silentFor = t - Math.max(this.lastOutputAt, this.status.since)
     if (s === 'quiet' ? t - this.lastOutputAt >= this.quietAfterMs : silentFor >= this.quietAfterMs) {
       // Silent for so long, its input box empty and no sign of work on the screen: it is ready for a prompt.

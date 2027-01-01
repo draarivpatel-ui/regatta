@@ -20,6 +20,7 @@ export const WAITING: Pattern[] = [
   { re: /approve\?|\bapprove (?:this|the) (?:command|change|edit)/i, label: 'asked for approval' }
 ]
 
+/** Agents write so at work. Menus and answers have these words as well. */
 const THINKING: Pattern = { re: /\bthinking\b|\breasoning\b/i, label: 'thinking' }
 
 /** The agent says it is busy right now. */
@@ -40,12 +41,13 @@ export function matchWaiting(text: string): Pattern | null {
   return WAITING.find((p) => p.re.test(text)) ?? null
 }
 
-export function matchWorking(text: string): Pattern | null {
-  return WORKING.find((p) => p.re.test(text)) ?? null
+/** `signOnly`: a sign of work and not only words that can also be about something else. */
+export function matchWorking(text: string, signOnly = false): Pattern | null {
+  return WORKING.find((p) => p.re.test(text) && !(signOnly && p === THINKING)) ?? null
 }
 
 export function matchWorkingSign(text: string): Pattern | null {
-  return WORKING.find((p) => p !== THINKING && p.re.test(text)) ?? null
+  return matchWorking(text, true)
 }
 
 export function looksLikeShellPrompt(agent: AgentKind, lastLine: string): boolean {

@@ -44,6 +44,10 @@ const off = bridge.on('session:status', ({ id, status }) => { ... })
 - Claude Code reports events through hooks injected with `--settings`; Codex through `notify`. `Interrupt` and
   `StopFailure` are only asked for when the installed version has them, since an older one warns about the name.
   Both post to the local `HookServer` (`src/main/hooks.ts`). Other agents are read from their screen.
+- Codex, Qwen Code, OpenCode and Grok also say in their output whether they work, ask or rest (OSC 7501,
+  `src/main/status/word.ts`), and Gemini CLI says it in its window title. Grok only does so when Regatta answers its
+  question at the start. A printed file can hold the same bytes, so this only counts when it stands for half a second
+  and the screen shows nothing else.
 
 ## Renderer layout
 
