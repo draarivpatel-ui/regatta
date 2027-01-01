@@ -28,6 +28,15 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
+/** What Settings shows for the open project is exactly what `projectSetup` answers for it. */
+function expectOpenSetup(settings: SettingsStore, command: string): void {
+  const open = settings.workspace(home)
+  const key = open.canonicalRoot ?? ''
+  const shown = settings.prefs().projectSetupCommands?.[key] ?? ''
+  expect(shown).toBe(command)
+  expect(settings.projectSetup(open.root)).toBe(command)
+}
+
 it('never takes the home folder for a project that goes away while it is open', () => {
   const settings = new SettingsStore(dir)
   expect(settings.workspace(home).root).toBe(project)
@@ -81,9 +90,9 @@ it('keeps per-project setup commands when other preferences change', () => {
   mkdirSync(dir, { recursive: true })
   writeFileSync(file, JSON.stringify({ workspaceRoot: project, recent: [], prefs: { projectSetupCommands: { [project]: 'npm install' } } }))
   const settings = new SettingsStore(dir)
-  expect(settings.prefs().projectSetupCommands?.[canonical(project)]).toBe('npm install')
+  expectOpenSetup(settings, 'npm install')
   settings.setPrefs({ quietAfterSec: 9 })
-  expect(new SettingsStore(dir).prefs().projectSetupCommands?.[canonical(project)]).toBe('npm install')
+  expectOpenSetup(new SettingsStore(dir), 'npm install')
 })
 
 it('finds a setup command for the same project through a link or other capitals, never for another project', () => {
@@ -129,7 +138,6 @@ it('keeps one visible setup command for duplicate spellings of a project', () =>
   expect(settings.projectSetup(real)).toBe('')
 })
 
-
 it('keeps a setup command with its project when only the capitals of its name change', () => {
   if (process.platform !== 'darwin') return
   const before = join(dir, 'CaseApp')
@@ -140,8 +148,7 @@ it('keeps a setup command with its project when only the capitals of its name ch
   settings.setPrefs({ projectSetupCommands: { [before]: 'npm install' } })
   renameSync(before, after)
 
-  const key = settings.workspace(home).canonicalRoot ?? ''
-  expect(settings.prefs().projectSetupCommands?.[key]).toBe('npm install')
+  expectOpenSetup(settings, 'npm install')
   expect(settings.projectSetup(before)).toBe('npm install')
   expect(settings.projectSetup(after)).toBe('npm install')
 })
@@ -158,8 +165,57 @@ it('keeps a setup command with its project when it moves and a link stays at the
 
   const key = settings.workspace(home).canonicalRoot ?? ''
   expect(key).toBe(canonical(moved))
-  expect(settings.prefs().projectSetupCommands?.[key]).toBe('npm install')
+  expectOpenSetup(settings, 'npm install')
   expect(settings.projectSetup(before)).toBe('npm install')
+  expect(settings.projectSetup(moved)).toBe('npm install')
+
+  rmSync(before)
+  mkdirSync(before)
+  expectOpenSetup(settings, '')
+  expect(settings.projectSetup(moved)).toBe('npm install')
+})
+
+it('runs a setup command again when its folder is made again, then follows its move', () => {
+  const moved = join(dir, 'project-moved')
+  const settings = new SettingsStore(dir)
+  settings.setWorkspace(project)
+  settings.setPrefs({ projectSetupCommands: { [project]: 'npm install' } })
+  rmSync(project, { recursive: true, force: true })
+  mkdirSync(project)
+
+  expectOpenSetup(settings, 'npm install')
+  renameSync(project, moved)
+  symlinkSync(moved, project, 'dir')
+  expectOpenSetup(settings, 'npm install')
+  expect(settings.projectSetup(moved)).toBe('npm install')
+
+  rmSync(project)
+  mkdirSync(project)
+  expectOpenSetup(settings, '')
+  expect(settings.projectSetup(moved)).toBe('npm install')
+})
+
+it('renews a setup command typed through a link when its target is made again', () => {
+  const target = join(dir, 'LinkedTarget')
+  const moved = join(dir, 'LinkedTargetMoved')
+  const link = join(dir, 'current-project')
+  mkdirSync(target)
+  symlinkSync(target, link, 'dir')
+  const settings = new SettingsStore(dir)
+  settings.setWorkspace(link)
+  settings.setPrefs({ projectSetupCommands: { [link]: 'npm install' } })
+  rmSync(target, { recursive: true, force: true })
+  mkdirSync(target)
+
+  expectOpenSetup(settings, 'npm install')
+  renameSync(target, moved)
+  symlinkSync(moved, target, 'dir')
+  expectOpenSetup(settings, 'npm install')
+  expect(settings.projectSetup(moved)).toBe('npm install')
+
+  rmSync(target)
+  mkdirSync(target)
+  expectOpenSetup(settings, '')
   expect(settings.projectSetup(moved)).toBe('npm install')
 })
 
@@ -175,7 +231,7 @@ it('keeps an edit or a clear made while the project folder is away', () => {
   const settings = new SettingsStore(dir)
   settings.setWorkspace(through)
   settings.setPrefs({ projectSetupCommands: { [through]: 'old command' } })
-  expect(settings.projectSetup(through)).toBe('old command')
+  expectOpenSetup(settings, 'old command')
   expect(settings.workspace(home).root).toBe(through)
 
   renameSync(disk, away)
@@ -184,16 +240,18 @@ it('keeps an edit or a clear made while the project folder is away', () => {
   expect(settings.prefs().projectSetupCommands?.[rootKey]).toBe('old command')
   settings.setPrefs({ projectSetupCommands: { ...settings.prefs().projectSetupCommands, [rootKey]: 'new command' } })
   expect(settings.prefs().projectSetupCommands).toEqual({ [key]: 'new command' })
+  expectOpenSetup(settings, 'new command')
   renameSync(away, disk)
-  expect(settings.projectSetup(through)).toBe('new command')
+  expectOpenSetup(settings, 'new command')
 
   renameSync(disk, away)
   const clearing = { ...settings.prefs().projectSetupCommands }
   delete clearing[rootKey]
   settings.setPrefs({ projectSetupCommands: clearing })
   expect(settings.prefs().projectSetupCommands).toEqual({})
+  expectOpenSetup(settings, '')
   renameSync(away, disk)
-  expect(settings.projectSetup(through)).toBe('')
+  expectOpenSetup(settings, '')
 })
 
 it('follows a chain of links to a project whose disk is away at the first start', () => {
@@ -235,10 +293,12 @@ describe('a setup command that 0.1.15 saved under a link', () => {
   it.each([false, true])('stays with its project when the link is pointed at another one (app opened again %s)', (again) => {
     let settings = new SettingsStore(dir)
     expect([settings.projectSetup(link), settings.projectSetup(a), settings.projectSetup(b)]).toEqual(['setup a', 'setup a', ''])
+    expectOpenSetup(settings, 'setup a')
     settings.setPrefs({ quietAfterSec: 22 })
     retarget(b)
     if (again) settings = new SettingsStore(dir)
     expect([settings.projectSetup(link), settings.projectSetup(a), settings.projectSetup(b)]).toEqual(['', 'setup a', ''])
+    expectOpenSetup(settings, '')
     expect(settings.prefs().projectSetupCommands).toEqual({ [a]: 'setup a' })
     // Nor does a change of another command move it.
     settings.setPrefs({ projectSetupCommands: { ...settings.prefs().projectSetupCommands, [b]: 'setup b' } })
