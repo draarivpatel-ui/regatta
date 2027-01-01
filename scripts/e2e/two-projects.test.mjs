@@ -228,8 +228,8 @@ export default async function twoProjects() {
       t.check('storage attributes it to the nested repository', real(leftover?.repo) === real(inner), String(leftover?.repo))
       t.check('nothing running in it keeps it', leftover?.removable === true, String(leftover?.reason))
       if (leftover?.removable) {
-        const { path, repo, identity, state } = leftover
-        const removed = await invoke(win, 'storage:removeWorktrees', [path], { [path]: { repo, identity, state } })
+        const { path, repo, identity, state, branch } = leftover
+        const removed = await invoke(win, 'storage:removeWorktrees', [path], { [path]: { repo, identity, state, branch } })
         t.check('the worktree moves to Regatta trash', (removed.moved ?? []).includes(leftover.path) && !existsSync(leftover.path), JSON.stringify({ moved: removed.moved, state: leftover.state }))
       }
     })
