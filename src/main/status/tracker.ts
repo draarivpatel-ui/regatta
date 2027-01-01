@@ -48,7 +48,10 @@ const TURN_SIGN: Partial<Record<AgentKind, RegExp>> = {
   grok: /^[ \t]*[\u2801-\u28ff].*\[stop\]/mu
 }
 
-/** The prompt after a turn. Grok and OpenCode can show a box during a question, so require the footer too. */
+/**
+ * The prompt after a turn. Grok and OpenCode can show a box during a question, so require the footer too.
+ * Both paint blanks up to the edge of the pane.
+ */
 function returnedPrompt(agent: AgentKind, bottom: string): boolean {
   const rows = bottom.split('\n')
   const footer = rows.at(-1)?.trim() ?? ''
@@ -62,13 +65,14 @@ function returnedPrompt(agent: AgentKind, bottom: string): boolean {
       return (
         rows.at(-4)?.trim() === '┃' &&
         /^ *┃ +\S.* · .+/u.test(rows.at(-3) ?? '') &&
-        /^ *╹▀{10,}$/u.test(rows.at(-2) ?? '') &&
-        /^\/.*ctrl\+p commands$/u.test(footer)
+        /^ *╹▀{10,} *$/u.test(rows.at(-2) ?? '') &&
+        // The folder, as ~ inside the home folder. "↓ 1 shell" counts what still runs in the background.
+        /^[~/][^↓]*ctrl\+p commands$/u.test(footer)
       )
     case 'grok': {
       const input = rows.at(-3)?.trim() ?? ''
       if (!/^ *Worked for \d/u.test(rows.at(-5) ?? '')) return false
-      if (!/^ *╭─+╮$/u.test(rows.at(-4) ?? '') || !/^ *╰─+.*╯$/u.test(rows.at(-2) ?? '')) return false
+      if (!/^ *╭─+╮ *$/u.test(rows.at(-4) ?? '') || !/^ *╰─+.*╯ *$/u.test(rows.at(-2) ?? '')) return false
       // Grok can suggest the next prompt. Otherwise any text in the box could be a draft.
       if (footer.startsWith('Tab/→:accept suggestion')) return /^│ ❯.*│$/u.test(input)
       return footer.startsWith('Enter:send') && /^│ ❯ *│$/u.test(input)

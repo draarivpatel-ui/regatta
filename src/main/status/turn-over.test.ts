@@ -1,5 +1,6 @@
 // Captured at 100 columns from Gemini CLI 0.74.1, OpenCode 2.7.0, Grok 2.0.31 and Codex 0.180.0.
-// Only the project folder is different. These are the visible rows, without terminal reports.
+// Only the project folder is different. These are the visible rows, without terminal reports. OpenCode and Grok paint
+// every cell of the pane, so there each row goes on with blanks up to its edge: see pane().
 
 import { describe, expect, it } from 'vitest'
 import type { AgentKind } from '../../shared/types'
@@ -54,12 +55,15 @@ function pane(agent: AgentKind) {
   let at = 1_000_000
   const s = new StatusTracker(agent, agent === 'codex' ? 'notify' : 'output', { now: () => at })
   s.onInput('fix the tests\r')
+  const painted = (screen: string): string =>
+    agent === 'opencode' || agent === 'grok' ? screen.split('\n').map((text) => text.padEnd(100)).join('\n') : screen
   return {
     s,
+    read: (screen: string) => s.onScreen(painted(screen)),
     draw(screen: string) {
       s.onOutput(screen)
       at += 100
-      s.onScreen(screen)
+      s.onScreen(painted(screen))
     },
     after(ms: number) {
       at += ms
@@ -82,7 +86,7 @@ describe.each(Object.entries(AGENTS) as [AgentKind, Case][])('%s at the end of a
     expect(p.after(1400)).toBe('working')
     p.s.onOutput('\x1b[0m')
     expect(p.after(200)).toBe('working')
-    p.s.onScreen(over)
+    p.read(over)
     expect(p.after(1500)).toBe(rests)
   })
 
@@ -197,4 +201,19 @@ it('does not close an OpenCode step at the command hints alone', () => {
   p.draw(AGENTS.opencode!.works)
   p.draw(AGENTS.opencode!.over.replace('┃\n  ┃  Build', '┃  draft\n  ┃  Build'))
   expect(p.after(3000)).toBe('working')
+})
+
+it('closes an OpenCode step sooner in a project inside the home folder', () => {
+  const p = pane('opencode')
+  p.draw(AGENTS.opencode!.works)
+  p.draw(AGENTS.opencode!.over.replace('/tmp/project:main', '~/project:main'))
+  expect(p.after(1500)).toBe('quiet')
+})
+
+it('keeps the usual wait while OpenCode still counts a command in the background', () => {
+  const p = pane('opencode')
+  p.draw(AGENTS.opencode!.works)
+  p.draw(AGENTS.opencode!.over.replace('1.3K (1%)', '↓ 1 shell · 1.3K (1%)'))
+  expect(p.after(7000)).toBe('working')
+  expect(p.after(1000)).toBe('quiet')
 })
