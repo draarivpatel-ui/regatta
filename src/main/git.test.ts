@@ -357,6 +357,23 @@ describe('projectOf', () => {
     expect(await projectOf(open, join(plain, 'gone'))).toBe(open)
   }, 30000)
 
+  it('tells sibling folders of one repository apart in a linked checkout', async () => {
+    const main = realpathSync(makeRepo())
+    for (const name of ['web', 'api']) mkdirSync(join(main, name))
+    const copy = (await createWorktree(main, 'copy')).path
+    for (const name of ['web/src', 'api', 'new']) mkdirSync(join(copy, name), { recursive: true })
+    const [web, api] = [join(main, 'web'), join(main, 'api')]
+    // The open folder and what is in it, as in the main checkout.
+    for (const folder of ['web', 'web/src']) expect(await projectOf(join(copy, folder), web)).toBe(web)
+    for (const open of [web, join(copy, 'web'), makeRepo(), null]) expect(await projectOf(join(copy, 'api'), open)).toBe(api)
+    expect(await projectOf(web, join(copy, 'web'))).toBe(join(copy, 'web'))
+    expect(await projectOf(api, join(copy, 'web'))).toBe(api)
+    expect(await projectOf(copy, web)).toBe(main)
+    expect(await projectOf(join(copy, 'new'), web)).toBe(join(copy, 'new'))
+    // With the whole repository open, a folder in any checkout of it is part of it.
+    expect(await projectOf(join(copy, 'api'), main)).toBe(main)
+  }, 30000)
+
   it('keeps a submodule a project of its own, never a folder inside .git', async () => {
     const app = makeRepo()
     sh([...IDENTITY, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', makeRepo(), 'vendor/lib'], app)

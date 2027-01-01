@@ -1166,23 +1166,32 @@ export class SessionManager {
       if (s.preparation && !s.preparation.done) this.failBeforeAgent(s, null, message)
       throw new Error(message)
     }
-    let repository = s.repository
+    const repository = s.repository
+    // Without a check the new pane asks for itself: the folder may hold another repository now.
+    let checked: string | undefined
+    let project = s.info.project ?? s.info.cwd
+    const preparation = s.preparation && { ...s.preparation }
     // In the folder it began in, a pane without a worktree of its own may find another repository: its agent ran `git init`.
     if (repository && (s.preparation || s.folder === null || s.folder !== folderId(s.info.cwd))) {
       const current = await this.deps.repositoryIdentity?.(s.info.cwd)
       if (this.sessions.get(id) !== s) throw new Error(`No session ${id}`)
-      if (current && sameRepository(current, repository)) repository = current
+      if (current && sameRepository(current, repository)) checked = current
       else {
         const message = `Regatta cannot confirm that ${s.info.cwd} is still the same repository. The pane stays open.`
         if (s.preparation && !s.preparation.done) this.failBeforeAgent(s, null, message)
         throw new Error(message)
       }
     }
+    // The project was moved and its worktree repaired: the pane belongs to the new place.
+    if (checked && checked !== repository && (await this.deps.repositoryIdentity?.(project)) !== checked) {
+      project = await this.projectFor(s.info.cwd)
+      if (preparation) preparation.root = project
+      if (this.sessions.get(id) !== s) throw new Error(`No session ${id}`)
+    }
     const opts = { ...s.opts, cwd: s.info.cwd, title: s.info.title, isolate: false, account: s.info.account }
-    const preparation = s.preparation && { ...s.preparation }
     const brief = s.info.notice?.brief
     this.remove(id)
-    const info = await this.create(opts, s.info.project ?? s.info.cwd, preparation, { checkedRepository: repository ?? undefined })
+    const info = await this.create(opts, project, preparation, { checkedRepository: checked })
     // The note stood right above the Restart button and holds text the person may still need.
     if (brief !== undefined) this.notify(info.id, { text: 'The handover brief from before the restart.', brief })
     return info

@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, realpathSync, rmdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join, resolve, sep } from 'node:path'
+import { basename, join, relative, resolve, sep } from 'node:path'
 import { withoutRepoRouting } from './env'
 import { canonical } from './paths'
 import { createBranchIfFree, deleteOwnedBranch, GIT_TIMEOUT_MS, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity, worktreeProjectFolder } from './heats/git-ops'
@@ -166,7 +166,10 @@ export async function repositoryIdentity(folder: string): Promise<string | null>
   }
 }
 
-/** Keep the open project's spelling when possible. A linked checkout of another project belongs to its main checkout. */
+/**
+ * Keep the open project's spelling when possible. Any other folder of a linked checkout belongs to the same folder of the
+ * main checkout, and is a project of its own when that one is not there.
+ */
 export async function projectOf(folder: string, open: string | null): Promise<string> {
   try {
     const here = realpathSync.native(folder)
@@ -176,14 +179,21 @@ export async function projectOf(folder: string, open: string | null): Promise<st
       (await tryGit(['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], dir))?.split('\n') ?? null
     const [a, b] = await Promise.all([ask(here), there ? ask(there) : null])
     if (!a) return folder
-    if (open && there && b && a[0] === b[0]) return a[1] !== b[1] || here.startsWith(there + sep) ? open : folder
+    const [top, place] = [a[1]!, relative(a[1]!, here)]
+    if (open && there && b && a[0] === b[0]) {
+      // The open folder as it is in this checkout.
+      const same = join(top, relative(b[1]!, there))
+      if (here === same || here.startsWith(same + sep)) return open
+    }
 
     // Git lists the main worktree first. A plain folder in the main checkout remains its own project.
     const first = (await tryGit(['worktree', 'list', '--porcelain', '-z'], here))?.split('\0', 1)[0]
     if (!first?.startsWith('worktree ')) return folder
     const main = realpathSync.native(first.slice('worktree '.length))
     // For a submodule, a git folder kept elsewhere and a bare repository it names the git folder, which is nobody's project.
-    return main !== a[1] && existsSync(join(main, '.git')) ? main : folder
+    if (main === top || !existsSync(join(main, '.git'))) return folder
+    const counterpart = join(main, place)
+    return existsSync(counterpart) ? counterpart : folder
   } catch {
     return folder
   }

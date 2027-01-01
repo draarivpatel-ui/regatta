@@ -617,6 +617,25 @@ describe('pane project identity', () => {
     expect((await manager.restart(pane.id)).cwd).toBe(folder)
   }, 20_000)
 
+  it('remembers the repository it found at the restart, not the one before', async () => {
+    const outer = makeRepo('outer')
+    const folder = join(outer, 'app')
+    mkdirSync(folder)
+    const { manager } = setupManager(makeRepo())
+    const pane = await manager.create({ ...options, cwd: folder })
+    git(['init', '-q'], folder)
+    const again = await manager.restart(pane.id)
+    // The folder is made again around the same history.
+    renameSync(folder, `${folder}-old`)
+    mkdirSync(folder)
+    renameSync(join(`${folder}-old`, '.git'), join(folder, '.git'))
+    const third = await manager.restart(again.id)
+    // And a second time the agent begins anew.
+    rmSync(join(folder, '.git'), { recursive: true })
+    git(['init', '-q'], folder)
+    expect((await manager.restart(third.id)).cwd).toBe(folder)
+  }, 20_000)
+
   it('restarts a pane in a worktree once git knows where its moved project is', async () => {
     const other = makeRepo('moves')
     vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp(), 'worktrees'))
@@ -627,7 +646,8 @@ describe('pane project identity', () => {
     renameSync(other, moved)
     await expect(manager.restart(pane.id)).rejects.toThrow('cannot confirm')
     git(['worktree', 'repair', pane.cwd], moved)
-    expect((await manager.restart(pane.id)).cwd).toBe(pane.cwd)
+    const again = await manager.restart(pane.id)
+    expect([again.cwd, again.project]).toEqual([pane.cwd, moved])
   }, 20_000)
 
   it('identifies the same background project when Git opens a second pane in its worktree', async () => {
@@ -653,5 +673,24 @@ describe('pane project identity', () => {
     await waitFor(() => spawned.length === 1)
     expect(readFileSync(join(pane.cwd, 'marker'), 'utf8').trim()).toBe(own ? 'linked' : 'project')
     expect(pane.project).toBe(other)
+  }, 20_000)
+
+  it.each([true, false])('never runs the setup command of a sibling folder in a linked checkout (own folder in the main checkout %s)', async (there) => {
+    const main = makeRepo('siblings')
+    const [web, api] = [join(main, 'web'), join(main, 'api')]
+    mkdirSync(web)
+    if (there) mkdirSync(api)
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp(), 'worktrees'))
+    const copy = (await createWorktree(main, 'copy')).path
+    mkdirSync(join(copy, 'api'))
+    writeFileSync(join(copy, 'api', 'name.txt'), 'api')
+    git(['add', '.'], copy)
+    git(['-c', 'user.name=T', '-c', 'user.email=t@localhost', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'api'], copy)
+    const { manager } = setupManager(web, (root) => (root === web ? 'echo web > marker' : root === api ? 'echo api > marker' : ''))
+    const pane = await manager.create({ ...options, cwd: join(copy, 'api'), isolate: true })
+    await waitFor(() => spawned.length === 1)
+    expect(readFileSync(join(pane.cwd, 'name.txt'), 'utf8')).toBe('api')
+    expect(pane.project).toBe(there ? api : join(copy, 'api'))
+    expect(existsSync(join(pane.cwd, 'marker')) ? readFileSync(join(pane.cwd, 'marker'), 'utf8').trim() : null).toBe(there ? 'api' : null)
   }, 20_000)
 })
