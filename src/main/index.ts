@@ -3,7 +3,7 @@
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell, systemPreferences } from 'electron'
 import { spawn } from 'node:child_process'
 import { readlinkSync, symlinkSync, unlinkSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { INVOKE_CHANNELS, type EventChannels, type InvokeChannels, type SendChannels } from '../shared/ipc'
 import type { DetectedAgent, SessionStatus } from '../shared/types'
 import { isCustomAgentKind } from '../shared/agents'
@@ -855,7 +855,10 @@ else if (!isFirst) {
   handle('board:sendBack', (id, note) => board.sendBack(id, note))
   const mcpTools = [
     ...regattaTools({
-      workspace: () => settings.workspace(defaultRoot),
+      workspace: () => {
+        const folder = settings.openFolder(defaultRoot)
+        return { root: folder, name: basename(folder) || folder }
+      },
       gitStatus: () => gitStatus(root()),
       sessions: () => s.list(),
       output: (id) => s.snapshot(id).data,
