@@ -203,6 +203,16 @@ export class StatusTracker {
     return this.agent === 'claude' || SHOWS_WORK.has(this.agent)
   }
 
+  /** When a missing helper or question next needs the clock, in milliseconds; null when no such wait is open. */
+  wakeIn(): number | null {
+    const t = this.now()
+    const at: number[] = []
+    if (this.helperRunsAt(t)) at.push(this.helperSeenAt + HELPER_GONE_MS)
+    if (this.questionHolds(t)) at.push(this.screenQuestionMissingAt + QUESTION_GONE_MS)
+    if (at.length === 0) return null
+    return Math.max(1, Math.ceil(Math.min(...at) - t))
+  }
+
   /** Raw output arrived. Only counts as activity. */
   onOutput(chunk: string): SessionStatus | null {
     this.restful = false // until the screen is read again

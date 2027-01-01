@@ -151,6 +151,7 @@ interface Session {
   echoTimer: NodeJS.Timeout | null
   screenTimer: NodeJS.Timeout | null
   wordTimer: NodeJS.Timeout | null
+  stateTimer: NodeJS.Timeout | null
   /** What the user is typing on the current line, and the last line they submitted that reached the agent. */
   typed: string
   heldKey: HeldKey
@@ -372,6 +373,7 @@ export class SessionManager {
       echoTimer: null,
       screenTimer: null,
       wordTimer: null,
+      stateTimer: null,
       typed: '',
       heldKey: { text: '', at: 0 },
       lastPrompt: '',
@@ -603,6 +605,21 @@ export class SessionManager {
     // Whatever was typed is gone, for example a key that ended a program.
     this.noteDraft(session, session.tracker.atBarePrompt())
     this.checkLimit(session, screen)
+    this.wakeState(session)
+  }
+
+  /** A missing helper row or question ends by the clock, even when the agent sends nothing more. */
+  private wakeState(session: Session): void {
+    if (session.stateTimer) clearTimeout(session.stateTimer)
+    session.stateTimer = null
+    const ms = session.tracker.wakeIn()
+    if (ms === null) return
+    session.stateTimer = setTimeout(() => {
+      session.stateTimer = null
+      if (this.sessions.get(session.info.id) !== session) return
+      this.applyStatus(session, session.tracker.tick())
+      this.wakeState(session)
+    }, ms)
   }
 
   /**
@@ -1094,6 +1111,7 @@ export class SessionManager {
     if (s.echoTimer) clearTimeout(s.echoTimer)
     if (s.screenTimer) clearTimeout(s.screenTimer)
     if (s.wordTimer) clearTimeout(s.wordTimer)
+    if (s.stateTimer) clearTimeout(s.stateTimer)
     s.screen.dispose()
     this.sessions.delete(id)
     this.deps.emit('session:removed', { id })
