@@ -174,6 +174,13 @@ interface Session {
   hookSeen: boolean
   /** The id Claude Code gave the last prompt. Older versions give none. */
   promptId?: unknown
+  /** The id of the turn that ended last. A prompt sent right after that is still reported with it. */
+  endedPromptId?: unknown
+  /** Prompts sent while Claude Code was at work, and the one it was at work on. After a tool it takes them into that turn. */
+  waitingPrompts?: number
+  waitedOn?: string
+  /** A turn ended with a prompt waiting. The step is open for that one, and only the pane tells when none follows. */
+  mayGoOn?: boolean
   /** Only an end for an earlier prompt in this same step proves that a boundary was missed. */
   stepPrompts?: Set<unknown>
   missedEnd?: boolean
@@ -674,7 +681,8 @@ export class SessionManager {
     if (this.usesHooks(session)) {
       // Claude Code: hooks mark the turn boundaries (see onHook), not status changes, so one permission
       // prompt stays inside one step. Only the process ending closes a step here.
-      if (status.state === 'done' || status.state === 'failed') void this.endStep(session)
+      const over = session.mayGoOn && (status.state === 'idle' || status.state === 'quiet')
+      if (over || status.state === 'done' || status.state === 'failed') void this.endStep(session)
       return
     }
     // Other agents (and Claude until its first hook arrives): a step is one stretch of working. Also one of only answering
@@ -800,6 +808,7 @@ export class SessionManager {
     session.stepPrompts = undefined
     session.missedEnd = false
     session.promptsInStep = 0
+    session.mayGoOn = false
     session.stepOpen = false
     session.asked = null
     const steps = this.deps.steps
@@ -1140,8 +1149,13 @@ export class SessionManager {
       return
     }
     if (event === 'UserPromptSubmit' && typeof payload === 'object' && payload !== null) {
-      s.promptId = fields['prompt_id']
       const prompt = (payload as Record<string, unknown>)['prompt']
+      // Sent while it is at work: it has the id of the turn at work.
+      if (s.stepOpen && !s.onlyHelpers && s.promptId && s.promptId === fields['prompt_id'] && !isOwnNote(prompt)) {
+        s.waitingPrompts = (s.waitingPrompts ?? 0) + 1
+        s.waitedOn ??= s.lastPrompt
+      }
+      s.promptId = fields['prompt_id'] === s.endedPromptId ? undefined : fields['prompt_id']
       if (typeof prompt === 'string' && prompt.trim() && !isOwnNote(prompt)) s.lastPrompt = prompt.trim().slice(0, MAX_PROMPT)
     }
     // The first hook proves the hooks work; from then on they, not status changes, mark the steps.
@@ -1150,6 +1164,10 @@ export class SessionManager {
       s.hookSeen = true
       this.answered(s)
     }
+    if (event === 'PostToolUse' && !fields['agent_id']) s.waitingPrompts = 0
+    if (TURN_ENDS.includes(event)) s.endedPromptId = fields['prompt_id']
+    if ((event === 'Stop' || event === 'Interrupt') && s.waitingPrompts && !helpersGoOn(event, payload)) return this.nextPrompt(s)
+    if (!s.waitingPrompts) s.waitedOn = undefined
     this.applyStatus(s, s.tracker.onHook(event, payload))
     if (!this.usesHooks(s) || !this.deps.steps || s.info.agent === 'shell') return
     if (event === 'UserPromptSubmit') {
@@ -1165,6 +1183,7 @@ export class SessionManager {
       if (wasOpen && s.lastPrompt) this.deps.steps.relabel?.(s.info.id, s.lastPrompt.slice(0, STEP_LABEL))
       return ready
     } else if (TURN_ENDS.includes(event)) {
+      s.waitingPrompts = 0
       // What the helpers change belongs to the prompt they were started for.
       s.onlyHelpers = helpersGoOn(event, payload)
       return s.onlyHelpers ? undefined : this.endStep(s)
@@ -1176,6 +1195,22 @@ export class SessionManager {
       s.onlyHelpers = false
       void this.endStep(s)
     }
+  }
+
+  /**
+   * Claude Code ended a turn while prompts were waiting. It reported them when they were sent and says nothing when it goes on
+   * with them, but it waits for the answer to this hook: so the next one gets its step now, before it can change a file.
+   */
+  private nextPrompt(s: Session): Promise<void> {
+    s.waitingPrompts = (s.waitingPrompts ?? 1) - 1
+    s.promptId = undefined
+    if (s.waitedOn && s.stepOpen) this.deps.steps?.relabel?.(s.info.id, s.waitedOn.slice(0, STEP_LABEL))
+    s.waitedOn = undefined
+    const closed = this.endStep(s)
+    const ready = this.deps.steps ? this.startWithCeiling(s, Math.min(this.deps.stepCeilingMs ?? STEP_START_CEILING_MS, HOOK_START_CEILING_MS)) : closed
+    s.mayGoOn = true
+    this.applyStatus(s, s.tracker.onNextPrompt())
+    return Promise.all([closed, ready]).then(() => undefined)
   }
 
   private tickAll(): void {

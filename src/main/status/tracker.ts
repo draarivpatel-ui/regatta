@@ -42,6 +42,8 @@ const LAST_PAINT_MS = 500
  */
 const SHOWS_WORK: ReadonlySet<AgentKind> = new Set<AgentKind>(['codex', 'gemini', 'qwen', 'opencode', 'grok'])
 const TURN_OVER_MS = 1500
+/** Claude Code says so in its last rows. It was silent for at most 0.7 s at work (2.1.358). */
+const CLAUDE_WORKS = /\besc to interrupt\b/
 /** A spinner at the start of a row, whatever stands behind it. */
 const SPINS = /^\s*[\u2801-\u28ff]\s/mu
 
@@ -73,6 +75,8 @@ export class StatusTracker {
   private awaitsWork = false
   /** The screen, as last read, shows no sign of work and no question. */
   private restful = false
+  /** Claude Code ended a turn while a prompt was waiting, and no hook says whether it goes on with it. */
+  private mayGoOn = false
   /** When the agent last sent anything at all, also what nobody sees. */
   private lastBytesAt = -Infinity
   /** Text of the question currently shown, and of the last question the user answered. */
@@ -205,7 +209,7 @@ export class StatusTracker {
       return status
     }
 
-    if (matchWorking(screen) !== null || SPINS.test(screen)) this.awaitsWork = false
+    if (this.agent === 'claude' ? CLAUDE_WORKS.test(bottom) : matchWorking(screen) !== null || SPINS.test(screen)) this.awaitsWork = false
     else this.restful = !dialog
 
     // The lowest question on screen is live if the cursor sits on it, or if nobody answered it
@@ -343,6 +347,15 @@ export class StatusTracker {
     }
   }
 
+  /** Claude Code ended a turn, but a prompt was sent meanwhile. It most likely goes on with that at once. */
+  onNextPrompt(): SessionStatus | null {
+    if (this.isFinal()) return null
+    this.lastHookAt = this.now()
+    const status = this.set('working', 'goes on with the next prompt', 'output')
+    this.mayGoOn = true
+    return status
+  }
+
   onExit(code: number | null): SessionStatus {
     if (code === 0) this.set('done', 'exited with code 0', 'process')
     else this.set('failed', code === null ? 'process was stopped' : `exited with code ${code}`, 'process')
@@ -368,7 +381,7 @@ export class StatusTracker {
     if (s !== 'working' && s !== 'starting' && !(s === 'quiet' && this.boxOpen)) return null
     if (this.status.source === 'hook' && this.hookAuthority(t)) return null
     if (s === 'working' && this.turnLooksOver(t)) {
-      return this.boxOpen ? this.set('idle', 'at its input box', 'timer') : this.set('quiet', 'shows no work', 'timer')
+      return this.boxOpen || this.mayGoOn ? this.set('idle', 'at its input box', 'timer') : this.set('quiet', 'shows no work', 'timer')
     }
     const silentFor = t - Math.max(this.lastOutputAt, this.status.since)
     if (s === 'quiet' ? t - this.lastOutputAt >= this.quietAfterMs : silentFor >= this.quietAfterMs) {
@@ -381,7 +394,8 @@ export class StatusTracker {
 
   /** Its sign of work is gone and it sends nothing any more. What the user changes from now on is not its work. */
   private turnLooksOver(t: number): boolean {
-    return SHOWS_WORK.has(this.agent) && this.restful && !this.awaitsWork && t - this.lastBytesAt >= Math.min(TURN_OVER_MS, this.quietAfterMs)
+    if (!this.mayGoOn && (!SHOWS_WORK.has(this.agent) || this.awaitsWork)) return false
+    return this.restful && t - this.lastBytesAt >= Math.min(TURN_OVER_MS, this.quietAfterMs)
   }
 
   /** Agents with hooks are trusted over screen guesses once they have spoken. */
@@ -396,6 +410,7 @@ export class StatusTracker {
   private set(state: SessionState, reason: string, source: SessionStatus['source']): SessionStatus | null {
     this.echo = false
     this.hooked = false
+    this.mayGoOn = false
     if (this.status.state === state && this.status.reason === reason) return null
     const since = this.status.state === state ? this.status.since : this.now()
     this.status = { state, since, reason, source }

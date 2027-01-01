@@ -1600,3 +1600,58 @@ describe('the end of a turn that no agent reports', () => {
     expect([manager.get(id)!.status.state, calls]).toEqual(['idle', ['start', 'end']])
   })
 })
+
+describe('a prompt sent while Claude Code is at work (as 2.1.358 reports it)', () => {
+  const WORKS = '\x1b[2J\x1b[H✽ Beaming…\r\n\r\n──────────\r\n❯ \r\n──────────\r\n  ⏸ manual mode on · esc to interrupt\r\n'
+  const READY = '\x1b[2J\x1b[H⏺ Done.\r\n\r\n──────────\r\n❯ \r\n──────────\r\n  ⏸ manual mode on · ? for shortcuts\r\n'
+
+  async function atWork() {
+    const made = setup(agent('claude', 'hooks'), () => {})
+    const { id } = await made.manager.create({ agent: 'claude', cols: 80, rows: 24 })
+    const hook = (event: string, payload: object = {}) => Promise.resolve(made.manager.onHook(id, event, payload)).then(flush)
+    await hook('SessionStart')
+    await hook('UserPromptSubmit', { prompt: 'first', prompt_id: 'one' })
+    return { ...made, id, hook, pty: ptys[0]!, state: () => made.manager.get(id)!.status.state }
+  }
+
+  it.each(['Stop', 'Interrupt'])('gets a step of its own at the %s of the turn before, and the pane is not ready meanwhile', async (end) => {
+    const { steps, calls, hook, pty, state } = await atWork()
+    // It has the id of the turn at work, and no hook says that its own turn begins.
+    await hook('UserPromptSubmit', { prompt: 'second', prompt_id: 'one' })
+    expect(calls).toEqual(['start'])
+    await hook(end, { prompt_id: 'one' })
+    pty.data(WORKS)
+    await new Promise((r) => setTimeout(r, 200))
+    expect([state(), calls]).toEqual(['working', ['start', 'end', 'start']])
+    expect(steps.relabel.mock.calls.at(-1)?.[1]).toBe('first')
+    expect(steps.start.mock.calls[1]?.[3]).toBe('second')
+    await hook('Stop', { prompt_id: 'two' })
+    expect([state(), calls]).toEqual(['idle', ['start', 'end', 'start', 'end']])
+  })
+
+  it('belongs to the turn at work when a tool let Claude Code take it in', async () => {
+    const { calls, hook, state } = await atWork()
+    await hook('PreToolUse')
+    await hook('UserPromptSubmit', { prompt: 'second', prompt_id: 'one' })
+    await hook('PostToolUse')
+    await hook('Stop', { prompt_id: 'one' })
+    expect([state(), calls]).toEqual(['idle', ['start', 'end']])
+  })
+
+  it('leaves no step open when nothing follows', async () => {
+    const { calls, hook, pty, state } = await atWork()
+    await hook('UserPromptSubmit', { prompt: 'second', prompt_id: 'one' })
+    await hook('Stop', { prompt_id: 'one' })
+    pty.data(READY)
+    await vi.waitUntil(() => state() === 'idle', { timeout: 3500 })
+    expect(calls).toEqual(['start', 'end', 'start', 'end'])
+  })
+
+  it('is stopped by Escape, also when it was reported with the id of the turn that had just ended', async () => {
+    const { calls, hook, state } = await atWork()
+    await hook('Stop', { prompt_id: 'one' })
+    await hook('UserPromptSubmit', { prompt: 'second', prompt_id: 'one' })
+    await hook('Interrupt', { prompt_id: 'two', source: 'user', reason: 'stop' })
+    expect([state(), calls]).toEqual(['idle', ['start', 'end', 'start', 'end']])
+  })
+})
