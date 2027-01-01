@@ -107,7 +107,9 @@ export class StatusTracker {
   /** It said so before the last Enter and nothing since. */
   private wordIsOld = false
   /** The screen, as last read, shows a helper agent at work that the word leaves out. */
-  private helperSeenAt = -Infinity
+  private helperRuns = false
+  /** When a read first did not show that helper row. */
+  private helperMissingAt = -Infinity
   /** It has said once that it works. */
   private hasWorked = false
   /** When the agent last sent anything at all, also what nobody sees. */
@@ -257,7 +259,10 @@ export class StatusTracker {
     this.bare = looksLikeShellPrompt(this.agent, lastLine) || looksLikeAgentPrompt(this.agent, lastLine)
     this.boxOpen = false
     this.restful = false
-    if (HELPER_RUNS[this.agent]?.test(screen)) this.helperSeenAt = t
+    if (HELPER_RUNS[this.agent]?.test(screen)) {
+      this.helperRuns = true
+      this.helperMissingAt = -Infinity
+    } else if (this.helperRuns && this.helperMissingAt === -Infinity) this.helperMissingAt = t
     if (!this.screenGuesses) {
       // A program Regatta does not know may use the same words and prompts for something else entirely.
       // Output activity, the bell, time and the process exit are all its status may use.
@@ -358,11 +363,11 @@ export class StatusTracker {
     if (word === 'works') this.hasWorked = true
   }
 
-  /** It has said since the last Enter that it rests, and no helper agent goes on. */
   private helperRunsAt(t: number): boolean {
-    return t - this.helperSeenAt < HELPER_GONE_MS
+    return this.helperRuns && (this.helperMissingAt === -Infinity || t - this.helperMissingAt < HELPER_GONE_MS)
   }
 
+  /** It has said since the last Enter that it rests, and no helper agent goes on. */
   private rests(): boolean {
     return this.word === 'rests' && !this.wordIsOld && !this.helperRunsAt(this.now())
   }
