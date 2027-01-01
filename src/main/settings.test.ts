@@ -176,6 +176,7 @@ it('keeps an edit or a clear made while the project folder is away', () => {
   settings.setWorkspace(through)
   settings.setPrefs({ projectSetupCommands: { [through]: 'old command' } })
   expect(settings.projectSetup(through)).toBe('old command')
+  expect(settings.workspace(home).root).toBe(through)
 
   renameSync(disk, away)
   const rootKey = settings.workspace(home).canonicalRoot ?? ''
