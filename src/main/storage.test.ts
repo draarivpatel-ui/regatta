@@ -962,6 +962,42 @@ describe('scanStorage worktree state', () => {
     expect(rowOf(report, 'nested-covered')).toMatchObject({ state: 'merged', removable: true })
   }, 60000)
 
+  it('checks node_modules even when two other ignored names come first', async () => {
+    const repo = makeRepo('node_modules/\n*.log\n')
+    const worktreesDir = temp('regatta-storage-state-modules-after-names-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'modules-after-names')
+    writeFileSync(join(lane, 'aa.log'), 'ignored\n')
+    writeFileSync(join(lane, 'ab.log'), 'ignored\n')
+    const hidden = join(lane, 'node_modules', 'pkg')
+    mkdirSync(hidden, { recursive: true })
+    sh(['init', '-b', 'main'], hidden)
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], hidden)
+
+    const row = rowOf(await scanStorage(deps({ worktreesDir })), 'modules-after-names')
+    expect(row.state).toBe('unknown')
+    expect(row.removable).toBe(false)
+    expect(row.reason).toContain('commits that exist nowhere else')
+  }, 30000)
+
+  it('keeps a lane when only a side branch of a node_modules repository is unique', async () => {
+    const repo = makeRepo('node_modules/\n')
+    const worktreesDir = temp('regatta-storage-state-modules-side-branch-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'modules-side-branch')
+    const hidden = join(lane, 'node_modules', 'pkg')
+    mkdirSync(hidden, { recursive: true })
+    sh(['init', '-b', 'main'], hidden)
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'covered copy'], hidden)
+    sh(['update-ref', 'refs/remotes/origin/main', 'HEAD'], hidden)
+    sh(['checkout', '-b', 'side'], hidden)
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only on the side branch'], hidden)
+    sh(['checkout', 'main'], hidden)
+
+    const row = rowOf(await scanStorage(deps({ worktreesDir })), 'modules-side-branch')
+    expect(row.state).toBe('unknown')
+    expect(row.removable).toBe(false)
+    expect(row.reason).toContain('commits that exist nowhere else')
+  }, 30000)
+
   it('names up to two other ignored entries without calling them unsaved work', async () => {
     const repo = makeRepo('.env\ndist/\n*.log\n')
     const worktreesDir = temp('regatta-storage-state-ignored-names-')
