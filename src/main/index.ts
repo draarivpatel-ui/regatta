@@ -17,12 +17,13 @@ import { setGitOpsHooksSandbox } from './heats/git-ops'
 import { gitCommit, gitDiff, gitLog, gitOverview, gitStage, gitUnstage, gitWorktrees, setHooksSandbox } from './gitview'
 import { ServerStore } from './servers'
 import { AccountStore } from './accounts'
+import { removeAccountAndMark } from './account-removal'
 import { AgentToolStore } from './agent-tools'
 import { BudgetGuard } from './budgets'
 import { SpotFixEngine } from './spotfix'
 import { related } from './paths'
 import { closeStorage, emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, type StorageDeps } from './storage'
-import { storageInUse } from './storage-in-use'
+import { originalPaneFoldersInUse, storageInUse } from './storage-in-use'
 import { countCommitsOnlyOnBranch } from './heats/git-ops'
 import type { StorageReport } from '../shared/types'
 import type { RunOptions } from './heats/runner'
@@ -534,11 +535,7 @@ else if (!isFirst) {
   listen('panes:layout', (layout) => returned.setLayout(layout))
   handle('accounts:list', async () => accounts.list())
   handle('accounts:add', async (cli, name) => accounts.add(cli, name))
-  handle('accounts:remove', async (id) => {
-    const list = await accounts.remove(id)
-    returned.accountRemoved(id)
-    return list
-  })
+  handle('accounts:remove', async (id) => removeAccountAndMark(accounts, id, (removed) => returned.accountRemoved(removed)))
   handle('accounts:setDefault', async (cli, id) => accounts.setDefault(cli, id))
   handle('launchset:start', (opts) => s.launchSet(opts))
   handle('workspace:get', () => settings.workspace(defaultRoot))
@@ -661,6 +658,11 @@ else if (!isFirst) {
         savedPaneFolders: settings.prefs().returnPanes === true ? savedFolders(dataDir) : [],
         waitingPanes: panes.list(),
         engines: [heats, night, flows, spotfix]
+      }),
+    inUseOriginal: () =>
+      originalPaneFoldersInUse({
+        savedPaneFolders: settings.prefs().returnPanes === true ? savedFolders(dataDir) : [],
+        waitingPanes: panes.list()
       })
   }
   let lastScan: StorageReport | null = null

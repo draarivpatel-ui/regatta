@@ -45,7 +45,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }))
 /** The worktrees Storage offers while these folders are in use. */
 const offered = async (...inUse: string[]): Promise<(string | undefined)[]> => {
   const at = (name: string): string => join(dir, name)
-  const report = await scanStorage({ dataDir: at('data'), checkpointsDir: at('checkpoints'), accountsDir: at('accounts'), worktreesDir, inUse: () => inUse })
+  const report = await scanStorage({ dataDir: at('data'), checkpointsDir: at('checkpoints'), accountsDir: at('accounts'), worktreesDir, inUse: () => inUse, inUseOriginal: () => [] })
   return report.leftovers.map(({ path }) => path.split('/').pop())
 }
 

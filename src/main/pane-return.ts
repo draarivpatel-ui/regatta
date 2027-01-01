@@ -239,13 +239,13 @@ export class PaneReturn {
 
   /** A sign-in was removed. Mark every pane that names it, so one added again under its old name never gets its chat. */
   accountRemoved(account: string): void {
-    if (!this.on) return
     const cli = account.startsWith('claude:') ? 'claude' : account.startsWith('codex:') ? 'codex' : null
     if (!cli) return
     const marker = `${cli}:removed_1`
     this.deps.list.accountRemoved(account, marker)
-    const setAside = markRemovedAccount(this.deps.dir, account, marker)
-    if (setAside.length > 0) console.error(`[panes] a file of panes could not be marked for the removed sign-in and was set aside: ${setAside.join(', ')}`)
+    if (!this.on || !this.deps.locked()) return
+    const unmarked = markRemovedAccount(this.deps.dir, account, marker)
+    if (unmarked.length > 0) console.error(`[panes] a file of panes could not be marked for the removed sign-in: ${unmarked.join(', ')}`)
     this.changed()
   }
 

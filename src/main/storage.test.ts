@@ -114,7 +114,8 @@ function deps(partial: Partial<StorageDeps> & Pick<StorageDeps, 'worktreesDir'>)
     worktreesDir: partial.worktreesDir,
     checkpointsDir: partial.checkpointsDir ?? temp('regatta-storage-cp-'),
     accountsDir: partial.accountsDir ?? temp('regatta-storage-accounts-'),
-    inUse: partial.inUse ?? (() => [])
+    inUse: partial.inUse ?? (() => []),
+    inUseOriginal: partial.inUseOriginal ?? (() => [])
   }
 }
 
@@ -1357,13 +1358,30 @@ describe('removeWorktrees', () => {
     const entry = moved.trash[0]!
     const linkedProject = join(temp('regatta-waiting-link-'), 'proj')
     symlinkSync(join(worktreesDir, 'proj'), linkedProject)
-    const d = deps({ worktreesDir, inUse: () => [join(linkedProject, 'waited', 'app')] })
+    const waiting = join(linkedProject, 'waited', 'app')
+    const d = deps({ worktreesDir, inUse: () => [waiting], inUseOriginal: () => [waiting] })
     const shown = await scanStorage(d)
     expect(shown.trash[0]?.inUse).toContain('a pane or run')
     const result = await emptyStorageTrash(d, {}, [entry])
     expect(result.outcomes.filter((o) => o.status === 'deleted')).toEqual([])
     expect(result.outcomes[0]?.reason).toContain('a pane or run')
     expect(existsSync(entry.trashPath)).toBe(true)
+  }, 60000)
+
+  it('does not keep a trashed worktree only because an open pane still uses its original path', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-trash-open-pane-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'open')
+    const freeDeps = deps({ worktreesDir })
+    const moved = await removeWorktrees(freeDeps, [lane])
+    const entry = moved.trash[0]!
+    const openPane = join(lane, 'app')
+    const d = deps({ worktreesDir, inUse: () => [openPane], inUseOriginal: () => [] })
+    const shown = await scanStorage(d)
+    expect(shown.trash[0]?.inUse ?? []).not.toContain('a pane or run')
+    const result = await emptyStorageTrash(d, {}, [entry])
+    expect(result.outcomes[0]?.status).toBe('deleted')
+    expect(existsSync(entry.trashPath)).toBe(false)
   }, 60000)
 
   it('keeps the trash without a confirmation or after replacement at the same path', async () => {

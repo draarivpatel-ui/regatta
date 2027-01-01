@@ -20,6 +20,8 @@ export const ASIDE_FILE = /^regatta-panes\.aside(?:\.json|-(?:[2-9]|[1-9]\d+)\.j
 const EXACT_FILES = new Set([PANES_FILE, START_FILE])
 /** What a crash can leave half written: writePrivateFile names it after the file it was meant to become. */
 const HALF_WRITTEN = /^(regatta-panes\.json|regatta-panes-start\.json)\.tmp-[1-9]\d*$/
+/** A pane file that was put out of use because a removed sign-in in it could not be marked. */
+const REMOVED_ACCOUNT_FILE = /^regatta-panes(?:\.aside(?:-(?:[2-9]|[1-9]\d+))?)?\.json\.removed-account(?:-(?:[2-9]|[1-9]\d))?$/
 const MAX_PANES = 256
 const MAX_BYTES = 1024 * 1024
 const SAVE_MS = 500
@@ -178,6 +180,7 @@ export function savedFolders(dir: string): string[] {
 /**
  * Puts a marker in place of a removed sign-in in the file of open panes and every file set aside. A file that cannot be
  * marked is renamed out of the names Regatta reads, so a sign-in added again under its old name never gets its chat.
+ * The answer names every file that could not be marked, whether putting it out of use worked or not.
  */
 export function markRemovedAccount(dir: string, account: string, marker: string): string[] {
   let names: string[] = []
@@ -186,7 +189,7 @@ export function markRemovedAccount(dir: string, account: string, marker: string)
   } catch {
     return []
   }
-  const setAside: string[] = []
+  const unmarked: string[] = []
   for (const name of names) {
     const file = join(dir, name)
     try {
@@ -213,20 +216,19 @@ export function markRemovedAccount(dir: string, account: string, marker: string)
       if (!out) {
         try {
           rmSync(file, { force: true })
-          out = true
         } catch {
           // Told below: there was no safe way to keep it out of use.
         }
       }
-      if (out) setAside.push(name)
+      unmarked.push(name)
     }
   }
-  return setAside
+  return unmarked
 }
 
 /** Removes every file of this feature, once the setting is turned off. */
 export function removePanesFiles(dir: string): void {
-  for (const name of readdirSync(dir)) if (EXACT_FILES.has(name) || ASIDE_FILE.test(name) || HALF_WRITTEN.test(name)) rmSync(join(dir, name), { force: true })
+  for (const name of readdirSync(dir)) if (EXACT_FILES.has(name) || ASIDE_FILE.test(name) || HALF_WRITTEN.test(name) || REMOVED_ACCOUNT_FILE.test(name)) rmSync(join(dir, name), { force: true })
 }
 
 /**

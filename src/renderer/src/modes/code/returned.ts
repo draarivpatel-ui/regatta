@@ -57,7 +57,7 @@ export function returnedText(pane: ReturnedPane, now: number): ReturnedText {
     case 'no-folder':
       return say('Regatta cannot find this folder. It may be moved or deleted, or its disk is unplugged.', 'Look again', true)
     case 'no-project':
-      return say('This folder is no longer connected to its project. If you moved the project, move it back or run git worktree repair in it, then look again.', 'Look again', true)
+      return say('This folder is no longer connected to its project. The project may be on a disk that is not connected. If you moved the project, move it back or run git worktree repair in the project, then look again.', 'Look again', true)
     case 'unlooked':
       return say('Regatta could not look at this folder yet. Its disk may be slow or not connected.', 'Look again', true)
     case 'not-installed':

@@ -22,8 +22,10 @@ export interface StorageDeps {
   checkpointsDir: string
   /** Saved sign-ins (shown with their size, never removable here). */
   accountsDir: string
-  /** Worktree folders an open pane, heat, night run or flow run still uses. */
+  /** Worktree folders an open or waiting pane, a saved pane, heat, night run or flow run still uses. */
   inUse: () => string[]
+  /** Worktree folders waiting and saved panes still use. Only these protect the original path of a trashed worktree. */
+  inUseOriginal: () => string[]
 }
 
 /** Git never needs longer than this here; anything slower is a hang, not a slow disk. */
@@ -795,21 +797,29 @@ async function leftoverState(real: string, repo: string, branch: string | null):
 
 // What is in use.
 
-/** Whether a folder a pane or run uses is the original or trashed folder of this entry, or sits inside one. */
-async function entryUse(deps: StorageDeps, trashPath: string, originalPath: string): Promise<string[]> {
-  let paths: string[]
-  try {
-    paths = deps.inUse()
-  } catch {
-    return ['a pane or run']
-  }
-  const bases: string[] = []
-  for (const base of [trashPath, originalPath]) if (isAbsolute(base)) bases.push(await realOrNearest(base))
+/** Whether one of `paths` is `base` or sits inside it, after links and missing inner folders are resolved. */
+async function usesBase(paths: readonly string[], base: string): Promise<boolean> {
+  if (!isAbsolute(base)) return false
+  const realBase = await realOrNearest(base)
   for (const path of paths) {
     if (!isAbsolute(path)) continue
     const real = await realOrNearest(path)
-    if (bases.some((base) => real === base || inside(base, real))) return ['a pane or run']
+    if (real === realBase || inside(realBase, real)) return true
   }
+  return false
+}
+
+/** The trashed folder is compared with everything in use, its original path only with what waiting and saved panes use. */
+async function entryUse(deps: StorageDeps, trashPath: string, originalPath: string): Promise<string[]> {
+  let paths: string[]
+  let originalPaths: string[]
+  try {
+    paths = deps.inUse()
+    originalPaths = deps.inUseOriginal()
+  } catch {
+    return ['a pane or run']
+  }
+  if ((await usesBase(paths, trashPath)) || (await usesBase(originalPaths, originalPath))) return ['a pane or run']
   return []
 }
 

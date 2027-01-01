@@ -13,6 +13,17 @@ interface FolderBearer {
   cwd?: string | null
 }
 
+/** The folders of saved panes and of panes still waiting in the window. Open panes are not part of this answer. */
+export function originalPaneFoldersInUse(input: {
+  savedPaneFolders: readonly string[]
+  waitingPanes: readonly { pane: FolderBearer; live?: boolean }[]
+}): string[] {
+  return [
+    ...input.savedPaneFolders,
+    ...input.waitingPanes.filter((slot) => slot.live !== true).flatMap(({ pane }) => [pane.worktree, pane.cwd])
+  ].filter((path): path is string => typeof path === 'string' && path.length > 0)
+}
+
 /** The live and waiting pane folders, plus what each engine owns or holds right now. */
 export function storageInUse(input: {
   openPanes: readonly FolderBearer[]

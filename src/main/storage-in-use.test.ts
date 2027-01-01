@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { storageInUse } from './storage-in-use'
+import { originalPaneFoldersInUse, storageInUse } from './storage-in-use'
+
+describe('originalPaneFoldersInUse', () => {
+  it('keeps saved panes and waiting panes, never open ones', () => {
+    expect(
+      originalPaneFoldersInUse({
+        savedPaneFolders: ['/lanes/saved'],
+        waitingPanes: [
+          { live: false, pane: { worktree: '/lanes/waiting', cwd: '/lanes/waiting/app' } },
+          { live: true, pane: { worktree: '/lanes/open', cwd: '/lanes/open/app' } }
+        ]
+      })
+    ).toEqual(['/lanes/saved', '/lanes/waiting', '/lanes/waiting/app'])
+  })
+})
 
 describe('storageInUse', () => {
   it('keeps live and waiting pane folders', () => {

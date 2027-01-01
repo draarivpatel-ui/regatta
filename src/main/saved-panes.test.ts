@@ -34,7 +34,7 @@ vi.mock('@lydell/node-pty', () => ({
   }
 }))
 
-const { PaneList, PANES_FILE, isOwnCodexChat, readPanesFile, removePanesFiles, savedFolders } = await import('./saved-panes')
+const { PaneList, PANES_FILE, isOwnCodexChat, markRemovedAccount, readPanesFile, removePanesFiles, savedFolders } = await import('./saved-panes')
 const { SessionManager } = await import('./sessions')
 
 const CHAT = '550e8400-e29b-41d4-a716-446655440000'
@@ -582,9 +582,48 @@ describe('a file of panes', () => {
   })
 
   it('goes with everything that belongs to it when the setting is turned off', () => {
-    for (const name of [PANES_FILE, 'regatta-panes.aside.json', 'regatta-panes-start.json', `${PANES_FILE}.tmp-1`, 'regatta-settings.json', 'my-regatta-panes.json']) writeFileSync(join(dir, name), '{}')
+    for (const name of [
+      PANES_FILE,
+      'regatta-panes.aside.json',
+      'regatta-panes-start.json',
+      `${PANES_FILE}.tmp-1`,
+      `${PANES_FILE}.removed-account`,
+      `${PANES_FILE}.removed-account-2`,
+      'regatta-panes.aside.json.removed-account',
+      'regatta-panes.aside-2.json.removed-account-3',
+      `${PANES_FILE}.removed-account.bak`,
+      `${PANES_FILE}.removed-account-extra`,
+      'regatta-panes-start.json.removed-account',
+      `${PANES_FILE}.removed-account-1`,
+      `${PANES_FILE}.removed-account-01`,
+      'regatta-panes.aside-1.json.removed-account',
+      'regatta-settings.json',
+      'my-regatta-panes.json'
+    ])
+      writeFileSync(join(dir, name), '{}')
     linkSync(join(dir, PANES_FILE), join(dir, 'kept'))
     removePanesFiles(dir)
-    expect(readdirSync(dir).sort()).toEqual(['kept', 'my-regatta-panes.json', 'regatta-settings.json'])
+    expect(readdirSync(dir).sort()).toEqual([
+      'kept',
+      'my-regatta-panes.json',
+      'regatta-panes-start.json.removed-account',
+      'regatta-panes.aside-1.json.removed-account',
+      'regatta-panes.json.removed-account-01',
+      'regatta-panes.json.removed-account-1',
+      'regatta-panes.json.removed-account-extra',
+      'regatta-panes.json.removed-account.bak',
+      'regatta-settings.json'
+    ])
+  })
+
+  it('names a pane file it can neither mark nor put out of use', () => {
+    const name = 'regatta-panes.aside.json'
+    mkdirSync(join(dir, name))
+    for (let n = 1; n < 100; n++) {
+      const target = join(dir, `${name}.removed-account${n === 1 ? '' : `-${n}`}`)
+      mkdirSync(target)
+      writeFileSync(join(target, 'full'), 'x')
+    }
+    expect(markRemovedAccount(dir, 'claude:work', 'claude:removed_1')).toEqual([name])
   })
 })

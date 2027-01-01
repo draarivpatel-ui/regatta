@@ -758,6 +758,25 @@ describe('release return faults', () => {
     expect(spawned[0]?.args).not.toContain(CHAT)
   })
 
+  it('marks a waiting pane for a removed sign-in also while the setting is off', async () => {
+    plant(pane({ account: 'claude:system' }))
+    const a = app()
+    a.back.set(false)
+    a.back.accountRemoved('claude:system')
+    expect(a.kinds()).toEqual(['sign-in'])
+    await a.press()
+    expect(spawned[0]?.args).not.toContain(CHAT)
+  })
+
+  it('marks an open pane without writing or saying anything when the feature was never used', async () => {
+    const a = app({ on: false })
+    await a.manager.create({ agent: 'claude', cwd: work, cols: 80, rows: 24, account: 'claude:work' })
+    a.back.accountRemoved('claude:work')
+    expect(a.list.list()[0]?.pane.account).toBe('claude:removed_1')
+    expect(files()).toEqual([])
+    expect(a.last()).toBe(null)
+  })
+
   it('sets a pane file aside when the removed sign-in cannot be written into it', async () => {
     plant(pane({ account: 'claude:work' }))
     const a = app()
@@ -766,6 +785,13 @@ describe('release return faults', () => {
     expect(existsSync(join(dir, PANES_FILE))).toBe(false)
     expect(files().some((name) => name.startsWith(`${PANES_FILE}.removed-account`))).toBe(true)
     expect(a.back.state().panes[0]?.kind).toBe('sign-in')
+  })
+
+  it('does not rewrite pane files for a removed sign-in while another copy may hold them', () => {
+    plant(pane({ account: 'claude:work' }))
+    const a = app({ locked: false })
+    a.back.accountRemoved('claude:work')
+    expect(saved()[0]?.account).toBe('claude:work')
   })
 
   it('does not continue a chat in the unrelated checkout now at the old worktree path', async () => {
