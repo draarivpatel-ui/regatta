@@ -58,7 +58,7 @@ const SAME_WORD_MS: Partial<Record<AgentKind, number>> = { codex: 3000 }
  * Qwen Code says that it is done while a helper agent of it goes on in the background. Under its box stands a row for each then:
  * "○ Helper task (Shell …) ▶ 8s · 60 tokens" (packages/cli/src/ui/components/background-view/LiveAgentPanel.tsx of 0.35.1).
  */
-const HELPER_RUNS: Partial<Record<AgentKind, RegExp>> = { qwen: /^\s*○.* ▶ \d/mu }
+const HELPER_RUNS: Partial<Record<AgentKind, RegExp>> = { qwen: /^\s*(?:[▸↳]\s*)*○.* ▶ \d/mu }
 /** Claude Code says so in its last rows. It was silent for at most 0.7 s at work (2.1.358). */
 const CLAUDE_WORKS = /\besc to interrupt\b/
 /** A spinner at the start of a row, whatever stands behind it: Qwen Code has its tips there, and they push "esc to cancel" apart. */

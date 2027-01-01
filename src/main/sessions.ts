@@ -150,6 +150,7 @@ interface Session {
   awaitingEcho: boolean
   echoTimer: NodeJS.Timeout | null
   screenTimer: NodeJS.Timeout | null
+  wordTimer: NodeJS.Timeout | null
   /** What the user is typing on the current line, and the last line they submitted that reached the agent. */
   typed: string
   heldKey: HeldKey
@@ -370,6 +371,7 @@ export class SessionManager {
       awaitingEcho: false,
       echoTimer: null,
       screenTimer: null,
+      wordTimer: null,
       typed: '',
       heldKey: { text: '', at: 0 },
       lastPrompt: '',
@@ -397,14 +399,18 @@ export class SessionManager {
       if (!session.pty || !word) return
       session.tracker.onWord(word)
       // It may send nothing more, and until the next look what the user changes would count as its work.
-      setTimeout(() => this.sessions.get(id) === session && this.applyStatus(session, session.tracker.tick()), WORD_MS)
+      if (session.wordTimer) clearTimeout(session.wordTimer)
+      session.wordTimer = setTimeout(() => {
+        session.wordTimer = null
+        if (this.sessions.get(id) === session) this.applyStatus(session, session.tracker.tick())
+      }, WORD_MS)
     }
     // Claude Code asks as well, but its hooks say more. The others do not wait for an answer. A later "?" can come from a file.
     let asked = agent.kind !== 'grok'
     session.screen.parser.registerOscHandler(7501, (body) => {
-      if (body === '?' && !asked) {
+      if (body === '?' && !asked && session.pty) {
         asked = true
-        session.pty?.write(LISTENS)
+        session.pty.write(LISTENS)
       }
       says(readWord(agent.kind, body))
       return true
@@ -1087,6 +1093,7 @@ export class SessionManager {
     if (s.flushTimer) clearTimeout(s.flushTimer)
     if (s.echoTimer) clearTimeout(s.echoTimer)
     if (s.screenTimer) clearTimeout(s.screenTimer)
+    if (s.wordTimer) clearTimeout(s.wordTimer)
     s.screen.dispose()
     this.sessions.delete(id)
     this.deps.emit('session:removed', { id })

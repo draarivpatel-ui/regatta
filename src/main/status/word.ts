@@ -38,7 +38,8 @@ export function readWord(agent: AgentKind, body: string): Word | null {
   // A record with an id is about a part of it, such as one session. Before its first screen Codex asks with one.
   const id = said.get('id')
   if (id !== undefined && !(agent === 'codex' && id.startsWith('startup/'))) return null
-  const word = STATES[said.get('state') ?? ''] ?? null
+  const state = said.get('state') ?? ''
+  const word = (Object.hasOwn(STATES, state) ? STATES[state] : undefined) ?? null
   return word !== 'silent' && said.get('app') !== app ? null : word
 }
 
