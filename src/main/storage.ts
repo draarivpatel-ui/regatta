@@ -803,10 +803,10 @@ async function nestedRepositories(modules: string, laneReal: string, deadline: n
             const realScope = await safeRealpath(path)
             if (realScope === null || realScope === laneReal || !inside(laneReal, realScope)) continue
           }
-          const inside = await directoryEntries(path)
-          if (inside === null) continue
-          if (inside.some((child) => child.name === '.git')) repositories.push(path)
-          for (const child of inside) {
+          const insideEntries = await directoryEntries(path)
+          if (insideEntries === null) continue
+          if (insideEntries.some((child) => child.name === '.git')) repositories.push(path)
+          for (const child of insideEntries) {
             const childPath = join(path, child.name)
             const childBits = await folderEntryBits(childPath, child)
             if (!childBits || (!childBits.folder && !childBits.linked)) continue
