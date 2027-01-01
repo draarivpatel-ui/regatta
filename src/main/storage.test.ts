@@ -2280,6 +2280,7 @@ describe('round four recovery and trash', () => {
       expect(result.outcomes[0]?.status).toBe('skipped')
       expect(existsSync(join(entry.trashPath, 'draft.txt'))).toBe(true)
       back.dismiss()
+      await new Promise((resolve) => setTimeout(resolve, 650))
       const released = await emptyStorageTrash(d, {}, [entry])
       expect(released.outcomes[0]?.status).toBe('deleted')
     } finally {
