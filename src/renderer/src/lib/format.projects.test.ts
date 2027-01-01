@@ -15,5 +15,5 @@ it('names the project as well when there are several', () => {
 
 
 it('uses the smallest part of a folder path that tells same named copies apart', () => {
-  expect(names([pane('/repo/web', '/trees/copy-one/web'), pane('/repo/web', '/trees/copy-two/web')])).toEqual(['web · copy-one/web', 'web · copy-two/web'])
+  expect(names([pane('/repo/web', '/trees/copy-one/web'), pane('/repo/web', '/trees/copy-two/web'), pane('/other/app')])).toEqual(['web · copy-one/web', 'web · copy-two/web', 'app'])
 })
