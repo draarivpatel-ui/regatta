@@ -107,7 +107,6 @@ export class StatusTracker {
   /** It said so before the last Enter and nothing since. */
   private wordIsOld = false
   /** The screen, as last read, shows a helper agent at work that the word leaves out. */
-  private helperRuns = false
   private helperSeenAt = -Infinity
   /** It has said once that it works. */
   private hasWorked = false
@@ -259,7 +258,6 @@ export class StatusTracker {
     this.boxOpen = false
     this.restful = false
     if (HELPER_RUNS[this.agent]?.test(screen)) this.helperSeenAt = t
-    this.helperRuns = t - this.helperSeenAt < HELPER_GONE_MS
     if (!this.screenGuesses) {
       // A program Regatta does not know may use the same words and prompts for something else entirely.
       // Output activity, the bell, time and the process exit are all its status may use.
@@ -361,8 +359,12 @@ export class StatusTracker {
   }
 
   /** It has said since the last Enter that it rests, and no helper agent goes on. */
+  private helperRunsAt(t: number): boolean {
+    return t - this.helperSeenAt < HELPER_GONE_MS
+  }
+
   private rests(): boolean {
-    return this.word === 'rests' && !this.wordIsOld && !this.helperRuns
+    return this.word === 'rests' && !this.wordIsOld && !this.helperRunsAt(this.now())
   }
 
   /**
@@ -371,7 +373,7 @@ export class StatusTracker {
    */
   private goesByWord(t: number): SessionStatus | null {
     if (!this.restful || this.echo || (this.word !== 'rests' && this.word !== 'asks')) return null
-    if (this.word === 'rests' && this.helperRuns) return null
+    if (this.word === 'rests' && this.helperRunsAt(t)) return null
     // No work was seen since the last Enter, so that may still be to come.
     if (t - this.wordAt < (this.wordIsOld ? (SAME_WORD_MS[this.agent] ?? Infinity) : this.awaitsWork ? TURN_OVER_MS : WORD_STANDS_MS)) return null
     const s = this.status.state
@@ -563,7 +565,7 @@ export class StatusTracker {
   /** Its sign of work is gone and it sends nothing any more. What the user changes from now on is not its work. */
   private turnLooksOver(t: number): boolean {
     if (!this.mayGoOn && (!SHOWS_WORK.has(this.agent) || this.awaitsWork)) return false
-    if (this.helperRuns) return false
+    if (this.helperRunsAt(t)) return false
     return this.restful && t - this.lastBytesAt >= Math.min(TURN_OVER_MS, this.quietAfterMs)
   }
 
