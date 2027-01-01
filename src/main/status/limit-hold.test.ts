@@ -107,7 +107,7 @@ describe('at its usage limit', () => {
     expect(s.get().reason).toBe('hit its usage limit')
   })
 
-  it('does not change with each message of Aider, of which nobody can tell whether it tries again', () => {
+  it('tells once about a limit of Aider, whose retry nobody can see, and is ready at its bare prompt', () => {
     const { s, wait, draw } = pane('aider')
     s.onInput('T:limit\r')
     draw(AIDER)
@@ -116,27 +116,27 @@ describe('at its usage limit', () => {
     expect(draw(`${AIDER}\n░█       Waiting for openai/test-model`).state).toBe('working')
     expect(s.onLimit('')).toBeNull()
     draw(`${AIDER}\n${'─'.repeat(100)}\n>`)
-    expect(s.get()).toMatchObject({ state: 'waiting', reason: 'hit its usage limit' })
-    expect(wait(20_000)).toBe('waiting')
+    expect(s.get()).toMatchObject({ state: 'idle', reason: 'back at its prompt' })
+    expect(wait(20_000)).toBe('idle')
   })
 
-  it('goes on once the message has left the screen without a prompt, as after a choice in a dialog', () => {
+  it('does not work merely because the message has left the screen without a prompt', () => {
     const { s, draw } = pane('opencode')
     s.onInput('T:limit\r')
     draw(LIMIT)
     s.onLimit('resets 6:30 PM')
     draw(OPENCODE('', ''))
-    expect(s.onLimitGone()).toMatchObject({ state: 'working', reason: 'answered' })
+    expect(s.onLimitGone()).toMatchObject({ state: 'quiet', reason: 'shows no work' })
     expect(s.onLimitGone()).toBeNull()
   })
 
-  it('lets Aider work again when a silent retry succeeds after the quiet timer made the hold', () => {
+  it('lets Aider become ready when a silent retry succeeds after the quiet timer made the hold', () => {
     const { s, wait, draw } = pane('aider')
     s.onInput('T:limit\r')
     draw(`⠋ Waiting for openai/test-model\n${AIDER}`)
     expect(s.onLimit('')).toBeNull()
     expect(wait(9000)).toBe('waiting')
     draw(`${AIDER}\nwrote a.ts\n${'─'.repeat(100)}\n>`)
-    expect(s.get().state).toBe('working')
+    expect(s.get().state).toBe('idle')
   })
 })

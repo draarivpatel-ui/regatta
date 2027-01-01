@@ -14,6 +14,7 @@
 
 import { isCustomAgentKind } from '../../shared/agents'
 import type { AgentKind, SessionState, SessionStatus, SignalSource } from '../../shared/types'
+import { canAnswer } from '../typed-text'
 import { hasVisibleText } from './ansi'
 import { openDialog } from './dialogs'
 import { inputBoxOpen } from './input-box'
@@ -59,6 +60,8 @@ const SAME_WORD_MS: Partial<Record<AgentKind, number>> = { codex: 3000 }
  * "○ Helper task (Shell …) ▶ 8s · 60 tokens" (packages/cli/src/ui/components/background-view/LiveAgentPanel.tsx of 0.35.1).
  */
 const HELPER_RUNS: Partial<Record<AgentKind, RegExp>> = { qwen: /^\s*(?:[▸↳]\s*)*○.* ▶ \d/mu }
+const HELPER_GONE_MS = 1500
+const QUESTION_GONE_MS = 1000
 /** Claude Code says so in its last rows. It was silent for at most 0.7 s at work (2.1.358). */
 const CLAUDE_WORKS = /\besc to interrupt\b/
 /** A spinner at the start of a row, whatever stands behind it: Qwen Code has its tips there, and they push "esc to cancel" apart. */
@@ -105,6 +108,7 @@ export class StatusTracker {
   private wordIsOld = false
   /** The screen, as last read, shows a helper agent at work that the word leaves out. */
   private helperRuns = false
+  private helperSeenAt = -Infinity
   /** It has said once that it works. */
   private hasWorked = false
   /** When the agent last sent anything at all, also what nobody sees. */
@@ -117,6 +121,9 @@ export class StatusTracker {
   private answeredDialog: string | null = null
   /** That dialog stands in a turn that the hooks reported, so the work goes on once it is gone. */
   private hooked = false
+  private screenQuestion: string | null = null
+  private screenQuestionTouched = false
+  private screenQuestionMissingAt = -Infinity
   private readonly now: () => number
   private readonly quietAfterMs: number
   private readonly submitWindowMs: number
@@ -167,6 +174,36 @@ export class StatusTracker {
     return this.bare
   }
 
+  private noteQuestion(key: string): void {
+    if (this.screenQuestion !== key) {
+      this.screenQuestion = key
+      this.screenQuestionTouched = false
+    }
+    this.screenQuestionMissingAt = -Infinity
+  }
+
+  private clearQuestion(): void {
+    this.screenQuestion = null
+    this.screenQuestionTouched = false
+    this.screenQuestionMissingAt = -Infinity
+  }
+
+  private questionIsMissing(): boolean {
+    return this.screenQuestion !== null && this.screenQuestionMissingAt !== -Infinity
+  }
+
+  private questionHolds(t: number): boolean {
+    return this.questionIsMissing() && !this.screenQuestionTouched && !this.busy && t - this.screenQuestionMissingAt < QUESTION_GONE_MS
+  }
+
+  private waitingOnLimit(): boolean {
+    return this.status.state === 'waiting' && this.status.reason.startsWith('hit its usage limit')
+  }
+
+  private holdsLimit(): boolean {
+    return this.agent === 'claude' || SHOWS_WORK.has(this.agent)
+  }
+
   /** Raw output arrived. Only counts as activity. */
   onOutput(chunk: string): SessionStatus | null {
     this.restful = false // until the screen is read again
@@ -180,6 +217,9 @@ export class StatusTracker {
     const submittedRecently = this.lastSubmitAt > 0 && t - this.lastSubmitAt <= this.submitWindowMs
     const s = this.status.state
     const answers = this.agent !== 'shell' && t >= this.touchedAt && t - this.touchedAt <= ECHO_MS
+    if (s === 'waiting' && this.waitingOnLimit() && !this.holdsLimit() && !answers) {
+      return this.set('working', 'printing output', 'output')
+    }
     if (s === 'working' && this.echo && !answers) {
       this.echo = false
       return this.status
@@ -207,6 +247,7 @@ export class StatusTracker {
    */
   onScreen(screen: string, cursorRow = -1): SessionStatus | null {
     if (this.isFinal()) return null
+    const t = this.now()
     const filled = screen
       .split('\n')
       .map((text, row) => ({ text, row }))
@@ -217,7 +258,8 @@ export class StatusTracker {
     this.bare = looksLikeShellPrompt(this.agent, lastLine) || looksLikeAgentPrompt(this.agent, lastLine)
     this.boxOpen = false
     this.restful = false
-    this.helperRuns = HELPER_RUNS[this.agent]?.test(screen) ?? false
+    if (HELPER_RUNS[this.agent]?.test(screen)) this.helperSeenAt = t
+    this.helperRuns = t - this.helperSeenAt < HELPER_GONE_MS
     if (!this.screenGuesses) {
       // A program Regatta does not know may use the same words and prompts for something else entirely.
       // Output activity, the bell, time and the process exit are all its status may use.
@@ -227,11 +269,16 @@ export class StatusTracker {
 
     // A dialog can stay on screen for a moment after the answer. Once it is gone, the same words are a new question.
     // Claude Code has menus that look the same. They only count while its hooks say that it is at work.
+    let questionSeen = false
     const asks = this.agent !== 'claude' || (this.lastHookAt > 0 && (this.status.state === 'working' || this.status.state === 'waiting'))
     const dialog = asks
       ? openDialog(this.agent, (['claude', 'qwen', 'grok'].includes(this.agent) ? filled.slice(-13) : recent).map((r) => r.text))
       : null
     this.liveDialog = dialog?.text ?? null
+    if (dialog) {
+      questionSeen = true
+      this.noteQuestion(`dialog:${dialog.text}`)
+    }
     if (!dialog) this.answeredDialog = null
     else if (dialog.text !== this.answeredDialog) {
       // Claude Code says the same by a hook about six seconds later. What it says stays, but the screen tells when it is over.
@@ -259,23 +306,32 @@ export class StatusTracker {
       const resumed = matchWorking(recent.slice(k + 1).map((r) => r.text).join('\n')) !== null
       const answered = this.answeredQuestion !== null && line.text.trim().startsWith(this.answeredQuestion)
       if (onCursor || (!resumed && !answered)) {
+        questionSeen = true
+        this.noteQuestion(`line:${line.text.trim()}`)
         this.liveQuestion = line.text.trim()
         return this.set('waiting', pattern.label, 'output')
       }
       break
     }
 
+    if (!questionSeen && this.screenQuestion !== null && this.screenQuestionMissingAt === -Infinity) this.screenQuestionMissingAt = t
+    const missingQuestion = !questionSeen && this.questionIsMissing()
+    const questionHolds = missingQuestion && this.questionHolds(t)
+    if (missingQuestion && !questionHolds) this.clearQuestion()
+
     // At its usage limit an agent still draws, and its box is there again. Of Aider and the like nobody can tell whether
     // it tries again, so there any output counts as work until it rests (see set).
     const limited = this.limit !== null && this.status.reason === this.limit
     const stays = limited && !this.busy && (this.agent === 'claude' || SHOWS_WORK.has(this.agent))
     if (this.status.state === 'waiting' && (this.status.source === 'output' || this.hooked) && !stays) {
+      if (questionHolds) return null
       // The question left the screen or was answered. Or nobody here knows the next one, but the agent says that it asks.
-      if (this.word === 'asks' && !this.busy && !inputBoxOpen(this.agent, bottom.split('\n'))) return null
-      return this.set('working', 'answered', this.hooked ? 'hook' : 'output')
+      if (!this.waitingOnLimit() || this.busy) {
+        if (this.word === 'asks' && !this.busy && !inputBoxOpen(this.agent, bottom.split('\n'))) return null
+        return this.set('working', 'answered', this.hooked ? 'hook' : 'output')
+      }
     }
 
-    const t = this.now()
     const authority = this.hookAuthority(t)
     if (!authority) {
       const working = matchWorkingSign(bottom)
@@ -330,6 +386,7 @@ export class StatusTracker {
   /** The user typed into the pane, or it got another size (no data). Enter counts as a submit. */
   onInput(data: string, submit = /[\r\n]/.test(data)): SessionStatus | null {
     if (this.isFinal()) return null
+    if (canAnswer(data, this.agent) && this.screenQuestion !== null) this.screenQuestionTouched = true
     this.boxOpen = this.restful = false // until the screen is read again
     if (!submit) {
       this.touchedAt = this.now()
@@ -458,7 +515,10 @@ export class StatusTracker {
     const { limit } = this
     this.limit = null
     if (limit === null || this.status.state !== 'waiting' || this.status.reason !== limit) return null
-    return this.set('working', 'answered', 'output')
+    if (this.busy) return this.set('working', 'shows work', 'output')
+    if (this.bare) return this.set('idle', 'back at its prompt', 'output')
+    if (this.boxOpen) return this.set('idle', 'at its input box', 'output')
+    return this.set('quiet', 'shows no work', 'output')
   }
 
   onLimitDismiss(): SessionStatus | null {
@@ -475,6 +535,13 @@ export class StatusTracker {
     const t = this.now()
     const s = this.status.state
     if (this.status.source === 'hook' && this.hookAuthority(t)) return null
+    if (s === 'waiting' && (this.status.source === 'output' || this.hooked) && this.questionIsMissing() && !this.questionHolds(t)) {
+      this.clearQuestion()
+      if (!this.waitingOnLimit() || this.busy) {
+        if (this.word === 'asks' && !this.busy && !this.boxOpen) return null
+        return this.set('working', 'answered', this.hooked ? 'hook' : 'output')
+      }
+    }
     const said = this.goesByWord(t)
     if (said) return said
     if (s !== 'working' && s !== 'starting' && !(s === 'quiet' && this.boxOpen)) return null
@@ -512,7 +579,7 @@ export class StatusTracker {
     this.hooked = false
     this.mayGoOn = false
     // It rests, but below the message that its usage limit is reached.
-    if (this.limit !== null && (state === 'idle' || state === 'quiet')) return this.set('waiting', this.limit, 'output')
+    if (this.limit !== null && this.holdsLimit() && (state === 'idle' || state === 'quiet')) return this.set('waiting', this.limit, 'output')
     if (this.status.state === state && this.status.reason === reason) return null
     const since = this.status.state === state ? this.status.since : this.now()
     this.status = { state, since, reason, source }
