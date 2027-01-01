@@ -408,6 +408,7 @@ export class StatusTracker {
     this.wordAt = this.now()
     const s = this.status.state
     if (s === 'waiting') {
+      this.clearQuestion()
       if (this.liveDialog !== null) this.answeredDialog = this.liveDialog
       else this.answeredQuestion = this.liveQuestion
       return this.set('working', 'answered', 'input')
@@ -424,6 +425,7 @@ export class StatusTracker {
   onHook(event: string, payload: unknown): SessionStatus | null {
     if (this.isFinal()) return null
     this.lastHookAt = this.now()
+    if (event !== 'Notification' && event !== 'StopFailure') this.clearQuestion()
     if (event !== 'StopFailure' && event !== 'Notification') this.limit = null // it goes on, or its turn ended well
     const p = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {}
     const message = String(p['message'] ?? '')
