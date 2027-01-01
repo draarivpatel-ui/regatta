@@ -2,10 +2,11 @@
 
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, rmdirSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, rmdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, join, resolve, sep } from 'node:path'
 import { withoutRepoRouting } from './env'
+import { canonical } from './paths'
 import { createBranchIfFree, deleteOwnedBranch, GIT_TIMEOUT_MS, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity, worktreeProjectFolder } from './heats/git-ops'
 import { withRepoLock } from './heats/repo-lock'
 import type { GitChange, GitStatus, WorktreeInfo } from '../shared/types'
@@ -51,7 +52,7 @@ async function tryGit(args: string[], cwd: string, extraEnv?: NodeJS.ProcessEnv)
 }
 
 /** True when `root` sits inside a git work tree (a plain folder returns false). */
-async function inWorkTree(root: string): Promise<boolean> {
+export async function inWorkTree(root: string): Promise<boolean> {
   return (await tryGit(['rev-parse', '--is-inside-work-tree'], root))?.trim() === 'true'
 }
 
@@ -62,7 +63,7 @@ async function isRepo(root: string): Promise<boolean> {
 }
 
 /** The top level folder of the repository `root` is in, or `root` itself. */
-async function repoTop(root: string): Promise<string> {
+export async function repoTop(root: string): Promise<string> {
   const top = await tryGit(['rev-parse', '--show-toplevel'], root)
   if (top === null) return resolve(root)
   return stripGitNewline(top) || resolve(root)
@@ -150,6 +151,41 @@ async function clearFailedWorktree(root: string, path: string, branch: string, b
     return (await deleteOwnedBranch(root, branch, base)).reason ?? ''
   }
   return retired.reason ?? ''
+}
+
+/** The same repository through a link or worktree, but not a new clone at the old path. */
+export async function repositoryIdentity(folder: string): Promise<string | null> {
+  const common = await tryGit(['rev-parse', '--path-format=absolute', '--git-common-dir'], folder)
+  if (!common) return null
+  try {
+    const path = realpathSync.native(stripGitNewline(common))
+    const st = statSync(path, { bigint: true })
+    return st.isDirectory() ? JSON.stringify([path, String(st.ino), String(st.birthtimeNs)]) : null
+  } catch {
+    return null
+  }
+}
+
+/** Keep the open project's spelling when possible. A linked checkout of another project belongs to its main checkout. */
+export async function projectOf(folder: string, open: string | null): Promise<string> {
+  try {
+    const here = realpathSync.native(folder)
+    const there = open ? canonical(open) : null
+    if (open && here === there) return open
+    const ask = async (dir: string): Promise<string[] | null> =>
+      (await tryGit(['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], dir))?.split('\n') ?? null
+    const [a, b] = await Promise.all([ask(here), there ? ask(there) : null])
+    if (!a) return folder
+    if (open && there && b && a[0] === b[0]) return a[1] !== b[1] || here.startsWith(there + sep) ? open : folder
+
+    // Git lists the main worktree first. A plain folder in the main checkout remains its own project.
+    const first = (await tryGit(['worktree', 'list', '--porcelain', '-z'], here))?.split('\0', 1)[0]
+    if (!first?.startsWith('worktree ')) return folder
+    const main = realpathSync.native(first.slice('worktree '.length))
+    return main !== a[1] ? main : folder
+  } catch {
+    return folder
+  }
 }
 
 /** Creates a new worktree of `root` on a new branch and returns where it lives. */

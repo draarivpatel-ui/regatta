@@ -184,7 +184,7 @@ export class RelayService {
       screenTail: this.deps.sessions.screenText(sessionId)
     })
     const { cols, rows } = this.deps.sessions.size(sessionId)
-    const created = await this.deps.sessions.create({ agent, cols, rows, cwd: from.cwd })
+    const created = await this.deps.sessions.create({ agent, cols, rows, cwd: from.cwd }, from.project ?? from.cwd)
     this.watchInput(created.id, { fromId: sessionId, brief, phase: 'watching' })
     return created
   }

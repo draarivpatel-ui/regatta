@@ -8,7 +8,7 @@ import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, r
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import type { LeftoverWorktree, StorageMeasurement, StorageReport } from '../shared/types'
+import type { LeftoverWorktree, SessionInfo, StorageMeasurement, StorageReport } from '../shared/types'
 import { listTrash, provideModules, setGitOpsHooksSandbox } from './heats/git-ops'
 import { cancelStorageMeasurements, closeStorage, emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, waitForStorageMeasurements, type StorageDeps, type StorageScanOptions } from './storage'
 
@@ -1861,6 +1861,59 @@ describe('removeWorktrees', () => {
     expect(result.outcomes.filter((o) => o.status === 'deleted')).toEqual([])
     expect(result.outcomes[0]?.reason).toContain('a pane or run')
     expect(existsSync(entry.trashPath)).toBe(true)
+  }, 60000)
+
+  it('protects waiting and saved pane worktrees in every open project and deletes only confirmed entries', async () => {
+    const { originalPaneFoldersInUse, storageInUse } = await import('./storage-in-use')
+    const repoOne = makeRepo()
+    const repoTwo = makeRepo()
+    const worktreesDir = temp('regatta-trash-projects-')
+    const waitingLane = addWorktree(repoTwo, worktreesDir, 'two', 'waiting')
+    const savedLane = addWorktree(repoTwo, worktreesDir, 'two', 'saved')
+    const freeLane = addWorktree(repoOne, worktreesDir, 'one', 'free')
+    const realBeforeTrash = new Map([waitingLane, savedLane, freeLane].map((path) => [path, realpathSync(path)]))
+    const freeDeps = deps({ worktreesDir })
+    const moved = await removeWorktrees(freeDeps, [waitingLane, savedLane, freeLane])
+    const entryFor = (path: string) => {
+      const real = realBeforeTrash.get(path)
+      const entry = moved.trash.find((trash) => trash.originalPath === real)
+      if (!entry) throw new Error(`no trash entry for ${path}`)
+      return entry
+    }
+    const waitingEntry = entryFor(waitingLane)
+    const savedEntry = entryFor(savedLane)
+    const freeEntry = entryFor(freeLane)
+
+    const openPane = { project: repoOne, cwd: join(repoOne, 'interface'), worktree: null } satisfies Pick<SessionInfo, 'project' | 'cwd' | 'worktree'>
+    const waitingPane = { project: repoTwo, cwd: join(waitingLane, 'app'), worktree: waitingLane } satisfies Pick<SessionInfo, 'project' | 'cwd' | 'worktree'>
+    const savedPaneFolders = [savedLane]
+    const d = deps({ worktreesDir })
+    d.inUse = () => storageInUse({ openPanes: [openPane], savedPaneFolders, waitingPanes: [{ pane: waitingPane }], engines: [] })
+    d.inUseOriginal = () => originalPaneFoldersInUse({ savedPaneFolders, waitingPanes: [{ pane: waitingPane }] })
+
+    const shown = await scanStorage(d)
+    const shownFor = (path: string) => shown.trash.find((trash) => trash.originalPath === realBeforeTrash.get(path))
+    expect(shownFor(waitingLane)?.inUse).toContain('a pane or run')
+    expect(shownFor(savedLane)?.inUse).toContain('a pane or run')
+    expect(shownFor(freeLane)?.inUse ?? []).not.toContain('a pane or run')
+
+    const confirmed = [freeEntry, waitingEntry, savedEntry]
+    const lateLane = addWorktree(repoOne, worktreesDir, 'one', 'late')
+    const lateReal = realpathSync(lateLane)
+    const lateMoved = await removeWorktrees(freeDeps, [lateLane])
+    const lateEntry = lateMoved.trash.find((trash) => trash.originalPath === lateReal)
+    if (!lateEntry) throw new Error('no trash entry for the late worktree')
+    const result = await emptyStorageTrash(d, {}, confirmed)
+    const statuses = new Map(result.outcomes.map((outcome) => [outcome.trashPath, outcome.status]))
+    expect(statuses.get(freeEntry.trashPath)).toBe('deleted')
+    expect(statuses.get(waitingEntry.trashPath)).toBe('skipped')
+    expect(statuses.get(savedEntry.trashPath)).toBe('skipped')
+    expect(statuses.get(lateEntry.trashPath)).toBe('skipped')
+    expect(result.outcomes.filter((outcome) => outcome.status === 'deleted')).toHaveLength(1)
+    expect(existsSync(freeEntry.trashPath)).toBe(false)
+    expect(existsSync(waitingEntry.trashPath)).toBe(true)
+    expect(existsSync(savedEntry.trashPath)).toBe(true)
+    expect(existsSync(lateEntry.trashPath)).toBe(true)
   }, 60000)
 
   it('does not keep a trashed worktree only because an open pane still uses its original path', async () => {

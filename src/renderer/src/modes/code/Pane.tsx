@@ -6,7 +6,7 @@ import type { SessionInfo } from '@shared/types'
 import { useSessions } from '../../store/sessions'
 import { useUi } from '../../store/ui'
 import { useNow } from '../../lib/useNow'
-import { basename } from '../../lib/format'
+import { basename, projectLabel } from '../../lib/format'
 import { AgentBadge, StatusChip } from '../../components/marks'
 import { Button, IconButton, MenuDivider, MenuItem, Popover, cx } from '../../components/ui'
 import { bridge } from '../../lib/bridge'
@@ -20,6 +20,9 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
   const body = useRef<HTMLDivElement>(null)
   const now = useNow()
   const { focus, removeSession, restartSession } = useSessions()
+  const severalProjects = useSessions((s) => new Set(Object.values(s.sessions).map((session) => session.project ?? session.cwd)).size > 1)
+  const projectPath = session.project ?? session.cwd
+  const projectName = useSessions((s) => projectLabel(projectPath, Object.values(s.sessions).map((other) => other.project ?? other.cwd)))
   const { maximizedId, toggleMaximize } = useUi()
   const [budgetStates, setBudgetStates] = useState<BudgetState[]>([])
   const { id, status } = session
@@ -83,8 +86,8 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
         )}
       >
         <AgentBadge kind={session.agent} size={18} />
-        <span className="shrink-0 whitespace-nowrap font-mono text-[12.5px] font-medium text-fg">{session.title}</span>
-        <StatusChip status={status} now={now} />
+        <span className="min-w-0 truncate whitespace-nowrap font-mono text-[12.5px] font-medium text-fg">{session.title}</span>
+        <StatusChip status={status} now={now} elapsedClassName={severalProjects ? 'hidden @[30rem]:inline' : undefined} />
         {overBudget && (
           <span
             data-testid={`pane-budget-${id}`}
@@ -99,9 +102,19 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
             basic signals
           </span>
         )}
-        <span className="ml-1 hidden min-w-0 truncate text-[11px] text-faint @[30rem]:inline" title={session.cwd}>
-          {basename(session.cwd)}
-        </span>
+        {severalProjects ? (
+          <span
+            data-testid="pane-project"
+            className="ml-1 hidden min-w-0 max-w-[11rem] truncate text-[11px] text-faint @[22rem]:inline"
+            title={session.project && session.project !== session.cwd ? `${session.project}\nRuns in ${session.cwd}` : session.cwd}
+          >
+            {projectName}
+          </span>
+        ) : (
+          <span className="ml-1 hidden min-w-0 truncate text-[11px] text-faint @[30rem]:inline" title={session.cwd}>
+            {basename(session.cwd)}
+          </span>
+        )}
         <div className="ml-auto flex shrink-0 items-center gap-0.5 opacity-70 transition-opacity group-hover:opacity-100">
           <Popover
             align="end"

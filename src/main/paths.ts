@@ -36,6 +36,11 @@ export function related(a: string, b: string): boolean {
   return inside(ca, cb) || inside(cb, ca)
 }
 
+/** True when `child` is `parent` or sits inside it, with links and capitalization resolved. */
+export function within(parent: string, child: string): boolean {
+  return inside(canonical(parent), canonical(child))
+}
+
 /** True when `child` is `parent` or sits inside it (both already canonical absolute paths). */
 function inside(parent: string, child: string): boolean {
   const rel = relative(parent, child)

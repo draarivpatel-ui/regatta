@@ -3,24 +3,28 @@
 // One test per safety-review finding, plus the original round coverage.
 
 import { randomUUID } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { CheckResult, CheckSpec } from '../shared/heats'
-import type { AgentKind, DetectedAgent } from '../shared/types'
+import type { AgentKind, DetectedAgent, SessionInfo } from '../shared/types'
 import type { SpotFix, SpotFixPick, SpotFixRequest } from '../shared/spotfix'
 import { Checkpoints } from './checkpoints'
 import { SPOTFIX_ARGS, SpotFixEngine, buildPrompt } from './spotfix'
 import type { SpotFixDeps } from './spotfix'
 import type { RunHandle, RunOptions, RunResult } from './heats/runner'
+import { panesServingUrl } from './ports'
+import type { ServingPane } from './ports'
 
 const IDENTITY = ['-c', 'user.name=Regatta Test', '-c', 'user.email=test@regatta.local', '-c', 'commit.gpgsign=false']
 
 /** A decodable PNG payload: Spot fix checks the data URL is a PNG of a sane size before it is stored. */
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4])
 const PNG = 'data:image/png;base64,' + PNG_BYTES.toString('base64')
+const DIRECTORY_SERVER_SCRIPT = "const http=require('http');const fs=require('fs');const path=require('path');const root=process.argv[process.argv.length-1];const server=http.createServer((req,res)=>{fs.readFile(path.join(root,'index.html'),(err,data)=>{res.statusCode=err?404:200;res.end(err?'missing':data)})});server.listen(0,'127.0.0.1',()=>console.log(server.address().port))"
 
 const cleanupDirs: string[] = []
 
@@ -45,6 +49,75 @@ function makeProject(startFiles: Record<string, string>): string {
   git(['add', '.'], dir)
   git([...IDENTITY, 'commit', '-m', 'initial commit'], dir)
   return dir
+}
+
+function servingPane(project: string): SessionInfo {
+  return {
+    id: `serving-${project}`,
+    agent: 'shell',
+    title: 'Terminal',
+    cwd: project,
+    project,
+    command: 'sh',
+    args: [],
+    createdAt: 1,
+    pid: 100,
+    status: { state: 'working', since: 1, reason: 'working', source: 'process' },
+    exitCode: null,
+    signals: 'output',
+    worktree: null,
+    branch: null,
+    limit: null,
+    transcriptPath: null,
+    account: null
+  }
+}
+
+function startDirectoryServer(cwd: string, project: string): Promise<{ child: ChildProcess; port: number }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['-e', DIRECTORY_SERVER_SCRIPT, project], { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+    let settled = false
+    let err = ''
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      child.kill()
+      reject(new Error('the test server did not listen'))
+    }, 5000)
+    const fail = (message: string) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      child.kill()
+      reject(new Error(err ? `${message}: ${err}` : message))
+    }
+    child.stderr?.on('data', (chunk) => {
+      err += chunk.toString()
+    })
+    child.stdout?.on('data', (chunk) => {
+      const line = chunk.toString().split('\n', 1)[0].trim()
+      if (!/^\d+$/.test(line) || settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve({ child, port: Number(line) })
+    })
+    child.once('error', (error) => fail(error.message))
+    child.once('exit', (code, signal) => fail(`the test server exited (${code ?? signal})`))
+  })
+}
+
+async function stopDirectoryServer(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  await new Promise<void>((resolve) => {
+    const force = setTimeout(() => child.kill('SIGKILL'), 1000)
+    const giveUp = setTimeout(() => resolve(), 2000)
+    child.once('exit', () => {
+      clearTimeout(force)
+      clearTimeout(giveUp)
+      resolve()
+    })
+    child.kill()
+  })
 }
 
 function agent(kind: AgentKind, installed: boolean): DetectedAgent {
@@ -99,6 +172,8 @@ interface HarnessOptions {
     opts?: { signal?: AbortSignal }
   ) => Promise<CheckResult[]>
   othersWorking?: (cwd: string) => string[]
+  servingPanes?: (url: string) => Promise<ServingPane[]>
+  projects?: () => string[]
   /** Replaces the stub runner entirely (a test can make it throw or hang). */
   run?: (opts: RunOptions) => RunHandle
   /** Overrides individual checkpoint-store methods while the real store still backs the rest. */
@@ -174,6 +249,8 @@ function makeHarness(options: HarnessOptions = {}): Harness {
     othersWorking: options.othersWorking,
     emit: (fix) => emitted.push(fix)
   }
+  ;(deps as unknown as { servingPanes?: HarnessOptions['servingPanes']; projects?: HarnessOptions['projects'] }).servingPanes = options.servingPanes
+  ;(deps as unknown as { projects?: HarnessOptions['projects'] }).projects = options.projects
 
   return {
     engine: new SpotFixEngine(deps),
@@ -356,6 +433,158 @@ describe('SpotFixEngine.start refusals', () => {
     await expectReject(engine.start(request()), 'already running')
     engine.stop(first.id)
     await settle(engine, first.id)
+  })
+
+
+  it('refuses a page served by a pane of another project before anything starts', async () => {
+    const otherProject = temp('regatta-spot-other-')
+    const serving = [servingPane(otherProject)]
+    const { engine, calls, dataDir } = makeHarness({ servingPanes: async () => serving })
+    let message = ''
+    try {
+      await engine.start(request())
+    } catch (err) {
+      message = err instanceof Error ? err.message : String(err)
+    }
+    expect(message).toBe(`This page is served by a pane in ${otherProject.split('/').pop()}, so a Spot fix would have to change that project.`)
+    expect(message.split('.').filter(Boolean)).toHaveLength(1)
+    expect(calls).toHaveLength(0)
+    expect(existsSync(join(dataDir, 'spotfix'))).toBe(false)
+  })
+
+  it('uses enough of the path when the serving project has the same name as another open project', async () => {
+    const base = temp('regatta-spot-names-')
+    const plain = join(base, 'plain', 'inner-project')
+    const other = join(base, 'outer', 'inner-project')
+    mkdirSync(plain, { recursive: true })
+    mkdirSync(other, { recursive: true })
+    const serving = [servingPane(plain)]
+    const { engine } = makeHarness({ servingPanes: async () => serving, projects: () => [plain, other] })
+    let message = ''
+    try {
+      await engine.start(request())
+    } catch (err) {
+      message = err instanceof Error ? err.message : String(err)
+    }
+    expect(message).toBe('This page is served by a pane in plain/inner-project, so a Spot fix would have to change that project.')
+  })
+
+  it('lets a server started outside git with the project as its directory start', async () => {
+    for (const serverHome of [homedir(), '/']) {
+      let pane: SessionInfo | null = null
+      const { engine, project } = makeHarness({
+        startFiles: { 'a.txt': 'a original\n', 'index.html': '<h1>Welcome to the app</h1>\n' },
+        servingPanes: async (url) => {
+          const current = pane
+          return current ? panesServingUrl(url, [current]) : []
+        }
+      })
+      const server = await startDirectoryServer(serverHome, project)
+      try {
+        const pid = server.child.pid
+        if (pid === undefined) throw new Error('the test server has no pid')
+        pane = { ...servingPane(project), id: `live-server-${pid}`, pid }
+        const url = `http://127.0.0.1:${server.port}/`
+        const body = await fetch(url).then((response) => response.text())
+        expect(body).toContain('Welcome to the app')
+        const started = await engine.start(request({ pick: pick({ url }) }))
+        expect(started.status).toBe('running')
+        engine.stop(started.id)
+        await settle(engine, started.id)
+      } finally {
+        await stopDirectoryServer(server.child)
+      }
+    }
+  }, 20000)
+
+  it('refuses a server in a repository nested inside the open project', async () => {
+    let openProject = ''
+    let inner = ''
+    const { engine, project } = makeHarness({ servingPanes: async () => [{ ...servingPane(openProject), serverCwd: inner }] })
+    openProject = project
+    inner = join(project, 'inner-project')
+    mkdirSync(inner)
+    git(['init', '-b', 'main'], inner)
+    writeFileSync(join(inner, 'index.html'), 'inner\n')
+    git(['add', '.'], inner)
+    git([...IDENTITY, 'commit', '-m', 'inner'], inner)
+    await expectReject(engine.start(request()), 'This page is served by a pane in inner-project, so a Spot fix would have to change that project.')
+  })
+
+  it('names the other project rather than a subfolder of it', async () => {
+    const other = makeProject({ 'app.txt': 'other\n' })
+    const subfolder = join(other, 'apps', 'web')
+    mkdirSync(subfolder, { recursive: true })
+    let openProject = ''
+    const { engine, project } = makeHarness({ servingPanes: async () => [{ ...servingPane(openProject), serverCwd: subfolder }] })
+    openProject = project
+    const name = other.split('/').pop()
+    await expectReject(engine.start(request()), `This page is served by a pane in ${name}, so a Spot fix would have to change that project.`)
+  })
+
+  it('uses the spelling of the open project when the system reports the real path', async () => {
+    if (process.platform !== 'darwin') return
+    const other = makeProject({ 'app.txt': 'other\n' })
+    const realOther = other.replace(/^\/var\//, '/private/var/')
+    if (realOther === other || !existsSync(realOther)) return
+    let openProject = ''
+    const { engine, project } = makeHarness({ servingPanes: async () => [{ ...servingPane(openProject), serverCwd: realOther }], projects: () => [other] })
+    openProject = project
+    const name = other.split('/').pop()
+    await expectReject(engine.start(request()), `This page is served by a pane in ${name}, so a Spot fix would have to change that project.`)
+  })
+
+  it('lets a server in a worktree of the open project start', async () => {
+    let openProject = ''
+    let worktree = ''
+    const { engine, project } = makeHarness({ servingPanes: async () => [{ ...servingPane(openProject), serverCwd: worktree }] })
+    openProject = project
+    worktree = join(project, '..', `${project.split('/').pop()}-wt`)
+    git(['worktree', 'add', '-q', '-b', 'spot-worktree', worktree], project)
+    try {
+      const started = await engine.start(request())
+      expect(started.status).toBe('running')
+      engine.stop(started.id)
+      await settle(engine, started.id)
+    } finally {
+      git(['worktree', 'remove', '--force', worktree], project)
+    }
+  })
+
+  it('names the project of another project worktree rather than the worktree folder', async () => {
+    const other = makeProject({ 'app.txt': 'other\n' })
+    const worktree = join(other, '..', `${other.split('/').pop()}-wt`)
+    git(['worktree', 'add', '-q', '-b', 'other-spot-worktree', worktree], other)
+    let openProject = ''
+    const { engine, project } = makeHarness({ servingPanes: async () => [{ ...servingPane(openProject), serverCwd: worktree }], projects: () => [other] })
+    openProject = project
+    const name = other.split('/').pop()
+    try {
+      await expectReject(engine.start(request()), `This page is served by a pane in ${name}, so a Spot fix would have to change that project.`)
+    } finally {
+      git(['worktree', 'remove', '--force', worktree], other)
+    }
+  })
+
+  it('lets a server in a folder inside the open project start', async () => {
+    let openProject = ''
+    let inside = ''
+    const { engine, project } = makeHarness({ servingPanes: async () => [{ ...servingPane(openProject), serverCwd: inside }] })
+    openProject = project
+    inside = join(project, 'web')
+    mkdirSync(inside)
+    const started = await engine.start(request())
+    expect(started.status).toBe('running')
+    engine.stop(started.id)
+    await settle(engine, started.id)
+  })
+
+  it('lets a page served by a pane of the open project start', async () => {
+    const { engine, project } = makeHarness({ servingPanes: async () => [servingPane(project)] })
+    const started = await engine.start(request())
+    expect(started.status).toBe('running')
+    engine.stop(started.id)
+    await settle(engine, started.id)
   })
 
   // Finding 5: another agent already working in the folder blocks the start.

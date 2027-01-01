@@ -126,6 +126,22 @@ export default async function worktrees() {
       t.check('the worktrees live under the worktrees folder', list.slice(1).every((w) => w.path.startsWith(worktreesPath)), worktreesPath)
       t.check('the project folder is untouched', git(['status', '--porcelain'], repo).trim() === '')
     })
+
+    await t.step('the lists tell panes of one project apart', async () => {
+      await win.click('[data-testid=broadcast-button]')
+      const names = await win.locator('[data-testid=broadcast-dialog] input[type=checkbox]').evaluateAll((boxes) => boxes.map((box) => box.getAttribute('aria-label')))
+      t.check('every Broadcast target has a name of its own', names.length > 1 && new Set(names).size === names.length, names.join(' | '))
+      await win.keyboard.press('Escape')
+      await win.waitForSelector('[data-testid=broadcast-dialog]', { state: 'detached', timeout: 5000 })
+    })
+
+    await t.step('with one project the Git panel leaves the room to the branch', async () => {
+      await win.click('[data-testid=panel-git]')
+      await win.click('[data-testid=git-view-pane]')
+      await win.waitForFunction(() => document.querySelector('[data-testid=git-branch]')?.textContent?.startsWith('regatta/'), undefined, { timeout: 10000 })
+      const width = await win.locator('[data-testid=git-branch]').evaluate((node) => node.clientWidth)
+      t.check('the branch of the pane can be read', width > 100, `${width} px`)
+    })
   } finally {
     results = await t.close()
     rmSync(repo, { recursive: true, force: true })

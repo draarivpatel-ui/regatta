@@ -98,7 +98,7 @@ const files = (): string[] => readdirSync(dir).filter((name) => name.startsWith(
 const saved = (name = PANES_FILE): Record<string, unknown>[] => JSON.parse(readFileSync(join(dir, name), 'utf8')).panes
 
 /** The app from its start on. `kill` is a crash, `quit` the normal way out. */
-function app({ on = true, locked = true, slow = false, agents = [agent('claude'), agent('codex'), agent('gemini'), agent('shell')] } = {}) {
+function app({ on = true, locked = true, slow = false, agents = [agent('claude'), agent('codex'), agent('gemini'), agent('shell')], projectOf = undefined as ((folder: string, open: string | null) => Promise<string>) | undefined } = {}) {
   let last: ReturnedPanes | null = null
   const said: (string | null | undefined)[] = []
   const list = new PaneList({ dir, codexHome: () => dir, changed: () => back.changed() })
@@ -110,6 +110,7 @@ function app({ on = true, locked = true, slow = false, agents = [agent('claude')
     emit: () => undefined,
     quietAfterSec: () => 60,
     createWorktree: async () => { throw new Error('unused') },
+    projectOf,
     projectSetup: () => 'touch setup-ran',
     accounts: { resolve: (_, account) => account ?? 'the-default', envFor: () => ({}) },
     panes: list
@@ -1018,6 +1019,42 @@ describe('round four returning pane repairs', () => {
     await until(() => expect(b.kinds()).toEqual(['chat']))
     await b.press()
     expect(spawned.filter((one) => one.args.includes(CHAT))).toHaveLength(1)
+  })
+
+  it('returns a saved pane to its own project beside another project, and a missing project leaves other panes alone', async () => {
+    initGit(work)
+    const other = join(dir, 'other-project')
+    mkdirSync(other)
+    initGit(other)
+    const lane = join(dir, 'other-lane')
+    addWorktree(other, lane, 'regatta/other')
+    const otherChat = '660e8400-e29b-41d4-a716-446655440000'
+    const projectOf = async (folder: string): Promise<string> => (folder === lane || folder.startsWith(`${lane}/`) || folder === other || folder.startsWith(`${other}/`) ? other : folder)
+    const first = app({ projectOf })
+    const linked = await first.manager.create({ agent: 'claude', cwd: lane, cols: 80, rows: 24, account: 'claude:system' }, undefined,
+      { root: other, worktree: lane, branch: 'regatta/other', held: [], done: true })
+    await first.manager.onHook(linked.id, 'UserPromptSubmit', { session_id: CHAT, prompt: 'linked project' })
+    const plain = await first.manager.create({ agent: 'claude', cwd: work, cols: 80, rows: 24, account: 'claude:system' })
+    await first.manager.onHook(plain.id, 'UserPromptSubmit', { session_id: otherChat, prompt: 'first project' })
+    first.quit()
+    expect(saved().find((pane) => pane['cwd'] === lane)?.['project']).toBe(other)
+
+    const away = join(dir, 'other-away')
+    renameSync(other, away)
+    const second = app({ projectOf })
+    await until(() => expect(second.kinds()).toEqual(['no-project', 'chat']))
+    await second.press(1)
+    expect(spawned.filter((one) => one.cwd === work && one.args.includes(otherChat))).toHaveLength(1)
+    expect(spawned.filter((one) => one.cwd === lane && one.args.includes(CHAT))).toEqual([])
+
+    renameSync(away, other)
+    await second.back.lookAgain(second.back.state().panes[0]!.id)
+    await until(() => expect(second.kinds()[0]).toBe('chat'))
+    await second.press(0)
+    expect(spawned.filter((one) => one.cwd === lane && one.args.includes(CHAT))).toHaveLength(1)
+    const projects = new Map(second.manager.list().map((session) => [session.cwd, session.project]))
+    expect(projects.get(work)).toBe(work)
+    expect(projects.get(lane)).toBe(other)
   })
 
   it('does not resume when the saved project path is only a file in the same repository', async () => {

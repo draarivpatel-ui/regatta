@@ -70,11 +70,13 @@ export function StatusDot({ state, size = 7 }: { state: SessionStatus['state']; 
 export function StatusChip({
   status,
   now,
-  showElapsed = true
+  showElapsed = true,
+  elapsedClassName
 }: {
   status: SessionStatus
   now: number
   showElapsed?: boolean
+  elapsedClassName?: string
 }): React.JSX.Element {
   const color = STATE_COLOR[status.state]
   return (
@@ -91,7 +93,7 @@ export function StatusChip({
     >
       <StatusDot state={status.state} size={6} />
       {STATE_LABEL[status.state]}
-      {showElapsed && <span className="font-normal opacity-70">· {ago(status.since, now)}</span>}
+      {showElapsed && <span className={cx('font-normal opacity-70', elapsedClassName)}>· {ago(status.since, now)}</span>}
     </span>
   )
 }

@@ -1,8 +1,13 @@
 // Tests for how SessionManager drives checkpoint steps: the opening snapshot comes before submitted input
 // reaches the agent (finding 8), and Claude Code steps follow hook events, not status changes (finding 16).
 
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { DetectedAgent } from '../shared/types'
+import { Checkpoints } from './checkpoints'
 
 interface FakePty {
   pid: number
@@ -677,8 +682,8 @@ describe('an Enter while the step of a prompt being typed still opens', () => {
 describe('recording the folder when a pane opens', () => {
   it('asks for it with the folder of an agent pane, never for a terminal', async () => {
     const { manager, steps, calls } = setup(agent('gemini', 'output'), () => {})
-    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, cwd: '/tmp/project' })
-    expect(steps.prepare.mock.calls).toEqual([[info.id, '/tmp/project']])
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, cwd: '/tmp' })
+    expect(steps.prepare.mock.calls).toEqual([[info.id, '/tmp']])
     expect(calls).toEqual([])
     expect(steps.release).not.toHaveBeenCalled()
     manager.remove(info.id)
@@ -1620,3 +1625,43 @@ describe('the end of a turn of Codex (as 0.180.0 reports and paints it)', () => 
     expect(calls).toEqual(['start', 'end', 'start', 'end', 'start'])
   })
 })
+
+it('keeps hook-ended undo points in the repository of each project', async () => {
+  const projectA = mkdtempSync(join(tmpdir(), 'regatta-project-a-'))
+  const projectB = mkdtempSync(join(tmpdir(), 'regatta-project-b-'))
+  const base = mkdtempSync(join(tmpdir(), 'regatta-project-steps-'))
+  onTestFinished(() => {
+    for (const dir of [projectA, projectB, base]) rmSync(dir, { recursive: true, force: true })
+  })
+  for (const [dir, file, text] of [[projectA, 'a.txt', 'before a\n'], [projectB, 'b.txt', 'before b\n']] as const) {
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, timeout: 5000 })
+    writeFileSync(join(dir, file), text)
+  }
+  const store = new Checkpoints({ baseDir: () => base, emitChanged() {} })
+  const { manager, steps } = setup(agent('claude', 'hooks'), () => {})
+  steps.prepare.mockImplementation((id: unknown, cwd: unknown) => void store.prepare(String(id), String(cwd)))
+  steps.release.mockImplementation((id: unknown) => store.release(String(id)))
+  steps.start.mockImplementation((id: unknown, _kind: unknown, cwd: unknown, label: unknown) => store.stepStart(String(id), 'claude', String(cwd), String(label)))
+  steps.end.mockImplementation((id: unknown) => store.stepEnd(String(id)))
+  const first = await manager.create({ agent: 'claude', cwd: projectA, cols: 80, rows: 24 })
+  const second = await manager.create({ agent: 'claude', cwd: projectB, cols: 80, rows: 24 })
+  expect(manager.get(first.id)?.project).toBe(projectA)
+  expect(manager.get(second.id)?.project).toBe(projectB)
+
+  await manager.onHook(first.id, 'UserPromptSubmit', { prompt: 'change project a', prompt_id: 'a' })
+  writeFileSync(join(projectA, 'a.txt'), 'agent a\n')
+  await manager.onHook(first.id, 'Stop', { prompt_id: 'a' })
+  await manager.onHook(second.id, 'UserPromptSubmit', { prompt: 'change project b', prompt_id: 'b' })
+  writeFileSync(join(projectB, 'b.txt'), 'agent b\n')
+  await manager.onHook(second.id, 'Stop', { prompt_id: 'b' })
+
+  const stepA = store.list(first.id)[0]
+  const stepB = store.list(second.id)[0]
+  expect(stepA?.files.map((file) => file.path)).toEqual(['a.txt'])
+  expect(stepB?.files.map((file) => file.path)).toEqual(['b.txt'])
+  expect((await store.rollback(stepA!.id)).verified).toBe(true)
+  expect(readFileSync(join(projectA, 'a.txt'), 'utf8')).toBe('before a\n')
+  expect(readFileSync(join(projectB, 'b.txt'), 'utf8')).toBe('agent b\n')
+  expect((await store.rollback(stepB!.id)).verified).toBe(true)
+  expect(readFileSync(join(projectB, 'b.txt'), 'utf8')).toBe('before b\n')
+}, 20_000)

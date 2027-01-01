@@ -10,7 +10,7 @@ import { isCustomAgentKind } from '../shared/agents'
 import { detectAgents, oneAtATime } from './agents'
 import { cleanEnv, findOnPath, loadShellEnv, stripRepoRoutingFromProcess } from './env'
 import { listDir, readFile, writeFile } from './files'
-import { createWorktree, gitStatus, worktreesDir } from './git'
+import { createWorktree, gitStatus, projectOf, repositoryIdentity, worktreesDir } from './git'
 import { detectChecks, runChecks } from './heats/checks'
 import { stopAllGroups } from './heats/procgroup'
 import { setGitOpsHooksSandbox } from './heats/git-ops'
@@ -55,6 +55,7 @@ import { NightWatch } from './nightwatch/engine'
 import { bootDevice, listDevices, openSimulator, screenshotDevice, shutdownDevice } from './device'
 import { readThread } from './thread'
 import { Notifier } from './notifier'
+import { panesServingUrl } from './ports'
 import { runSearch } from './search'
 import { PaneReturn } from './pane-return'
 import { PaneList, savedFolders } from './saved-panes'
@@ -272,6 +273,8 @@ else if (!isFirst) {
   const notifier = new Notifier({
     prefs: () => settings.prefs(),
     session: (id) => sessions?.get(id),
+    sessions: () => sessions?.list() ?? [],
+    openProject: () => settings.workspace(defaultRoot).root,
     windowFocused: () => Boolean(win && !win.isDestroyed() && win.isFocused()),
     focusSession: (id) => {
       if (win && !win.isDestroyed()) {
@@ -343,10 +346,9 @@ else if (!isFirst) {
     emit,
     quietAfterSec: () => settings.prefs().quietAfterSec,
     createWorktree: (name, project) => createWorktree(project, name),
-    projectSetup: (project) => {
-      const command: unknown = settings.prefs().projectSetupCommands?.[project]
-      return typeof command === 'string' ? command : ''
-    },
+    projectOf,
+    repositoryIdentity,
+    projectSetup: (project) => settings.projectSetup(project),
     steps: {
       prepare: (id, cwd) => void checkpoints.prepare(id, cwd),
       release: (id) => checkpoints.release(id),
@@ -462,6 +464,8 @@ else if (!isFirst) {
     detectChecks: (cwd) => detectChecks(cwd),
     runChecks: (specs, cwd, env, opts) => runChecks(specs, cwd, env, opts),
     emit: (fix) => send('spotfix:changed', fix),
+    servingPanes: (url) => panesServingUrl(url, s.list()),
+    projects: () => [...new Set([root(), ...s.list().map((pane) => pane.project ?? pane.cwd)])],
     // A Spot fix refuses to start while another agent may be changing the same folder: a pane there that is
     // working, waiting or quiet, a running Chat turn there, or a flow run that works in the project itself.
     // Folders are compared canonically (realpath, same/inside/holding), so a pane in a subfolder of the
@@ -554,6 +558,17 @@ else if (!isFirst) {
     const ws = settings.workspace(defaultRoot)
     send('workspace:changed', ws)
     return ws
+  })
+  handle('folder:pick', async () => {
+    const result = win
+      ? await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Choose a folder for this pane' })
+      : await dialog.showOpenDialog({ properties: ['openDirectory'] })
+    const picked = result.canceled ? null : (result.filePaths[0] ?? null)
+    if (picked) {
+      settings.rememberFolder(picked)
+      send('workspace:changed', settings.workspace(defaultRoot))
+    }
+    return picked
   })
   handle('files:list', (dir) => listDir(root(), dir))
   handle('files:read', (path) => readFile(root(), path))

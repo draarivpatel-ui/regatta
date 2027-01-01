@@ -42,8 +42,10 @@ accounts and subscriptions.
   prompt, shells as a command. If two or more chosen agents share one folder, a note warns they may
   edit the same files and suggests a crew with worktrees. The send button says how many sessions it
   will reach. Cmd+Enter sends.
-- **New pane menu:** every installed agent with its version, Terminal, the agents not found on this
-  computer (dimmed), "Start a crew…", "Change project folder".
+- **New pane menu:** a project for the pane (the open project, a recent project or another folder),
+  an optional worktree of that project, every installed agent with its version, Terminal, the agents
+  not found on this computer (dimmed), "Start a crew…", "Change project folder". A pane names its
+  project only when panes from more than one project are open.
 - **Start a crew:** pick agents and how many of each, optionally isolate each one in its own git
   worktree and branch so they cannot overwrite each other, then start them all.
 - **Files:** a tree of the project with a filter box; opening a file shows it in an editor with
@@ -96,7 +98,7 @@ accounts and subscriptions.
   the project's checks on the untouched code (the baseline). Each lane shows agent, phase, time,
   live diff size, tokens where reported, and check results. Gates decide the winner: finished,
   changed something, required checks pass, no regressions against the baseline, and integrity (a
-  lane that deletes or weakens tests is disqualified). Ties go to the faster lane. One click merges
+  lane that deletes or weakens tests is disqualified). Lanes within 20% of the fastest are a tie, and you pick. One click merges
   the winner and moves the worktrees to Regatta's trash. One that a program still uses stays, and so does a branch that
   alone holds its last commit.
 - **Checkpoints:** when an agent step is recognized Regatta records the project before it. Work

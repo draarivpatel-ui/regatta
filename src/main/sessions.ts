@@ -2,7 +2,7 @@
 
 import { execFile as execFileCb } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { lstatSync } from 'node:fs'
+import { lstatSync, statSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { spawn, type IPty } from '@lydell/node-pty'
@@ -45,6 +45,14 @@ const STEP_START_CEILING_MS = 30_000
 const SAVING_SHOWN_MS = 1000
 /** The hook answer must come before the agent's own 30 second wait for it ends. */
 const HOOK_START_CEILING_MS = 25_000
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
 
 /** The hooks that end a turn of Claude Code: one of the first three for each turn, and the last when it closes. */
 const TURN_ENDS = ['Stop', 'StopFailure', 'Interrupt', 'SessionEnd']
@@ -133,6 +141,7 @@ interface PanePreparation {
 }
 
 interface Session {
+  repository: string | null
   info: SessionInfo
   opts: CreateSessionOptions
   pty: IPty | null
@@ -241,6 +250,10 @@ export interface SessionDeps {
   stepCeilingMs?: number
   /** Creates an isolated worktree for a new session. */
   createWorktree: (name: string, root: string) => Promise<WorktreeInfo>
+  /** The project a pane in `folder` belongs to, when `open` is the open one. The folder itself when absent. */
+  projectOf?: (folder: string, open: string | null) => Promise<string>
+  /** Identity of the common git directory, if known when this pane started. */
+  repositoryIdentity?: (folder: string) => Promise<string | null>
   /** The setup command typed for this project on this machine, or an empty string. */
   projectSetup?: (root: string) => string
   /** Sign-ins: the effective account for a new pane and the environment that selects it. */
@@ -314,9 +327,10 @@ export class SessionManager {
 
   /**
    * `returned` starts a pane from before a restart in its old place: under its id, and with its chat if it has one.
-   * `choose`: the person picks the chat in the list of the agent.
+   * `choose`: the person picks the chat in the list of the agent. `checkedRepository` is the identity a restart
+   * has just verified, so the replacement check is not repeated after the old pane was removed.
    */
-  async create(opts: CreateSessionOptions, project?: string, restartPreparation: PanePreparation | null = null, returned?: { id: string; chat: string | null; choose?: boolean; project?: string }): Promise<SessionInfo> {
+  async create(opts: CreateSessionOptions, project?: string, restartPreparation: PanePreparation | null = null, returned?: { id?: string; chat?: string | null; choose?: boolean; project?: string; checkedRepository?: string }): Promise<SessionInfo> {
     if (this.disposed) throw new Error('Regatta is quitting, so no new pane was started.')
     const agent = this.deps.agents().find((a) => a.kind === opts.agent)
     if (!agent) throw new Error(`Unknown agent: ${opts.agent}`)
@@ -324,10 +338,17 @@ export class SessionManager {
     if (!agent.installed || !agent.path) throw new Error(`${agent.name} is not installed (could not find "${agent.command}" on PATH)`)
 
     const id = returned?.id ?? randomUUID().slice(0, 8)
-    const chat = returned?.chat ?? null
+    const returning = typeof returned?.id === 'string'
+    const chat = returning ? (returned.chat ?? null) : null
+    const explicit = opts.cwd ? resolve(opts.cwd) : null
+    if (explicit && !isDirectory(explicit)) throw new Error(`The folder ${explicit} is not there.`)
     // A pane with a folder of its own does not need the project, which may be gone.
-    const root = opts.cwd && !opts.isolate ? opts.cwd : (project ?? this.deps.workspaceRoot())
-    let cwd = opts.cwd || root
+    const returnedProject = returning && returned?.project ? resolve(returned.project) : null
+    const root = restartPreparation?.root ?? (project ? resolve(project) : null) ?? returnedProject ?? explicit ?? this.deps.workspaceRoot()
+    if ((opts.isolate || !explicit) && !isDirectory(root)) throw new Error(`The project folder ${root} is not there.`)
+    const belongsTo = explicit && !project && !returnedProject ? await this.projectFor(explicit) : project ? resolve(project) : returnedProject ?? root
+    if (this.disposed) throw new Error('Regatta is quitting, so no new pane was started.')
+    let cwd = explicit && !opts.isolate ? explicit : root
     let worktree: WorktreeInfo | null = null
     let preparation = restartPreparation
     if (opts.isolate) {
@@ -336,11 +357,14 @@ export class SessionManager {
       cwd = worktree.cwd
       preparation = { root, worktree: worktree.path, branch: worktree.branch, done: false, held: [] }
     }
+    const repository = returned?.checkedRepository ?? (this.deps.repositoryIdentity ? await this.deps.repositoryIdentity(cwd) : null)
+    if (this.disposed) throw new Error('Regatta is quitting, so no new pane was started.')
     const info: SessionInfo = {
       id,
       agent: agent.kind,
       title: opts.title || agent.short,
       cwd,
+      project: belongsTo,
       command: agent.path,
       args: [],
       createdAt: Date.now(),
@@ -355,6 +379,7 @@ export class SessionManager {
       account: this.deps.accounts?.resolve(agent.kind, opts.account ?? null) ?? null
     }
     const session: Session = {
+      repository,
       info,
       opts: { ...opts, cwd, isolate: false },
       pty: null,
@@ -393,24 +418,34 @@ export class SessionManager {
     }
     if (session.preparation && !session.preparation.done) {
       this.sessions.set(id, session)
-      this.deps.panes?.opened(info, false, null, false, session.preparation.root)
+      this.deps.panes?.opened(info, false, null, false, info.project !== info.cwd ? info.project : preparation?.root)
       this.deps.emit('session:created', info)
       session.preparation.ended = this.prepareAndLaunch(session, agent)
       return info
     }
     try {
       // Not in the options of the pane: a restart or another sign-in opens a new chat.
-      this.launch(session, agent, returned?.choose ? CHOOSE_ARGS : chat ? resumeArgs(agent.kind, chat) : [])
+      this.launch(session, agent, returning && returned?.choose ? CHOOSE_ARGS : chat ? resumeArgs(agent.kind, chat) : [])
     } catch (err) {
       session.pty?.kill()
       session.screen.dispose()
       throw err
     }
     this.sessions.set(id, session)
-    this.deps.panes?.opened(info, true, chat, returned?.choose, returned ? returned.project : preparation?.root)
+    this.deps.panes?.opened(info, true, chat, returning && returned?.choose === true, info.project !== info.cwd ? info.project : preparation?.root)
     this.deps.emit('session:created', info)
     if (info.agent !== 'shell') this.deps.steps?.prepare?.(info.id, info.cwd)
     return info
+  }
+
+  private async projectFor(folder: string): Promise<string> {
+    let open: string | null = null
+    try {
+      open = this.deps.workspaceRoot()
+    } catch {
+      // The chosen folder can still belong to a linked worktree while the open project is away.
+    }
+    return (await this.deps.projectOf?.(folder, open)) ?? folder
   }
 
   private async prepareAndLaunch(session: Session, agent: DetectedAgent): Promise<void> {
@@ -418,7 +453,9 @@ export class SessionManager {
     if (!preparation) return
     const active = (): boolean => this.sessions.get(session.info.id) === session && !this.disposed
     try {
-      const command = (this.deps.projectSetup?.(preparation.root) ?? '').trim()
+      const own = this.deps.projectSetup?.(preparation.root)?.trim()
+      const project = session.info.project
+      const command = own || (project && project !== preparation.root ? this.deps.projectSetup?.(project)?.trim() : '')
       if (command) {
         const result = await runShell(command, {
           cwd: session.info.cwd,
@@ -1105,11 +1142,26 @@ export class SessionManager {
         throw new Error(message)
       }
     }
+    // The disk of the folder can come back. Until then the pane keeps its text, which is nowhere else.
+    if (!isDirectory(s.info.cwd)) {
+      const message = `The folder ${s.info.cwd} is not there.`
+      if (s.preparation && !s.preparation.done) this.failBeforeAgent(s, null, message)
+      throw new Error(message)
+    }
+    if (s.repository) {
+      const current = await this.deps.repositoryIdentity?.(s.info.cwd)
+      if (this.sessions.get(id) !== s) throw new Error(`No session ${id}`)
+      if (current !== s.repository) {
+        const message = `Regatta cannot confirm that ${s.info.cwd} is still the same repository. The pane stays open.`
+        if (s.preparation && !s.preparation.done) this.failBeforeAgent(s, null, message)
+        throw new Error(message)
+      }
+    }
     const opts = { ...s.opts, cwd: s.info.cwd, title: s.info.title, isolate: false, account: s.info.account }
     const preparation = s.preparation && { ...s.preparation }
     const brief = s.info.notice?.brief
     this.remove(id)
-    const info = await this.create(opts, undefined, preparation)
+    const info = await this.create(opts, s.info.project ?? s.info.cwd, preparation, { checkedRepository: s.repository ?? undefined })
     // The note stood right above the Restart button and holds text the person may still need.
     if (brief !== undefined) this.notify(info.id, { text: 'The handover brief from before the restart.', brief })
     return info

@@ -1,4 +1,7 @@
 import type { SessionState } from '@shared/types'
+import { projectLabel } from '@shared/projects'
+
+export { projectLabel }
 
 /** "4 s", "3 m", "2 h" since `since`. */
 export function ago(since: number, now: number): string {
@@ -32,6 +35,14 @@ export const STATE_COLOR: Record<SessionState, string> = {
 export function basename(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean)
   return parts[parts.length - 1] ?? path
+}
+
+/** Where a pane works, as the lists say it: its project when there are several, and the folder of its own if it has one. */
+export function paneFolder(pane: { cwd: string; project?: string }, projects: string[]): string {
+  const project = pane.project ?? pane.cwd
+  if (pane.cwd === project) return projectLabel(project, projects)
+  const folder = basename(pane.cwd)
+  return new Set(projects).size > 1 ? `${projectLabel(project, projects)} · ${folder}` : folder
 }
 
 /**
