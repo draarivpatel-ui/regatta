@@ -317,7 +317,7 @@ async function runGit(args: string[], cwd: string, input: string | Buffer = '', 
   return new Promise((done) => {
     const child = execFile('git', [...parts.settings, ...args], { cwd, env: parts.env, timeout, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
       const code = (err as { code?: unknown } | null)?.code
-      done({ stdout: String(stdout ?? ''), stderr: err?.killed && typeof code !== 'string' ? 'git did not answer in time' : String(stderr ?? ''), failed: Boolean(err), exitCode: err === null ? 0 : typeof code === 'number' ? code : null })
+      done({ stdout: String(stdout ?? ''), stderr: err?.killed && typeof code !== 'string' ? 'git did not answer in time' : String(stderr ?? ''), failed: Boolean(err), exitCode: err === null ? 0 : !err.killed && !err.signal && typeof code === 'number' ? code : null })
     })
     // A command that never reads standard input may already be gone; its own exit answer is what counts.
     child.stdin?.on('error', () => undefined)
@@ -534,8 +534,10 @@ async function findRepository(real: string, lists?: ScanLists): Promise<Reposito
 async function branchOf(real: string): Promise<string | null> {
   // Not --short: with a tag of the same name it gives heads/<branch>.
   const out = await runGit(['symbolic-ref', '-q', 'HEAD'], real)
-  const name = out.failed ? '' : out.stdout.trim().replace(/^refs\/heads\//, '')
-  return name || null
+  if (out.exitCode === 1 && !out.stdout && !out.stderr) return null
+  const branch = stripGitNewline(out.stdout).match(/^refs\/heads\/([^\x00-\x20\x7f]+)$/)?.[1]
+  if (out.failed || out.stderr || !branch) throw new Error('Regatta could not check which branch is in use')
+  return branch
 }
 
 interface WorktreeStateAnswer {
@@ -584,7 +586,7 @@ async function reallyIgnoredSet(real: string, paths: string[], deadline: number)
     // missing answer must never be taken to mean that a file is safe to discard.
     const spelled = batch.map((path) => `./${path}`)
     const check = await runGit(['check-ignore', '-z', '--no-index', '--verbose', '--non-matching', '--stdin'], real, `${spelled.join('\u0000')}\0`, ignoredBudgetLeft(deadline))
-    if (check.failed && check.exitCode !== 1) {
+    if (check.failed && (check.exitCode !== 1 || check.stderr)) {
       throw new Error(`git could not check an ignore rule${firstLine(check.stderr) ? ` (${firstLine(check.stderr)})` : ''}`)
     }
     // Each answer is source, line, pattern, pathname. Non-matches have three empty fields.
@@ -689,6 +691,7 @@ async function unwatchedFileChanged(real: string, unwatched: IndexNotes['unwatch
         if (!skip) return true
         if (sparse === undefined) {
           const config = await runGit(['config', '--bool', '--get', 'core.sparseCheckout'], real)
+          if (config.failed && (config.exitCode !== 1 || config.stdout || config.stderr)) throw new Error('git could not check sparse checkout')
           sparse = !config.failed && config.stdout.trim() === 'true'
         }
         if (!sparse) return true
@@ -700,7 +703,8 @@ async function unwatchedFileChanged(real: string, unwatched: IndexNotes['unwatch
         if (!st.isSymbolicLink()) return true
         // The index stores the link text. Never hash the file it points to.
         const hash = await runGit(['hash-object', '--stdin'], real, await readlink(file, { encoding: 'buffer' }))
-        if (hash.failed || hash.stdout.trim() !== oid) return true
+        if (hash.failed) throw new Error('git could not check an unwatched link')
+        if (hash.stdout.trim() !== oid) return true
       } else {
         if (!st.isFile() || mode !== (st.mode & 0o100 ? '100755' : '100644')) return true
         here.push([path, oid])
@@ -837,7 +841,7 @@ async function worktreeFiles(real: string, checkOperation: boolean): Promise<Fil
 async function currentTip(real: string): Promise<string> {
   const tipOut = await runGit(['rev-parse', '--verify', '--quiet', 'HEAD'], real)
   const tip = tipOut.failed ? '' : stripGitNewline(tipOut.stdout)
-  if (!tip) throw new Error('git could not tell which commit it is on')
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(tip)) throw new Error('git could not tell which commit it is on')
   return tip
 }
 
@@ -1280,10 +1284,9 @@ async function removeOne(deps: StorageDeps, requested: string, base: string | nu
     kept.set(real, shown?.identity ? 'A different worktree is here now. Check the list again.' : 'The list did not show this worktree. Check the list again.')
     return
   }
-  const branch = await branchOf(real)
-
   try {
     await withRepoLock(repo, async () => {
+      const branch = await branchOf(real)
       // A program Regatta does not know, such as the agent of another copy with app data of its own.
       const programs = await inUseInside(real)
       if (programs.length > 0) {

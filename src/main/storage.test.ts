@@ -1771,6 +1771,71 @@ describe('removeWorktrees', () => {
     return { repo, worktreesDir, clean, dirty, deps: deps({ worktreesDir }) }
   }
 
+  it.each(['kill -KILL $$', 'echo error >&2; exit 1', 'echo partial; exit 1', 'exit 128', 'exit 0'])('keeps unseen commits on an inconclusive branch check (%s)', async (failure) => {
+    const { deps: d, clean } = setup()
+    const shown = rowOf(await scanStorage(d), 'clean')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], clean)
+    const shim = wrapGit(`if [ "$sub" = symbolic-ref ]; then ${failure}; fi`)
+    try {
+      const result = await removeWorktrees(d, [clean], {}, { [clean]: shown })
+      expect(result.moved).toEqual([])
+      expect(rowOf(result, 'clean').reason).toContain('could not check')
+      expect(existsSync(clean)).toBe(true)
+    } finally {
+      shim.stop()
+    }
+  }, 30000)
+
+  it.each(['HEAD', 'first parent', 'previous copy'])('keeps the trash entry if Git cannot verify its %s', async (what) => {
+    const { deps: d, clean } = setup()
+    const { trash } = await removeWorktrees(d, [clean])
+    const path = trash[0]!.trashPath
+    const match = what === 'HEAD' ? 'HEAD' : what === 'first parent' ? 'refs/regatta/discarded/*^1' : trash[0]!.keepRef
+    const shim = wrapGit(`case "$*" in *"rev-parse --verify -q "${match}) exit 128 ;; esac`)
+    try {
+      const { outcomes } = await emptyStorageTrash(d, {}, trash)
+      expect(outcomes[0]?.status).toBe('skipped')
+      expect(existsSync(path)).toBe(true)
+    } finally {
+      shim.stop()
+    }
+    expect((await emptyListedTrash(d)).outcomes[0]?.status).toBe('deleted')
+  }, 30000)
+
+  it.each(['symbolic-ref -q', 'rev-parse --verify --quiet'])('reports a failed branch check when emptying trash (%s)', async (command) => {
+    const { repo, deps: d, clean } = setup()
+    const { trash } = await removeWorktrees(d, [clean])
+    const shim = wrapGit(`case "$*" in *" ${command} refs/heads/regatta/clean") exit 128 ;; esac`)
+    try {
+      const { outcomes } = await emptyStorageTrash(d, {}, trash)
+      expect(outcomes[0]?.branchDeleted).toBe(false)
+      expect(outcomes[0]?.reason).toMatch(/could not check/i)
+      expect(branchExists(repo, 'regatta/clean')).toBe(true)
+    } finally {
+      shim.stop()
+    }
+  }, 30000)
+
+  it.each(['sparse', 'link'])('keeps a lane on an inconclusive file check (%s)', async (kind) => {
+    const { deps: d, clean } = setup()
+    if (kind === 'sparse') {
+      sh(['update-index', '--skip-worktree', 'README.md'], clean)
+      rmSync(join(clean, 'README.md'))
+    } else {
+      symlinkSync('README.md', join(clean, 'link'))
+      sh(['add', 'link'], clean)
+      sh([...IDENTITY, 'commit', '-m', 'link'], clean)
+      sh(['update-index', '--assume-unchanged', 'link'], clean)
+    }
+    const shim = wrapGit(`case "$*" in *" config --bool --get core.sparseCheckout"|*" hash-object --stdin") exit 128 ;; esac`)
+    try {
+      expect(rowOf(await scanStorage(d), 'clean')).toMatchObject({ state: 'unknown', removable: false })
+    } finally {
+      shim.stop()
+    }
+    expect(rowOf(await scanStorage(d), 'clean').removable).toBe(true)
+  }, 30000)
+
   it('ignores input that is not a list of paths', async () => {
     const { deps: d, clean, dirty } = setup()
     const report = await removeWorktrees(d, [42, null, '', undefined, {}] as unknown as string[])
