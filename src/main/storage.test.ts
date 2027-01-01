@@ -819,6 +819,28 @@ describe('scanStorage scan sharing', () => {
 })
 
 describe('scanStorage git answer limits', () => {
+  it('can still judge every lane when a tag is named HEAD', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-head-tag-')
+    addWorktree(repo, worktreesDir, 'proj', 'plain')
+    sh(['update-ref', 'refs/tags/HEAD', 'HEAD'], repo)
+    const row = rowOf(await scanStorage(deps({ worktreesDir })), 'plain')
+    expect([row.state, row.branch, row.removable]).toEqual(['merged', 'regatta/plain', true])
+  })
+
+  it('keeps a lane with a missing commit without holding back the others', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-missing-commit-')
+    addWorktree(repo, worktreesDir, 'proj', 'healthy')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'damaged')
+    for (const text of ['lost', 'later']) sh([...IDENTITY, 'commit', '-q', '--allow-empty', '-m', text], lane)
+    const lost = sh(['rev-parse', 'HEAD~1'], lane).trim()
+    rmSync(join(repo, '.git', 'objects', lost.slice(0, 2), lost.slice(2)), { force: true })
+    const report = await scanStorage(deps({ worktreesDir }))
+    expect([rowOf(report, 'damaged').state, rowOf(report, 'damaged').removable]).toEqual(['unknown', false])
+    expect([rowOf(report, 'healthy').state, rowOf(report, 'healthy').removable]).toEqual(['merged', true])
+  })
+
   it('keeps a lane when a storage question outside history passes fifteen seconds', async () => {
     const repo = makeRepo()
     const worktreesDir = temp('regatta-storage-slow-config-')
