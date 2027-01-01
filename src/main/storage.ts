@@ -722,6 +722,8 @@ interface NestedScanItem {
   kind: 'modules' | 'package'
   /** True when this path or one of its parents is a link, so its real path is needed against loops. */
   linked: boolean
+  /** Real key of the starting folder, so a link back to it is seen once. */
+  realKey?: string
 }
 
 /** Whether an entry can hold more entries, asking lstat only when the filesystem gave no type. */
@@ -756,8 +758,10 @@ async function directoryEntries(path: string): Promise<Dirent[] | null> {
  * follows only package-manager structure: scopes, pnpm's store and nested node_modules folders. It never reads a
  * package's whole tree, so an ordinary install stays cheap, while links are keyed by their real path against loops.
  */
-async function nestedRepositories(modules: string, deadline: number): Promise<string[]> {
-  const pending: NestedScanItem[] = [{ path: modules, kind: 'modules', linked: false }]
+async function nestedRepositories(modules: string, laneReal: string, deadline: number): Promise<string[]> {
+  const modulesReal = await safeRealpath(modules)
+  if (modulesReal === null || modulesReal === laneReal || !inside(laneReal, modulesReal)) return []
+  const pending: NestedScanItem[] = [{ path: modules, kind: 'modules', linked: false, realKey: modulesReal }]
   const seen = new Set<string>()
   const repositories: string[] = []
 
@@ -766,7 +770,11 @@ async function nestedRepositories(modules: string, deadline: number): Promise<st
     const following: NestedScanItem[] = []
     await mapLimit(current, 4, async (item) => {
       ignoredBudgetLeft(deadline)
-      const key = item.linked ? (await safeRealpath(item.path)) ?? item.path : item.path
+      const realItem = item.linked ? await safeRealpath(item.path) : null
+      // A link is evidence only when its real target stays inside this lane. The lane itself is not
+      // a nested repository, and a target anywhere else does not go away with the lane.
+      if (item.linked && (realItem === null || realItem === laneReal || !inside(laneReal, realItem))) return
+      const key = item.realKey ?? realItem ?? item.path
       const seenKey = `${item.kind}:${key}`
       if (seen.has(seenKey)) return
       seen.add(seenKey)
@@ -791,6 +799,10 @@ async function nestedRepositories(modules: string, deadline: number): Promise<st
         if (!bits || (!bits.folder && !bits.linked)) continue
         const linked = item.linked || bits.linked
         if (entry.name.startsWith('@') || entry.name === '.pnpm') {
+          if (bits.linked) {
+            const realScope = await safeRealpath(path)
+            if (realScope === null || realScope === laneReal || !inside(laneReal, realScope)) continue
+          }
           const inside = await directoryEntries(path)
           if (inside === null) continue
           if (inside.some((child) => child.name === '.git')) repositories.push(path)
@@ -892,7 +904,7 @@ async function ignoredWorkFiles(real: string): Promise<IgnoredWorkAnswer> {
     if (!info) return { derived: false, problem: null }
     info.inspection ??= (async (): Promise<CandidateInspection> => {
       const modules = join(real, candidate)
-      const repositories = await nestedRepositories(modules, deadline)
+      const repositories = await nestedRepositories(modules, real, deadline)
       for (const repoPath of repositories) {
         const found = await nestedRepositoryProblem(modules, candidate, repoPath, deadline)
         if (found !== null) return { derived: false, problem: found }
