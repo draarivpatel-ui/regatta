@@ -137,6 +137,29 @@ describe.each(Object.entries(AGENTS) as [AgentKind, Case][])('the end of a turn 
   })
 })
 
+it.each(Object.entries(AGENTS) as [AgentKind, Case][])('a focus report does not keep the turn of %s open', (agent, { works, over, rests }) => {
+  const p = pane(agent)
+  p.s.onInput('fix the tests\r')
+  p.draws(works)
+  p.draws(over)
+  p.silent(1000)
+  p.s.onInput('\x1b[I')
+  p.silent(1000)
+  expect(p.state()).toBe(rests)
+})
+
+it('stays at work when the clock of a Qwen helper is late to be drawn again', () => {
+  let at = 1_000_000
+  const s = new StatusTracker('qwen', 'output', { now: () => at })
+  s.onInput('run the helper\r')
+  s.onOutput('x')
+  s.onScreen(TURNS.qwen.works)
+  s.onWord('rests')
+  s.onScreen(QWEN_HELPER)
+  for (const end = at + 1700; at < end; s.tick()) at = Math.min(at + 100, end)
+  expect(s.get().state).toBe('working')
+})
+
 it('does not end the turn when the clock of a Qwen helper is missing from one read', () => {
   let at = 1_000_000
   const s = new StatusTracker('qwen', 'output', { now: () => at })

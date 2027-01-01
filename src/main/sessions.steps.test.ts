@@ -1629,6 +1629,19 @@ describe('a prompt sent while Claude Code is at work (as 2.1.358 reports it)', (
     expect([state(), calls]).toEqual(['idle', ['start', 'end', 'start', 'end']])
   })
 
+  it('gives three prompts in a row three steps with their own names', async () => {
+    const { steps, calls, hook, state } = await atWork()
+    await hook('UserPromptSubmit', { prompt: 'second', prompt_id: 'one' })
+    await hook('Stop', { prompt_id: 'one' })
+    await hook('UserPromptSubmit', { prompt: 'third', prompt_id: 'two' })
+    await hook('Stop', { prompt_id: 'two' })
+    expect(calls).toEqual(['start', 'end', 'start', 'end', 'start'])
+    expect(steps.start.mock.calls.map((call) => call[3])).toEqual(['first', 'second', 'third'])
+    expect(state()).toBe('working')
+    await hook('Stop', { prompt_id: 'three' })
+    expect(calls).toEqual(['start', 'end', 'start', 'end', 'start', 'end'])
+  })
+
   it('belongs to the turn at work when a tool let Claude Code take it in', async () => {
     const { calls, hook, state } = await atWork()
     await hook('PreToolUse')

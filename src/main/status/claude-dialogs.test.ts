@@ -1,7 +1,9 @@
 // The questions of Claude Code 2.1.358, captured from its screen at 100, 60 and 44 columns (only the folder is another one).
 // Its Notification hook tells of them about six seconds later, and no hook tells that they were answered.
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { SessionInfo, SessionStatus } from '../../shared/types'
+import { Notifier, type NotificationFactory } from '../notifier'
 import { StatusTracker } from './tracker'
 
 const row = (ch: string, width = 100): string => ch.repeat(width)
@@ -92,6 +94,83 @@ describe('Claude Code asks', () => {
     expect(state()).toBe('working')
     pass(170_000)
     expect(state()).toBe('working')
+  })
+
+  it.each(['PreToolUse', 'PostToolUse', 'SubagentStop'] as const)('%s of another tool ends no unanswered dialog', (event) => {
+    const { s, state } = atWork()
+    s.onScreen(WRITE)
+    expect(state()).toBe('waiting')
+    expect(s.onHook(event, {})).toBeNull()
+    expect(state()).toBe('waiting')
+  })
+
+  it('rings once while helper hooks come every 2.7 seconds and the same dialog stands', async () => {
+    vi.useFakeTimers()
+    try {
+      let at = 1_000_000
+      const tracker = new StatusTracker('claude', 'hooks', { now: () => at })
+      const session: SessionInfo = {
+        id: 's1',
+        agent: 'claude',
+        title: 'Claude',
+        cwd: '/home/user/my-project',
+        command: 'claude',
+        args: [],
+        createdAt: at,
+        pid: 123,
+        status: { state: 'starting', since: at, reason: 'launched', source: 'process' },
+        exitCode: null,
+        signals: 'hooks',
+        worktree: null,
+        branch: null,
+        limit: null,
+        transcriptPath: null,
+        account: null
+      }
+      const notices: Array<{ title: string; body: string }> = []
+      const factory: NotificationFactory = (opts) => {
+        notices.push({ title: opts.title, body: opts.body })
+        return { show: vi.fn(), onclick: opts.onClick }
+      }
+      const notifier = new Notifier(
+        {
+          prefs: () => ({ notifications: true }),
+          session: (id) => (id === session.id ? session : undefined),
+          windowFocused: () => false,
+          focusSession: vi.fn(),
+          now: () => at
+        },
+        factory
+      )
+      let previous: SessionStatus | null = null
+      const hear = (status: SessionStatus | null) => {
+        if (!status) return
+        notifier.onStatus(session.id, status, previous)
+        previous = status
+      }
+      const pass = async (ms: number) => {
+        at += ms
+        await vi.advanceTimersByTimeAsync(ms)
+      }
+
+      tracker.onHook('SessionStart', {})
+      tracker.onHook('UserPromptSubmit', {})
+      hear(tracker.onHook('PreToolUse', {}))
+      tracker.onScreen(WORKS)
+      hear(tracker.onScreen(WRITE))
+      expect(notices).toHaveLength(1)
+
+      const events = ['PreToolUse', 'PostToolUse', 'SubagentStop']
+      for (let i = 0; i < 16; i++) {
+        await pass(2700)
+        hear(tracker.onHook(events[i % events.length]!, {}))
+        hear(tracker.onScreen(WRITE))
+      }
+      await pass(1000)
+      expect(notices).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('does not answer itself when a repaint is read in two parts', () => {
