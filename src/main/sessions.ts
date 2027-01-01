@@ -347,7 +347,7 @@ export class SessionManager {
    * `choose`: the person picks the chat in the list of the agent. `checkedRepository` is the identity a restart
    * has just verified, so the replacement check is not repeated after the old pane was removed.
    */
-  async create(opts: CreateSessionOptions, project?: string, restartPreparation: PanePreparation | null = null, returned?: { id?: string; chat?: string | null; choose?: boolean; project?: string; checkedRepository?: string }): Promise<SessionInfo> {
+  async create(opts: CreateSessionOptions, project?: string, restartPreparation: PanePreparation | null = null, returned?: { id?: string; chat?: string | null; choose?: boolean; project?: string; checkedRepository?: string; cancelled?: () => boolean }): Promise<SessionInfo> {
     if (this.disposed) throw new Error('Regatta is quitting, so no new pane was started.')
     const agent = this.deps.agents().find((a) => a.kind === opts.agent)
     if (!agent) throw new Error(`Unknown agent: ${opts.agent}`)
@@ -363,7 +363,7 @@ export class SessionManager {
     const returnedProject = returning && returned?.project ? resolve(returned.project) : null
     const root = restartPreparation?.root ?? (project ? resolve(project) : null) ?? returnedProject ?? explicit ?? this.deps.workspaceRoot()
     if ((opts.isolate || !explicit) && !isDirectory(root)) throw new Error(`The project folder ${root} is not there.`)
-    const belongsTo = explicit && !project && !returnedProject ? await this.projectFor(explicit) : project ? resolve(project) : returnedProject ?? root
+    let belongsTo = explicit && !project && !returnedProject ? await this.projectFor(explicit) : project ? resolve(project) : returnedProject ?? root
     if (this.disposed) throw new Error('Regatta is quitting, so no new pane was started.')
     let cwd = explicit && !opts.isolate ? explicit : root
     let worktree: WorktreeInfo | null = null
@@ -375,7 +375,12 @@ export class SessionManager {
       preparation = { root, worktree: worktree.path, branch: worktree.branch, done: false, held: [] }
     }
     const repository = returned?.checkedRepository ?? (this.deps.repositoryIdentity ? await this.deps.repositoryIdentity(cwd) : null)
+    if (returned && repository && this.deps.repositoryIdentity) {
+      const projectRepository = belongsTo === cwd ? repository : await this.deps.repositoryIdentity(belongsTo)
+      if (projectRepository && !sameRepository(repository, projectRepository)) belongsTo = await this.projectFor(cwd)
+    }
     if (this.disposed) throw new Error('Regatta is quitting, so no new pane was started.')
+    if (returned?.cancelled?.() === true) throw new Error('The pane was closed before it started.')
     const info: SessionInfo = {
       id,
       agent: agent.kind,

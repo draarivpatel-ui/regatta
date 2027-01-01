@@ -3029,6 +3029,10 @@ export class Checkpoints {
    */
   private overlap(a: Registration, b: Registration): void {
     if (a.maybe || b.maybe) {
+      for (const [reg, other] of [[a, b], [b, a]] as const) {
+        const between = repositoryBetween(reg.root, other.root)
+        if (between) this.setApart(reg, between)
+      }
       a.met.add(b)
       b.met.add(a)
       return

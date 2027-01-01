@@ -297,9 +297,9 @@ export class PaneReturn {
       // A new chat belongs to the project the worktree has now. With the old one, perhaps moved away, it could never continue.
       const project = kind === 'chat' ? pane.project : (this.worktreeProjects.get(id) ?? pane.project)
       const folder = pane.worktree ? { root: project ?? pane.cwd, worktree: pane.worktree, branch, done: true, held: [] } : null
-      await this.deps.create({ agent: pane.agent, cwd: pane.cwd, cols, rows, account }, undefined, folder, { id, chat: kind === 'chat' ? pane.chat : null, choose: kind === 'unsure' || kind === 'unnamed', project })
+      await this.deps.create({ agent: pane.agent, cwd: pane.cwd, cols, rows, account }, undefined, folder, { id, chat: kind === 'chat' ? pane.chat : null, choose: kind === 'unsure' || kind === 'unnamed', project, cancelled: () => this.find(id) === undefined })
     } catch (err) {
-      this.errors.set(id, err instanceof Error ? err.message : String(err))
+      if (this.find(id)) this.errors.set(id, err instanceof Error ? err.message : String(err))
     } finally {
       this.starting.delete(id)
       this.changed()
