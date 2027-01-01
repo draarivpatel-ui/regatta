@@ -6,7 +6,7 @@ Regatta is a macOS desktop app I built with Electron, React, TypeScript, and `no
 
 ## Download and Try It
 
-* **Download macOS Release (v0.1.14 DMG & ZIP):** [https://github.com/draarivpatel-ui/regatta/releases/tag/v0.1.14](https://github.com/draarivpatel-ui/regatta/releases/tag/v0.1.14)
+* **Download macOS Release (v0.1.15 DMG & ZIP):** [https://github.com/draarivpatel-ui/regatta/releases/tag/v0.1.15](https://github.com/draarivpatel-ui/regatta/releases/tag/v0.1.15)
 * **Video Walkthrough:** [https://aariv.xyz/regatta/docs/demo-720p.mp4](https://aariv.xyz/regatta/docs/demo-720p.mp4)
 
 ### Opening the Downloaded App on macOS
@@ -65,7 +65,7 @@ Other scripts in `package.json`:
 npm test        # run unit tests with Vitest
 npm run check   # run TypeScript typecheck + unit tests
 npm run e2e     # build and run the Playwright Electron end-to-end test suite
-npm run dist    # package dist/Regatta-0.1.14-arm64.dmg and .zip via electron-builder
+npm run dist    # package dist/Regatta-0.1.15-arm64.dmg and .zip via electron-builder
 ```
 
 ## Repository Layout
