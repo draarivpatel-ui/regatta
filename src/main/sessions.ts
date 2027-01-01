@@ -16,7 +16,7 @@ import { ModulesSupply } from './heats/modules-supply'
 import { detectLimit, formatResetTime } from './relay'
 import { readRows } from './status/rows'
 import { helpersGoOn, StatusTracker } from './status/tracker'
-import { readWord, type Word } from './status/word'
+import { readTitle, readWord, type Word } from './status/word'
 import { canAnswer, editsLine, enterDelay, heldGap, isTerminalReport, typedText, type HeldKey } from './typed-text'
 
 const execFile = promisify(execFileCb)
@@ -400,6 +400,7 @@ export class SessionManager {
       setTimeout(() => this.sessions.get(id) === session && this.applyStatus(session, session.tracker.tick()), WORD_MS)
     }
     session.screen.parser.registerOscHandler(7501, (body) => (says(readWord(agent.kind, body)), true))
+    session.screen.parser.registerOscHandler(0, (title) => (says(readTitle(agent.kind, title)), false))
     if (session.preparation && !session.preparation.done) {
       this.sessions.set(id, session)
       this.deps.emit('session:created', info)

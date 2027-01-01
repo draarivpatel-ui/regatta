@@ -45,8 +45,8 @@ const off = bridge.on('session:status', ({ id, status }) => { ... })
   `StopFailure` are only asked for when the installed version has them, since an older one warns about the name.
   Both post to the local `HookServer` (`src/main/hooks.ts`). Other agents are read from their screen.
 - Codex, Qwen Code and OpenCode also say in their output whether they work, ask or rest (OSC 7501,
-  `src/main/status/word.ts`). A printed file can hold the same bytes, so this only counts when it stands for half a
-  second and the screen shows nothing else.
+  `src/main/status/word.ts`), and Gemini CLI says it in its window title. A printed file can hold the same bytes, so this
+  only counts when it stands for half a second and the screen shows nothing else.
 
 ## Renderer layout
 

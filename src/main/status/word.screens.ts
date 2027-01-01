@@ -158,5 +158,39 @@ export const TURNS = {
         '\x1b]7501;state=blocked:id=ses_d3129cd5dffeOnO92Tg5Zluezq:kind=permission:app=opencode:title=U2hvcnQgdGl0bGU=:msg=UGVybWlzc2lvbiBuZWVkcyBpbnB1dA==\x1b\\',
       rests: '\x1b]7501;state=clear:id=ses_d3129cd5dffeOnO92Tg5Zluezq\x1b\\\x1b]7501;state=idle:app=opencode\x1b\\'
     }
+  },
+  /** Gemini CLI 0.74.1. It sends no OSC 7501, only its window title. */
+  gemini: {
+    works: ` > T:say two
+${'▀'.repeat(100)}
+✦ The answer is t
+
+
+ ⠦ Thinking... (esc to cancel, 2s)                                                  ? for shortcuts
+${'─'.repeat(100)}
+ Shift+Tab to accept edits
+${'▄'.repeat(100)}
+ >   Type your message or @path/to/file
+${'▀'.repeat(100)}
+ workspace (/directory)                                       branch   sandbox               /model
+ /tmp/project    main     no sandbox    gemini-2.5-pro`,
+    over: ` > T:say two
+${'▀'.repeat(100)}
+✦ The answer is two.
+
+
+                                                                                    ? for shortcuts
+${'─'.repeat(100)}
+ Shift+Tab to accept edits
+${'▄'.repeat(100)}
+ >   Type your message or @path/to/file
+${'▀'.repeat(100)}
+ workspace (/directory)                                       branch   sandbox               /model
+ /tmp/project    main     no sandbox    gemini-2.5-pro`,
+    says: {
+      works: `\x1b]0;${'✦  Working… (project)'.padEnd(80)}\x07`,
+      asks: `\x1b]0;${'✋  Action Required (project)'.padEnd(80)}\x07`,
+      rests: `\x1b]0;${'◇  Ready (project)'.padEnd(80)}\x07`
+    }
   }
 } satisfies Record<string, Turn>

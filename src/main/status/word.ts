@@ -7,8 +7,11 @@
 // It is only data from a program. Whatever can write to the pane's terminal can write the same bytes, so nothing here
 // decides alone: the tracker goes by it only where the screen does not say otherwise (see StatusTracker.onWord).
 //
+// Gemini CLI only has the window title for it: "◇  Ready (folder)".
+//
 // Checked with Codex 0.180.0 (codex-rs/tui/src/terminal_program_status.rs), Qwen Code 0.35.1
-// (packages/cli/src/ui/hooks/use-program-status.ts) and OpenCode 2.7.0.
+// (packages/cli/src/ui/hooks/use-program-status.ts), OpenCode 2.7.0 and Gemini CLI 0.74.1
+// (packages/cli/src/utils/windowTitle.ts).
 
 import type { AgentKind } from '../../shared/types'
 
@@ -34,4 +37,16 @@ export function readWord(agent: AgentKind, body: string): Word | null {
   if (id !== undefined && !(agent === 'codex' && id.startsWith('startup/'))) return null
   const word = STATES[said.get('state') ?? ''] ?? null
   return word !== 'silent' && said.get('app') !== app ? null : word
+}
+
+/** Gemini CLI can show its thought in place of "Working…". Without the dynamic title it always says "Gemini CLI". */
+const TITLES: [RegExp, Word][] = [
+  [/^◇ {2}Ready \(/u, 'rests'],
+  [/^✋ {2}Action Required \(/u, 'asks'],
+  [/^[✦⏲] {2}\S/u, 'works']
+]
+
+/** Reads a window title (OSC 0). Null when it says nothing about the state. */
+export function readTitle(agent: AgentKind, title: string): Word | null {
+  return (agent === 'gemini' && TITLES.find(([pattern]) => pattern.test(title))?.[1]) || null
 }
