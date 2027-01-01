@@ -431,6 +431,22 @@ fi`)
     }
   }, 30000)
 
+  it('keeps a lane whose branch gets a new name between its own checks and the history check', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-renamed-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'one')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], lane)
+    const shim = wrapGit(`if [ "$sub" = for-each-ref ]; then '${REAL_GIT}' branch -m regatta/one regatta/new 2>/dev/null; fi`)
+    try {
+      const row = rowOf(await scanStorage(deps({ worktreesDir })), 'one')
+      expect(row).toMatchObject({ state: 'unknown', removable: false })
+      expect(row.reason).toContain('renamed')
+    } finally {
+      shim.stop()
+    }
+    expect(rowOf(await scanStorage(deps({ worktreesDir })), 'one')).toMatchObject({ branch: 'regatta/new', state: 'unpublished' })
+  }, 30000)
+
   it('keeps the branch, commit and operation checks when a repository path contains a newline', async () => {
     const root = makeRepo()
     const repo = join(temp('regatta-storage-repo-parent-'), 'two\nlines')

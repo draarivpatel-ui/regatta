@@ -1010,7 +1010,7 @@ async function checkHistory(groups: Map<string, HistoryCheck[]>): Promise<void> 
   const separate: HistoryCheck[] = []
   await mapLimit([...groups], CHECKS_AT_ONCE, async ([repo, group]) => {
     try {
-      const count = await countCommitsOnlyOnBranches(repo, group)
+      const count = await countCommitsOnlyOnBranches(repo, group, true)
       if (count > 0 && group.length > 1) {
         for (const check of group) separate.push(check)
       } else {
@@ -1022,7 +1022,7 @@ async function checkHistory(groups: Map<string, HistoryCheck[]>): Promise<void> 
   })
   await mapLimit(separate, CHECKS_AT_ONCE, async (check) => {
     try {
-      finishRow(check, (await countCommitsOnlyOnBranch(check.repo, check.branch ?? '', check.tip)) > 0)
+      finishRow(check, (await countCommitsOnlyOnBranches(check.repo, [check], true)) > 0)
     } catch (err) {
       checkFailed(check.row, err)
     }

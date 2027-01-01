@@ -879,8 +879,10 @@ export async function countCommitsOnlyOnBranch(root: string, name: string, tip?:
  * Commits reachable from these tips but from no independent branch or tag outside this group.
  * Zero proves that every lane in the group has another copy. A positive count alone says
  * nothing about any particular lane: two of the lanes may cover one another.
+ * With `mustExist`, a lane's branch that is no longer listed throws: under its new name it would
+ * look like an independent copy of its own commits.
  */
-export async function countCommitsOnlyOnBranches(root: string, lanes: { branch: string | null; tip: string }[]): Promise<number> {
+export async function countCommitsOnlyOnBranches(root: string, lanes: { branch: string | null; tip: string }[], mustExist = false): Promise<number> {
   // A symbolic ref is only another name (perhaps for this very branch), so its line stays empty.
   const { stdout, stderr } = await gitFull(['for-each-ref', '--format=%(if)%(symref)%(then)%(else)%(refname)%(end)', 'refs/heads', 'refs/remotes', 'refs/tags'], root)
   if (stderr.trim()) throw new Error(stderr.trim())
@@ -894,6 +896,7 @@ export async function countCommitsOnlyOnBranches(root: string, lanes: { branch: 
     const ref = `refs/heads/${branch}`
     const match = names.has(ref) ? ref : refs.find((line) => fold(line) === fold(ref))
     if (match) own.add(match)
+    else if (mustExist) throw new Error('a branch was renamed or deleted while Regatta looked')
   }
   const negative = refs.filter((line) => !own.has(line))
   const tips = new Set(lanes.map(({ tip }) => tip))
