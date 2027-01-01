@@ -132,7 +132,7 @@ export default async function regBranchesCount() {
       await win.waitForTimeout(300)
       await t.shot('confirm-dark')
 
-      await win.waitForSelector('[data-testid=storage-empty-trash-unique-summary]', { timeout: 45000 })
+      await win.waitForSelector('[data-testid=storage-empty-trash-unique-summary]', { timeout: 15000 })
       const uniqueSummary = await win.locator('[data-testid=storage-empty-trash-unique-summary]').textContent()
       t.check('the confirm panel says once how many branches hold commits in no other branch or remote', (uniqueSummary ?? '').includes('of these branches hold commits that are in no other branch or remote') && (uniqueSummary ?? '').includes('Regatta keeps those commits under refs/regatta/discarded'), (uniqueSummary ?? '').slice(0, 160))
       const willDelete = await win.locator('[data-testid=storage-empty-trash-will-delete]').textContent()
