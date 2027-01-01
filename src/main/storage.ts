@@ -722,8 +722,18 @@ async function hasClonedPackage(modules: string, deadline: number): Promise<bool
   for (const name of await readdir(modules)) {
     ignoredBudgetLeft(deadline)
     const path = join(modules, name)
-    if (await pathExists(join(path, '.git'))) return true
-    if (name.startsWith('@') && (await isRealFolder(path)) && (await hasClonedPackage(path, deadline))) return true
+    const realFolder = await isRealFolder(path)
+    if (realFolder && (await pathExists(join(path, '.git')))) return true
+    if (!realFolder) continue
+    if (name.startsWith('@') && (await hasClonedPackage(path, deadline))) return true
+    if (name !== '.pnpm') continue
+    for (const packed of await readdir(path)) {
+      ignoredBudgetLeft(deadline)
+      const packedPath = join(path, packed)
+      if (!(await isRealFolder(packedPath))) continue
+      const nested = join(packedPath, 'node_modules')
+      if ((await isRealFolder(nested)) && (await hasClonedPackage(nested, deadline))) return true
+    }
   }
   return false
 }
@@ -955,6 +965,10 @@ interface HistoryCheck extends FileFacts {
 
 function checkFailed(row: LeftoverWorktree, err: unknown): void {
   const said = err instanceof Error ? firstLine(err.message) : ''
+  if (said.includes('git did not answer in time') || said.includes('timed out or was killed')) {
+    row.reason ??= 'git did not answer in time, so it was kept. Scan again.'
+    return
+  }
   row.reason ??= `Regatta could not check it${said ? ` (${said})` : ''}, so it was kept. Scan again to try once more.`
 }
 
@@ -1104,6 +1118,7 @@ function enqueueScanReport(
     const existing = [activeScanJob, ...scanQueue].find((job) => job?.reusable && job.deps === deps && job.background === background)
     if (existing) {
       if (options.onMeasured) existing.callbacks.add(options.onMeasured)
+      existing.closedBefore = closedBefore
       return existing.promise
     }
   }
