@@ -110,7 +110,13 @@ export function Popover({ button, children, align = 'start', width = 260, testId
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
     }
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setOpen(false)
+      if (e.key !== 'Escape') return
+      setOpen(false)
+      // The top-layer panel is gone with the key, so give the keys back to the button that opened it.
+      window.setTimeout(() => {
+        const anchor = ref.current?.querySelector(':scope > button')
+        if (anchor instanceof HTMLElement) anchor.focus()
+      }, 0)
     }
     window.addEventListener('mousedown', onDown)
     window.addEventListener('keydown', onKey)
