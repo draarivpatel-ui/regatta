@@ -305,7 +305,8 @@ export class StatusTracker {
 
     if (!questionSeen && this.question !== null) {
       markPresence(this.question.presence, false, t)
-      // An answer ends its question. Only an unanswered one is held through a torn repaint.
+      // An answered dialog is over once it is gone. A plain question stays remembered:
+      // its echo can still stand in the scrollback while the agent works.
       if (this.question.answered && this.question.dialog) this.question = null
     }
     const questionMissing = !questionSeen && this.question !== null && !this.question.presence.shown
