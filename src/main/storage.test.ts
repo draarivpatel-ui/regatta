@@ -605,6 +605,33 @@ describe('scanStorage scan sharing', () => {
       shim.stop()
     }
   }, 30000)
+
+  it('measures again for a request that reopens Storage during a running scan', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-reopen-scan-')
+    addWorktree(repo, worktreesDir, 'proj', 'one')
+    const d = deps({ worktreesDir })
+    const gateDir = temp('regatta-storage-reopen-gate-')
+    const gate = join(gateDir, 'go')
+    const shim = logGit(`if [ "$sub" = worktree ] && [ "$sub2" = list ]; then n=0; while [ ! -e '${gate}' ] && [ $n -lt 100 ]; do n=$((n+1)); sleep 0.1; done; fi`)
+    const events: StorageMeasurement[] = []
+    try {
+      const first = scanStorage(d, { background: true, onMeasured: (event) => events.push(event) })
+      await vi.waitUntil(() => shim.calls().some(([cmd, sub]) => cmd === 'worktree' && sub === 'list'), { timeout: 5000, interval: 10 })
+      closeStorage()
+      const second = scanStorage(d, { background: true, onMeasured: (event) => events.push(event) })
+      writeFileSync(gate, 'go\n')
+      const [one, two] = await Promise.all([first, second])
+      expect(two.scanId).toBe(one.scanId)
+      await waitForStorageMeasurements()
+      const seen = new Set(events.map((event) => event.path))
+      for (const row of one.leftovers) expect(seen.has(row.path)).toBe(true)
+      for (const item of one.items) expect(seen.has(item.path)).toBe(true)
+    } finally {
+      writeFileSync(gate, 'go\n')
+      shim.stop()
+    }
+  }, 30000)
 })
 
 describe('scanStorage git answer limits', () => {
@@ -618,6 +645,7 @@ describe('scanStorage git answer limits', () => {
       const row = rowOf(await scanStorage(deps({ worktreesDir })), 'slow-config')
       expect(row.state).toBe('unknown')
       expect(row.removable).toBe(false)
+      expect(row.reason).toBe('git did not answer in time, so it was kept. Scan again.')
     } finally {
       shim.stop()
     }
@@ -908,6 +936,54 @@ describe('scanStorage worktree state', () => {
 
     const report = await scanStorage(deps({ worktreesDir }))
     for (const name of ['plain', 'scoped']) expect(rowOf(report, name)).toMatchObject({ state: 'ignored', ignoredFiles: ['node_modules'] })
+  }, 30000)
+
+  it('keeps clones in package-manager places as ignored, while ordinary installs and outside links stay merged', async () => {
+    const repo = makeRepo('node_modules/\n')
+    const worktreesDir = temp('regatta-storage-state-module-clones-')
+    const lane = (name: string): string => addWorktree(repo, worktreesDir, 'proj', name)
+    const cloneIn = (name: string, inside: string): void => {
+      const clone = join(lane(name), inside)
+      mkdirSync(clone, { recursive: true })
+      sh(['init', '-b', 'main'], clone)
+      writeFileSync(join(clone, '.gitignore'), '.env\n')
+      writeFileSync(join(clone, '.env'), 'local only\n')
+      sh(['add', '.gitignore'], clone)
+      sh([...IDENTITY, 'commit', '-m', 'clone with an ignored env'], clone)
+    }
+    cloneIn('top-clone', 'node_modules/pkg')
+    cloneIn('scope-clone', 'node_modules/@me/pkg')
+    cloneIn('pnpm-clone', 'node_modules/.pnpm/pkg@1.0.0/node_modules/pkg')
+    cloneIn('nested-clone', 'packages/a/node_modules/pkg')
+
+    const plain = lane('plain-npm')
+    mkdirSync(join(plain, 'node_modules', 'plain'), { recursive: true })
+    writeFileSync(join(plain, 'node_modules', 'plain', 'index.js'), 'module.exports = 1\n')
+    const pnpm = lane('plain-pnpm')
+    const stored = join(pnpm, 'node_modules', '.pnpm', 'plain@1.0.0', 'node_modules', 'plain')
+    mkdirSync(stored, { recursive: true })
+    writeFileSync(join(stored, 'index.js'), 'module.exports = 1\n')
+    symlinkSync(stored, join(pnpm, 'node_modules', 'plain'), 'dir')
+
+    const outside = temp('regatta-storage-outside-linked-clone-')
+    sh(['init', '-b', 'main'], outside)
+    writeFileSync(join(outside, '.gitignore'), '.env\n')
+    writeFileSync(join(outside, '.env'), 'outside only\n')
+    sh(['add', '.gitignore'], outside)
+    sh([...IDENTITY, 'commit', '-m', 'outside clone'], outside)
+    const linked = lane('linked-outside')
+    mkdirSync(join(linked, 'node_modules'), { recursive: true })
+    symlinkSync(outside, join(linked, 'node_modules', 'linked'), 'dir')
+
+    const report = await scanStorage(deps({ worktreesDir }))
+    for (const name of ['top-clone', 'scope-clone', 'pnpm-clone', 'nested-clone']) {
+      const row = rowOf(report, name)
+      expect(row.state).toBe('ignored')
+      expect(row.ignoredFiles.some((path) => path.endsWith('node_modules'))).toBe(true)
+    }
+    for (const name of ['plain-npm', 'plain-pnpm', 'linked-outside']) {
+      expect(rowOf(report, name)).toMatchObject({ state: 'merged', removable: true, ignoredFiles: [] })
+    }
   }, 30000)
 
   it('names up to two other ignored entries without calling them unsaved work', async () => {
