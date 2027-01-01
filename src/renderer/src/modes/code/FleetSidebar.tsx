@@ -51,7 +51,7 @@ function FleetRow({ s, now, project, projectTitle }: { s: SessionInfo; now: numb
 function ReturnedRow({ pane }: { pane: ReturnedPane }): React.JSX.Element {
   const focus = useSessions((st) => st.focus)
   const focused = useSessions((st) => st.focusedId === pane.id)
-  const folder = useSessions((st) => paneFolder(pane, openPaths(st), openCwds(st)))
+  const folder = useSessions((st) => paneFolder(pane, openPaths(st), openCwds(st), openPaths(st)))
   return (
     <button
       type="button"
@@ -79,7 +79,9 @@ export function FleetSidebar(): React.JSX.Element {
   const workspace = useSessions((s) => s.workspace)
   const { sidebarTab, setSidebarTab, setSidebarOpen, sidebarOpen } = useUi()
   const projectPaths = sessions.map((s) => s.project ?? s.cwd)
-  const folderPaths = [...sessions.map((s) => s.cwd), ...returned.map((pane) => pane.cwd)]
+  const allPanes = [...sessions, ...returned]
+  const allProjectPaths = allPanes.map((pane) => pane.project ?? pane.cwd)
+  const folderPaths = allPanes.map((pane) => pane.cwd)
   const projects = new Set(projectPaths).size
   let projectScope = workspace?.name ?? '1 project'
   if (projects === 1 && projectPaths[0]) projectScope = projectLabel(projectPaths[0], projectPaths)
@@ -142,7 +144,7 @@ export function FleetSidebar(): React.JSX.Element {
                         key={s.id}
                         s={s}
                         now={now}
-                        project={paneFolder(s, projectPaths, folderPaths)}
+                        project={paneFolder(s, allProjectPaths, folderPaths, allProjectPaths)}
                         projectTitle={s.project && s.project !== s.cwd ? `${s.project}\nRuns in ${s.cwd}` : s.cwd}
                       />
                     ))}
