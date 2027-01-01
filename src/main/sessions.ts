@@ -54,6 +54,22 @@ function isDirectory(path: string): boolean {
   }
 }
 
+/** The folder itself, whatever lies in it: another one at the same path has another. */
+function folderId(path: string): string | null {
+  try {
+    const st = statSync(path, { bigint: true })
+    return `${st.ino}:${st.birthtimeNs}`
+  } catch {
+    return null
+  }
+}
+
+/** One repository, also after it was moved. The place comes first in its identity. */
+function sameRepository(a: string, b: string): boolean {
+  const own = (identity: string): string => JSON.stringify((JSON.parse(identity) as string[]).slice(1))
+  return a === b || own(a) === own(b)
+}
+
 /** The hooks that end a turn of Claude Code: one of the first three for each turn, and the last when it closes. */
 const TURN_ENDS = ['Stop', 'StopFailure', 'Interrupt', 'SessionEnd']
 
@@ -142,6 +158,7 @@ interface PanePreparation {
 
 interface Session {
   repository: string | null
+  folder: string | null
   info: SessionInfo
   opts: CreateSessionOptions
   pty: IPty | null
@@ -380,6 +397,7 @@ export class SessionManager {
     }
     const session: Session = {
       repository,
+      folder: folderId(cwd),
       info,
       opts: { ...opts, cwd, isolate: false },
       pty: null,
@@ -1148,10 +1166,13 @@ export class SessionManager {
       if (s.preparation && !s.preparation.done) this.failBeforeAgent(s, null, message)
       throw new Error(message)
     }
-    if (s.repository) {
+    let repository = s.repository
+    // In the folder it began in, a pane without a worktree of its own may find another repository: its agent ran `git init`.
+    if (repository && (s.preparation || s.folder === null || s.folder !== folderId(s.info.cwd))) {
       const current = await this.deps.repositoryIdentity?.(s.info.cwd)
       if (this.sessions.get(id) !== s) throw new Error(`No session ${id}`)
-      if (current !== s.repository) {
+      if (current && sameRepository(current, repository)) repository = current
+      else {
         const message = `Regatta cannot confirm that ${s.info.cwd} is still the same repository. The pane stays open.`
         if (s.preparation && !s.preparation.done) this.failBeforeAgent(s, null, message)
         throw new Error(message)
@@ -1161,7 +1182,7 @@ export class SessionManager {
     const preparation = s.preparation && { ...s.preparation }
     const brief = s.info.notice?.brief
     this.remove(id)
-    const info = await this.create(opts, s.info.project ?? s.info.cwd, preparation, { checkedRepository: s.repository ?? undefined })
+    const info = await this.create(opts, s.info.project ?? s.info.cwd, preparation, { checkedRepository: repository ?? undefined })
     // The note stood right above the Restart button and holds text the person may still need.
     if (brief !== undefined) this.notify(info.id, { text: 'The handover brief from before the restart.', brief })
     return info

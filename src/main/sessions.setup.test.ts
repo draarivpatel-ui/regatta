@@ -600,6 +600,36 @@ describe('pane project identity', () => {
     expect((await manager.restart(pane.id)).cwd).toBe(original)
   })
 
+  it.each<[string, (folder: string) => void]>([
+    ['its agent made a repository of a folder inside one', (folder) => void git(['init', '-q'], folder)],
+    ['its repository was begun again in the same folder', (folder) => {
+      rmSync(join(folder, '..', '.git'), { recursive: true })
+      git(['init', '-q'], join(folder, '..'))
+    }],
+    ['git packed the repository', (folder) => void git(['gc', '-q', '--prune=now'], folder)]
+  ])('restarts a pane in its own folder after %s', async (_, change) => {
+    const outer = makeRepo('outer')
+    const folder = join(outer, 'app')
+    mkdirSync(folder)
+    const { manager } = setupManager(makeRepo())
+    const pane = await manager.create({ ...options, cwd: folder })
+    change(folder)
+    expect((await manager.restart(pane.id)).cwd).toBe(folder)
+  }, 20_000)
+
+  it('restarts a pane in a worktree once git knows where its moved project is', async () => {
+    const other = makeRepo('moves')
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp(), 'worktrees'))
+    const { manager } = setupManager(makeRepo())
+    const pane = await manager.create({ ...options, cwd: other, isolate: true })
+    await waitFor(() => spawned.length === 1)
+    const moved = join(temp(), 'moved')
+    renameSync(other, moved)
+    await expect(manager.restart(pane.id)).rejects.toThrow('cannot confirm')
+    git(['worktree', 'repair', pane.cwd], moved)
+    expect((await manager.restart(pane.id)).cwd).toBe(pane.cwd)
+  }, 20_000)
+
   it('identifies the same background project when Git opens a second pane in its worktree', async () => {
     const other = makeRepo('background')
     vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp(), 'worktrees'))
