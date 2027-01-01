@@ -116,7 +116,7 @@ describe('Notifier', () => {
     expect(factory).toHaveBeenCalledWith(
       expect.objectContaining({
         title: 'Claude Code is ready in outer · agent-one',
-        body: 'Finished its turn in outer · agent-one.'
+        body: 'Finished its turn.'
       })
     )
   })
