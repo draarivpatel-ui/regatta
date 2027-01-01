@@ -836,6 +836,58 @@ describe('scanStorage worktree state', () => {
     for (const name of ['plain', 'scoped']) expect(rowOf(report, name)).toMatchObject({ state: 'ignored', ignoredFiles: ['node_modules'] })
   }, 30000)
 
+  it('keeps a lane when a repository hidden in node_modules holds work or cannot be checked', async () => {
+    const repo = makeRepo('node_modules/\n')
+    const worktreesDir = temp('regatta-storage-state-modules-hidden-')
+    const makeLane = (name: string, pkg: string): string => {
+      const lane = addWorktree(repo, worktreesDir, 'proj', name)
+      const clone = join(lane, 'node_modules', ...pkg.split('/'))
+      mkdirSync(clone, { recursive: true })
+      sh(['init', '-b', 'main'], clone)
+      return clone
+    }
+    const commitOnly = makeLane('nested-unique', 'left')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], commitOnly)
+    const scoped = makeLane('nested-scoped', '@me/left')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], scoped)
+
+    const changed = makeLane('nested-changed', 'changed')
+    writeFileSync(join(changed, 'tracked.txt'), 'first\n')
+    sh(['add', 'tracked.txt'], changed)
+    sh([...IDENTITY, 'commit', '-m', 'first inside'], changed)
+    writeFileSync(join(changed, 'tracked.txt'), 'changed inside\n')
+
+    const stashed = makeLane('nested-stash', 'stashed')
+    writeFileSync(join(stashed, 'tracked.txt'), 'first\n')
+    sh(['add', 'tracked.txt'], stashed)
+    sh([...IDENTITY, 'commit', '-m', 'first inside'], stashed)
+    writeFileSync(join(stashed, 'tracked.txt'), 'stashed inside\n')
+    sh([...IDENTITY, 'stash', 'push', '-m', 'hidden work'], stashed)
+
+    const brokenLane = addWorktree(repo, worktreesDir, 'proj', 'nested-broken')
+    mkdirSync(join(brokenLane, 'node_modules', 'broken', '.git'), { recursive: true })
+
+    const linkedLane = addWorktree(repo, worktreesDir, 'proj', 'nested-linked')
+    const target = temp('regatta-storage-state-linked-clone-')
+    sh(['init', '-b', 'main'], target)
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], target)
+    mkdirSync(join(linkedLane, 'node_modules'))
+    symlinkSync(target, join(linkedLane, 'node_modules', 'linked'), 'dir')
+
+    const covered = makeLane('nested-covered', 'covered')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'covered copy'], covered)
+    sh(['branch', 'copy'], covered)
+
+    const report = await scanStorage(deps({ worktreesDir }))
+    for (const name of ['nested-unique', 'nested-scoped', 'nested-changed', 'nested-stash', 'nested-broken', 'nested-linked']) {
+      const row = rowOf(report, name)
+      expect(row.state).toBe('unknown')
+      expect(row.removable).toBe(false)
+      expect(row.reason).toContain('node_modules')
+    }
+    expect(rowOf(report, 'nested-covered')).toMatchObject({ state: 'merged', removable: true })
+  }, 60000)
+
   it('names up to two other ignored entries without calling them unsaved work', async () => {
     const repo = makeRepo('.env\ndist/\n*.log\n')
     const worktreesDir = temp('regatta-storage-state-ignored-names-')
