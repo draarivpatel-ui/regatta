@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentKind } from '../../shared/types'
 import { StatusTracker } from './tracker'
+import { QWEN_HELPER, TURNS } from './word.screens'
 
 const row = (ch: string): string => ch.repeat(100)
 const GEMINI_BOX = (width = 100): string => `${'─'.repeat(width)}
@@ -134,6 +135,23 @@ describe.each(Object.entries(AGENTS) as [AgentKind, Case][])('the end of a turn 
     p.silent(2000)
     expect(p.state()).toBe(rests)
   })
+})
+
+it('does not end the turn when the clock of a Qwen helper is missing from one read', () => {
+  let at = 1_000_000
+  const s = new StatusTracker('qwen', 'output', { now: () => at })
+  s.onInput('run the helper\r')
+  s.onOutput('x')
+  s.onScreen(TURNS.qwen.works)
+  expect(s.get().state).toBe('working')
+  s.onWord('rests')
+  s.onScreen(QWEN_HELPER)
+  at += 800
+  const row = QWEN_HELPER.split('\n').at(-1)!
+  s.onScreen(QWEN_HELPER.replace(row, row.slice(0, row.indexOf('3s'))))
+  at += 35
+  s.onScreen(QWEN_HELPER.replace(row, row.replace('3s', '4s')))
+  expect(s.get().state).toBe('working')
 })
 
 it('a narrow pane that cuts the sign of work off does not end the turn: the spinner is still there', () => {

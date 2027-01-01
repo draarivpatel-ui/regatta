@@ -51,30 +51,34 @@ function agent(kind: DetectedAgent['kind']): DetectedAgent {
 }
 
 /** A pane with a real screen, and the relay on top of it, as the app has them. */
-async function setup(stepStart?: () => Promise<void> | void): Promise<{
+async function setup(stepStart?: () => Promise<void> | void, stepEnd?: () => Promise<void> | void, kind: DetectedAgent['kind'] = 'codex', rows = 20): Promise<{
   id: string
   manager: InstanceType<typeof SessionManager>
   relay: InstanceType<typeof RelayService>
   limit: () => LimitInfo | null
   pane: FakePty
+  statuses: string[]
   print: (text: string) => Promise<void>
   type: (text: string) => void
 }> {
+  const statuses: string[] = []
   const manager = new SessionManager({
     env: () => ({}),
-    agents: () => [agent('codex'), agent('gemini')],
+    agents: () => [agent('codex'), agent('gemini'), agent('aider')],
     hooks: { claudeSettings: () => '{}', codexArgs: () => [] } as never,
     workspaceRoot: () => '/tmp',
-    emit: () => undefined,
+    emit: (channel, payload) => {
+      if (channel === 'session:status') statuses.push((payload as { status: { state: string } }).status.state)
+    },
     quietAfterSec: () => 60,
     createWorktree: async () => {
       throw new Error('not used')
     },
-    ...(stepStart ? { stepCeilingMs: 2 * HOUR, steps: { start: stepStart, end: () => undefined } } : {})
+    ...(stepStart ? { stepCeilingMs: 2 * HOUR, steps: { start: stepStart, end: stepEnd ?? (() => undefined) } } : {})
   })
   managers.push(manager)
   const relay = new RelayService({ sessions: manager, emitLimit: () => undefined })
-  const { id } = await manager.create({ agent: 'codex', cols: 100, rows: 20 })
+  const { id } = await manager.create({ agent: kind, cols: 100, rows })
   const pane = ptys.at(-1)!
   return {
     id,
@@ -82,6 +86,7 @@ async function setup(stepStart?: () => Promise<void> | void): Promise<{
     relay,
     limit: () => manager.get(id)!.limit,
     pane,
+    statuses,
     print: async (text) => {
       pane.print(text)
       await vi.advanceTimersByTimeAsync(500)
@@ -239,6 +244,57 @@ describe('a scheduled resume and the message on the screen', () => {
     expect(limit()!.resetsAt! - Date.now()).toBeGreaterThan(4 * HOUR)
   })
 })
+
+describe('a limit of an agent whose retry nobody can see', () => {
+  const AIDER_LIMIT = `litellm.RateLimitError: RateLimitError: OpenAIException - The usage limit has been reached\nThe API provider has rate limited you. Try again later or check your quotas.\nRetrying in 2.0 seconds...`
+
+  async function retry(visible: boolean, answer = 'Hello!') {
+    let open = false
+    const stepStart = vi.fn(() => void (open = true))
+    const stepEnd = vi.fn(() => void (open = false))
+    const { manager, id, print, type, statuses } = await setup(stepStart, stepEnd, 'aider')
+    type('say hello\r')
+    await vi.advanceTimersByTimeAsync(0)
+    await print(AIDER_LIMIT)
+    expect(manager.get(id)!.status.state).toBe('waiting')
+    await vi.advanceTimersByTimeAsync(1340)
+    await print(`\r\n${answer}`)
+    const usage = 'Tokens: 120 sent, 3 received.'
+    await print((visible ? '' : `\x1b[2J\x1b[H${answer}`) + `\r\n${usage}\r\n${'─'.repeat(100)}\r\n> `)
+    await vi.advanceTimersByTimeAsync(1500)
+    return { manager, id, statuses, open: () => open, stepStart }
+  }
+
+  it.each([false, true])('ends at its bare prompt after one retry, with the old error visible = %s, and tells once', async (visible) => {
+    const { manager, id, statuses, open, stepStart } = await retry(visible)
+    expect(manager.get(id)!.status.state).toBe('idle')
+    expect(open()).toBe(false)
+    expect(stepStart).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(28_500)
+    expect(manager.get(id)!.status.state).toBe('idle')
+    expect(statuses.filter((state) => state === 'waiting')).toHaveLength(1)
+    expect(stepStart).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not reopen the step when a long answer pushes the old error out of the rows that are read', async () => {
+    let open = false
+    const stepStart = vi.fn(() => void (open = true))
+    const stepEnd = vi.fn(() => void (open = false))
+    const { manager, id, print, type } = await setup(stepStart, stepEnd, 'aider', 30)
+    type('list the colors\r')
+    await vi.advanceTimersByTimeAsync(0)
+    await print(AIDER_LIMIT)
+    await vi.advanceTimersByTimeAsync(1340)
+    await print('\r\nHere are the colors:')
+    const lines = 'red orange yellow green blue indigo violet brown white black pink purple cyan teal'.split(' ')
+    await print(`\r\n${lines.join('\r\n')}\r\nTokens: 120 sent, 35 received.\r\n${'─'.repeat(100)}\r\n> `)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(manager.get(id)!.status.state).toBe('idle')
+    expect(open).toBe(false)
+    expect(stepStart).toHaveBeenCalledTimes(2)
+  })
+})
+
 
 describe('one planned continue per limit', () => {
   it('does not offer an immediate second continue after the first one was sent', async () => {

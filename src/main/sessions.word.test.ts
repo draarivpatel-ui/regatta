@@ -308,6 +308,24 @@ it('takes Qwen Code for working while its helper agent goes on, so what that wri
   expect(p.stepOpen()).toBe(false)
 })
 
+it('keeps the step of Qwen Code open when the clock of its helper is read in two parts', async () => {
+  const { works, says } = TURNS.qwen
+  const p = await pane('qwen')
+  await p.works({ screen: works }, says.works)
+  await p.sends(says.rests)
+  await p.shows({ screen: QWEN_HELPER })
+  await p.wait(800)
+  expect(p.stepOpen()).toBe(true)
+  const row = QWEN_HELPER.split('\n').at(-1)!
+  print('\x1b[0m')
+  await p.wait(105)
+  print('\r\x1b[2K' + row.slice(0, row.indexOf('3s')))
+  await p.wait(35)
+  print('4s · 60 tokens')
+  await p.wait(565)
+  expect([p.state(), p.stepOpen()]).toEqual(['working', true])
+})
+
 it('takes Qwen Code for working when the row of its helper is selected', async () => {
   const { works, says } = TURNS.qwen
   const p = await pane('qwen')

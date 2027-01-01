@@ -94,6 +94,17 @@ describe('Claude Code asks', () => {
     expect(state()).toBe('working')
   })
 
+  it('does not answer itself when a repaint is read in two parts', () => {
+    const { s, state, pass } = atWork()
+    expect(s.onScreen(ASK_44)?.state).toBe('waiting')
+    pass(35)
+    expect(s.onScreen(ASK_44.slice(0, -14))).toBeNull()
+    expect(state()).toBe('waiting')
+    pass(35)
+    expect(s.onScreen(ASK_44)).toBeNull()
+    expect(state()).toBe('waiting')
+  })
+
   it('and the hook can be first, when the screen was not known yet', () => {
     const { s, state } = atWork()
     s.onHook('Notification', ASKED)
