@@ -136,6 +136,18 @@ function rowOf(report: StorageReport, name: string): LeftoverWorktree {
   return row
 }
 
+function expectEverySize(report: StorageReport, events: StorageMeasurement[]): void {
+  const seen = new Set(events.map((event) => event.path))
+  for (const row of report.leftovers) expect(seen.has(row.path)).toBe(true)
+  for (const item of report.items) expect(seen.has(item.path)).toBe(true)
+}
+
+/** Shell for a git shim: the first matching call waits until the test writes the signal file. */
+function gitWaitsBySignal(condition: string, gate: string): string {
+  const once = `${gate}.once`
+  return `allargs="$*"; if [ ! -e '${once}' ]; then if ${condition}; then touch '${once}'; n=0; while [ ! -e '${gate}' ] && [ $n -lt 100 ]; do n=$((n+1)); sleep 0.05; done; fi; fi`
+}
+
 /** True when the repository still lists the folder (by real path) as one of its worktrees. */
 function registered(repo: string, real: string): boolean {
   return sh(['worktree', 'list', '--porcelain'], repo).includes(`worktree ${real}`)
@@ -629,6 +641,119 @@ describe('scanStorage scan sharing', () => {
       for (const item of one.items) expect(seen.has(item.path)).toBe(true)
     } finally {
       writeFileSync(gate, 'go\n')
+      shim.stop()
+    }
+  }, 30000)
+
+
+  it('lists the lanes as they are when a move starts during an older scan', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-move-scan-wt-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'moving')
+    const d = deps({ worktreesDir })
+    const gateDir = temp('regatta-storage-move-scan-gate-')
+    const scanGate = join(gateDir, 'scan-go')
+    const repairGate = join(gateDir, 'repair-go')
+    const shim = logGit([
+      gitWaitsBySignal('[ "$sub" = worktree ] && [ "$sub2" = list ]', scanGate),
+      gitWaitsBySignal('[ "$sub" = worktree ] && [ "$sub2" = repair ]', repairGate)
+    ].join('\n'))
+    const events: StorageMeasurement[] = []
+    try {
+      const older = scanStorage(d, { background: true, onMeasured: (event) => events.push(event) })
+      await vi.waitUntil(() => shim.calls().some(([cmd, sub]) => cmd === 'worktree' && sub === 'list'), { timeout: 5000, interval: 10 })
+      const moving = removeWorktrees(d, [lane], { background: true, onMeasured: (event) => events.push(event) })
+      await vi.waitUntil(() => shim.calls().some(([cmd, sub]) => cmd === 'worktree' && sub === 'repair'), { timeout: 5000, interval: 10 })
+      const fresh = scanStorage(d, { background: true, onMeasured: (event) => events.push(event) })
+      writeFileSync(scanGate, 'go\n')
+      const freshReport = await fresh
+      writeFileSync(repairGate, 'go\n')
+      const [olderReport, moveReport] = await Promise.all([older, moving])
+      expect(moveReport.moved).toEqual([lane])
+      expect(freshReport.scanId).not.toBe(olderReport.scanId)
+      expect(freshReport.leftovers).toEqual([])
+      await waitForStorageMeasurements()
+      expectEverySize(freshReport, events)
+    } finally {
+      writeFileSync(scanGate, 'go\n')
+      writeFileSync(repairGate, 'go\n')
+      shim.stop()
+    }
+  }, 30000)
+
+  it('lists the trash as it is when emptying starts during an older scan', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-empty-scan-wt-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'emptying')
+    const d = deps({ worktreesDir })
+    const moved = await removeWorktrees(d, [lane])
+    expect(moved.moved).toEqual([lane])
+    expect(await listTrash(d.worktreesDir)).toHaveLength(1)
+
+    const gateDir = temp('regatta-storage-empty-scan-gate-')
+    const scanGate = join(gateDir, 'scan-go')
+    const emptyGate = join(gateDir, 'empty-go')
+    const shim = logGit([
+      gitWaitsBySignal('[ "$sub" = worktree ] && [ "$sub2" = list ]', scanGate),
+      gitWaitsBySignal('[ "$sub" = update-ref ] && [ "${allargs##*--stdin -z*}" != "$allargs" ]', emptyGate)
+    ].join('\n'))
+    const events: StorageMeasurement[] = []
+    try {
+      const older = scanStorage(d, { background: true, onMeasured: (event) => events.push(event) })
+      await vi.waitUntil(() => shim.calls().some(([cmd, sub]) => cmd === 'worktree' && sub === 'list'), { timeout: 5000, interval: 10 })
+      const emptying = emptyListedTrash(d, { background: true, onMeasured: (event) => events.push(event) })
+      await vi.waitUntil(
+        () => shim.calls().some((args) => args[0] === 'update-ref' && args[1] === '--no-deref' && args[2] === '--stdin' && args[3] === '-z'),
+        { timeout: 5000, interval: 10 }
+      )
+      const fresh = scanStorage(d, { background: true, onMeasured: (event) => events.push(event) })
+      writeFileSync(scanGate, 'go\n')
+      const freshReport = await fresh
+      writeFileSync(emptyGate, 'go\n')
+      const [olderReport, emptyResult] = await Promise.all([older, emptying])
+      expect(emptyResult.outcomes.some((outcome) => outcome.status === 'deleted')).toBe(true)
+      expect(freshReport.scanId).not.toBe(olderReport.scanId)
+      expect(freshReport.trash).toEqual([])
+      await waitForStorageMeasurements()
+      expectEverySize(freshReport, events)
+    } finally {
+      writeFileSync(scanGate, 'go\n')
+      writeFileSync(emptyGate, 'go\n')
+      shim.stop()
+    }
+  }, 30000)
+
+  it('keeps measuring a reopened list when the move answer cannot measure', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-reopen-move-wt-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'moving')
+    const dataDir = temp('regatta-storage-reopen-move-data-')
+    const chats = join(dataDir, 'chats')
+    mkdirSync(chats, { recursive: true })
+    for (let index = 0; index < 20_000; index++) {
+      const target = join(chats, `f${String(index).padStart(5, '0')}`)
+      if (index % 1000 === 0) writeFileSync(target, 'x')
+      else linkSync(join(chats, `f${String(Math.floor(index / 1000) * 1000).padStart(5, '0')}`), target)
+    }
+    const d = deps({ dataDir, worktreesDir })
+    const gateDir = temp('regatta-storage-reopen-move-gate-')
+    const repairGate = join(gateDir, 'repair-go')
+    const shim = logGit(gitWaitsBySignal('[ "$sub" = worktree ] && [ "$sub2" = repair ]', repairGate))
+    const events: StorageMeasurement[] = []
+    try {
+      const moving = removeWorktrees(d, [lane], { background: true, onMeasured: (event) => events.push(event) })
+      await vi.waitUntil(() => shim.calls().some(([cmd, sub]) => cmd === 'worktree' && sub === 'repair'), { timeout: 5000, interval: 10 })
+      closeStorage()
+      const fresh = scanStorage(d, { background: true, onMeasured: (event) => events.push(event) })
+      const freshReport = await fresh
+      await vi.waitUntil(() => events.length > 0, { timeout: 10_000, interval: 10 })
+      writeFileSync(repairGate, 'go\n')
+      const moveReport = await moving
+      expect(moveReport.moved).toEqual([lane])
+      await waitForStorageMeasurements()
+      expectEverySize(freshReport, events)
+    } finally {
+      writeFileSync(repairGate, 'go\n')
       shim.stop()
     }
   }, 30000)
