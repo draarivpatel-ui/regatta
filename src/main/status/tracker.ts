@@ -214,8 +214,10 @@ export class StatusTracker {
     if (!authority) {
       const working = matchWorking(bottom)
       const seconds = working && codexSeconds(bottom)
-      if (working && t - this.turnEndedAt < LAST_PAINT_MS) return null
-      if (seconds && seconds >= this.workedFor && t - this.turnEndedAt < LATE_PAINT_MS) return null
+      const sinceEnd = t - this.turnEndedAt
+      if (working && sinceEnd < LAST_PAINT_MS) return null
+      // A queued turn starts when the one before ends. Its seconds cannot be more than the time since then.
+      if (seconds !== null && seconds >= this.workedFor && sinceEnd < LATE_PAINT_MS && seconds * 1000 > sinceEnd) return null
       if (seconds !== null) this.workedFor = seconds
       if (working) return this.set('working', working.label, 'output')
     }
