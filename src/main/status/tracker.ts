@@ -1,13 +1,6 @@
 // StatusTracker: one per session. Pure logic, no Electron, so it is fully unit tested.
 //
-// Inputs:
-//   onOutput  raw pty chunks (only used as an activity signal)
-//   onScreen  the text currently visible on the session's screen (from a headless terminal)
-//   onInput   what the user typed
-//   onWord    what the agent says about its state in its output (see word.ts)
-//   onHook    events the agent reports itself (Claude Code hooks, Codex notify)
-//   onExit    process exit
-//   tick      time passing
+// Inputs: raw output, the visible screen, typed keys, the agent's own word or hook, process exit and time.
 //
 // Silence never counts as finished. A silent agent is "quiet" until something says otherwise.
 // Silence together with a sign of work that left the screen does: see SHOWS_WORK.
@@ -60,7 +53,7 @@ const SAME_WORD_MS: Partial<Record<AgentKind, number>> = { codex: 3000 }
  * "○ Helper task (Shell …) ▶ 8s · 60 tokens" (packages/cli/src/ui/components/background-view/LiveAgentPanel.tsx of 0.35.1).
  */
 const HELPER_RUNS: Partial<Record<AgentKind, RegExp>> = { qwen: /^\s*(?:[▸↳]\s*)*○.* ▶ \d/mu }
-const HELPER_GONE_MS = 500
+const HELPER_GONE_MS = 800
 const QUESTION_GONE_MS = 1000
 
 interface Presence { shown: boolean; missingAt: number }
@@ -159,14 +152,10 @@ export class StatusTracker {
   }
 
   /** What it does as far as anybody can tell. Whatever protects files or work goes by this. */
-  get(): SessionStatus {
-    return this.status
-  }
+  get(): SessionStatus { return this.status }
 
   /** The pane only answered keys since it last rested. That is mostly the echo of a prompt being written, but not surely. */
-  onlyAnswersKeys(): boolean {
-    return this.echo
-  }
+  onlyAnswersKeys(): boolean { return this.echo }
 
   /** What the pane says. "Quiet" while it only answers keys: nobody has given it a new prompt, and it may be at work. */
   shown(): SessionStatus {
@@ -186,9 +175,7 @@ export class StatusTracker {
   }
 
   /** The screen, as last read, ends with a prompt and nothing behind it. */
-  atBarePrompt(): boolean {
-    return this.bare
-  }
+  atBarePrompt(): boolean { return this.bare }
 
   private noteQuestion(text: string, dialog: boolean, t: number): void {
     const q = this.question
@@ -254,17 +241,11 @@ export class StatusTracker {
     return null
   }
 
-  /**
-   * The text now visible on screen, one entry per row, and the row the cursor is on (-1 if unknown).
-   * Called after output settles.
-   */
+  /** The text now visible on screen, read after output settles. `cursorRow` is -1 when unknown. */
   onScreen(screen: string, cursorRow = -1): SessionStatus | null {
     if (this.isFinal()) return null
     const t = this.now()
-    const filled = screen
-      .split('\n')
-      .map((text, row) => ({ text, row }))
-      .filter((r) => r.text.trim().length > 0)
+    const filled = screen.split('\n').map((text, row) => ({ text, row })).filter((r) => r.text.trim().length > 0)
     const recent = filled.slice(-8)
     const bottom = recent.map((r) => r.text).join('\n')
     const lastLine = filled[filled.length - 1]?.text ?? ''
@@ -283,9 +264,8 @@ export class StatusTracker {
     // Claude Code has menus that look the same. They only count while its hooks say that it is at work.
     let questionSeen = false
     const asks = this.agent !== 'claude' || (this.lastHookAt > 0 && (this.status.state === 'working' || this.status.state === 'waiting'))
-    const dialog = asks
-      ? openDialog(this.agent, (['claude', 'qwen', 'grok'].includes(this.agent) ? filled.slice(-13) : recent).map((r) => r.text))
-      : null
+    const rows = (['claude', 'qwen', 'grok'].includes(this.agent) ? filled.slice(-13) : recent).map((r) => r.text)
+    const dialog = asks ? openDialog(this.agent, rows) : null
     if (dialog) {
       questionSeen = true
       this.noteQuestion(dialog.text, true, t)
@@ -352,10 +332,7 @@ export class StatusTracker {
     return this.goesByWord(t)
   }
 
-  /**
-   * The agent said in its output what it is doing. That changes nothing by itself: a printed file can hold the same bytes, and
-   * from here they look no different. So it only counts together with the screen.
-   */
+  /** The agent's own word changes nothing alone: a printed file can hold the same bytes, so it counts only with the screen. */
   onWord(word: Word): void {
     if (word !== this.word || this.wordIsOld) this.wordAt = this.now()
     this.word = word
@@ -412,10 +389,7 @@ export class StatusTracker {
     return null
   }
 
-  /**
-   * An agent reported an event. `event` is a Claude Code hook name, or "notify" for Codex.
-   * `payload` is the JSON the agent sent.
-   */
+  /** An agent reported an event: a Claude Code hook name, or "notify" for Codex. `payload` is its JSON. */
   onHook(event: string, payload: unknown): SessionStatus | null {
     if (this.isFinal()) return null
     this.lastHookAt = this.now()
@@ -450,13 +424,9 @@ export class StatusTracker {
             // The screen has said so already.
             if (this.hooked && this.question?.dialog && this.question.presence.shown) return null
             return this.set('waiting', message || 'needs you', 'hook')
-          case 'auth_success':
-          case 'auth_storage_failure':
-          case 'agent_completed':
-          case 'elicitation_complete':
-          case 'elicitation_response':
-          case 'quota_auto_resume_fired':
-          case 'plugin_notification':
+          case 'auth_success': case 'auth_storage_failure': case 'agent_completed':
+          case 'elicitation_complete': case 'elicitation_response':
+          case 'quota_auto_resume_fired': case 'plugin_notification':
             return null
           default:
             // Older hooks and new notification types still need a message-based fallback.
@@ -530,13 +500,8 @@ export class StatusTracker {
     return this.set('quiet', 'shows no work', 'output')
   }
 
-  onLimitGone(): SessionStatus | null {
-    return this.limitLeft()
-  }
-
-  onLimitDismiss(): SessionStatus | null {
-    return this.limitLeft()
-  }
+  onLimitGone(): SessionStatus | null { return this.limitLeft() }
+  onLimitDismiss(): SessionStatus | null { return this.limitLeft() }
 
   /** Call about once a second for transitions that come from time passing. */
   tick(): SessionStatus | null {
@@ -575,12 +540,10 @@ export class StatusTracker {
 
   /** Agents with hooks are trusted over screen guesses once they have spoken. */
   private hookAuthority(t: number): boolean {
-    return this.signals !== 'output' && this.lastHookAt > 0 && t - this.lastHookAt < this.hookAuthorityMs && this.signals === 'hooks'
+    return this.signals === 'hooks' && this.lastHookAt > 0 && t - this.lastHookAt < this.hookAuthorityMs
   }
 
-  private isFinal(): boolean {
-    return FINAL.includes(this.status.state)
-  }
+  private isFinal(): boolean { return FINAL.includes(this.status.state) }
 
   private set(state: SessionState, reason: string, source: SessionStatus['source']): SessionStatus | null {
     this.echo = false
