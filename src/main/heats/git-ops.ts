@@ -135,12 +135,12 @@ function hooksSandbox(): string {
   return dir
 }
 
-function queryConfigRegexp(pattern: string, cwd: string, env: NodeJS.ProcessEnv, sandbox: string): Promise<string> {
+function queryConfigRegexp(pattern: string, cwd: string, env: NodeJS.ProcessEnv, sandbox: string, timeoutMs = GIT_TIMEOUT_MS): Promise<string> {
   return new Promise((done, fail) => {
     execFile(
       'git',
       [...GIT_SETTINGS, '-c', `core.hooksPath=${sandbox}`, 'config', '-z', '--get-regexp', pattern],
-      { cwd, env, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_BUFFER },
+      { cwd, env, timeout: timeoutMs, maxBuffer: MAX_BUFFER },
       (err, stdout, stderr) => {
         const outText = String(stdout ?? '')
         const errText = String(stderr ?? '')
@@ -194,12 +194,12 @@ function queryConfigRegexp(pattern: string, cwd: string, env: NodeJS.ProcessEnv,
  * The `-c` flags that keep a git command from running any user-configured hook, filter driver,
  * file-system monitor, background maintenance or signing helper.
  */
-export async function sandboxGitArgs(cwd: string, env?: NodeJS.ProcessEnv, skipConfigLookup = false): Promise<string[]> {
+export async function sandboxGitArgs(cwd: string, env?: NodeJS.ProcessEnv, skipConfigLookup = false, timeoutMs = GIT_TIMEOUT_MS): Promise<string[]> {
   const sandbox = hooksSandbox()
   const base = [...GIT_SETTINGS, '-c', `core.hooksPath=${sandbox}`]
   if (skipConfigLookup) return base
   const runEnv = { ...withoutRepoRouting({ ...process.env }), ...(env ?? {}), ...SANDBOX_ENV_OVERRIDES }
-  const configOut = await queryConfigRegexp(SANDBOX_CONFIG_PATTERN, cwd, runEnv, sandbox)
+  const configOut = await queryConfigRegexp(SANDBOX_CONFIG_PATTERN, cwd, runEnv, sandbox, timeoutMs)
   const drivers = new Set<string>()
   const hooks = new Set<string>()
   for (const { key } of parseConfigRecords(configOut)) {
