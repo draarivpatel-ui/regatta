@@ -54,6 +54,11 @@ const WORD_STANDS_MS = 500
  * same after this, there is nothing to do. The others say nothing about some of their work, or say it late.
  */
 const SAME_WORD_MS: Partial<Record<AgentKind, number>> = { codex: 3000 }
+/**
+ * Qwen Code says that it is done while a helper agent of it goes on in the background. Under its box stands a row for each then:
+ * "○ Helper task (Shell …) ▶ 8s · 60 tokens" (packages/cli/src/ui/components/background-view/LiveAgentPanel.tsx of 0.35.1).
+ */
+const HELPER_RUNS: Partial<Record<AgentKind, RegExp>> = { qwen: /^\s*○.* ▶ \d/mu }
 /** Claude Code says so in its last rows. It was silent for at most 0.7 s at work (2.1.358). */
 const CLAUDE_WORKS = /\besc to interrupt\b/
 /** A spinner at the start of a row, whatever stands behind it: Qwen Code has its tips there, and they push "esc to cancel" apart. */
@@ -98,6 +103,8 @@ export class StatusTracker {
   private wordAt = -Infinity
   /** It said so before the last Enter and nothing since. */
   private wordIsOld = false
+  /** The screen, as last read, shows a helper agent at work that the word leaves out. */
+  private helperRuns = false
   /** It has said once that it works. */
   private hasWorked = false
   /** When the agent last sent anything at all, also what nobody sees. */
@@ -210,6 +217,7 @@ export class StatusTracker {
     this.bare = looksLikeShellPrompt(this.agent, lastLine) || looksLikeAgentPrompt(this.agent, lastLine)
     this.boxOpen = false
     this.restful = false
+    this.helperRuns = HELPER_RUNS[this.agent]?.test(screen) ?? false
     if (!this.screenGuesses) {
       // A program Regatta does not know may use the same words and prompts for something else entirely.
       // Output activity, the bell, time and the process exit are all its status may use.
@@ -295,9 +303,9 @@ export class StatusTracker {
     if (word === 'works') this.hasWorked = true
   }
 
-  /** It has said since the last Enter that it rests. */
+  /** It has said since the last Enter that it rests, and no helper agent goes on. */
   private rests(): boolean {
-    return this.word === 'rests' && !this.wordIsOld
+    return this.word === 'rests' && !this.wordIsOld && !this.helperRuns
   }
 
   /**
@@ -306,6 +314,7 @@ export class StatusTracker {
    */
   private goesByWord(t: number): SessionStatus | null {
     if (!this.restful || this.echo || (this.word !== 'rests' && this.word !== 'asks')) return null
+    if (this.word === 'rests' && this.helperRuns) return null
     // No work was seen since the last Enter, so that may still be to come.
     if (t - this.wordAt < (this.wordIsOld ? (SAME_WORD_MS[this.agent] ?? Infinity) : this.awaitsWork ? TURN_OVER_MS : WORD_STANDS_MS)) return null
     const s = this.status.state

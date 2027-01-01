@@ -47,3 +47,66 @@ export const CODEX = {
       '\x1b]0;T:write a.txt hi | project\x07\x1b]7501;state=idle:app=codex\x1b\\\x1b[?2026h\x1b[?25l\x1b[17;67H\x1b[0m\x1b[K\x1b[23;2H\x1b[0m\x1b[K\x1b[17;1H\x1b[38;2;142;143;145;49m■ Conversation interrupted - use /feedback if something went wrong\x1b[23;1H\x1b[39;49m \x1b[39m\x1b[49m\x1b[0m\x1b[26;3H\x1b[?25h\x1b[?2026l'
   },
 } satisfies Record<string, Recorded>
+
+/** The end of a turn, with the folder's name changed and the rows above left out. */
+export interface Turn {
+  /** At work, and 0.4 s after the end. */
+  works: string
+  over: string
+  /** The recorded bytes in which it said that it works, that it asks and that it rests. */
+  says: { works: string; asks: string; rests: string }
+}
+
+/** Qwen Code 0.35.1 has ended its turn and said so, and its helper agent goes on. */
+export const QWEN_HELPER = `  > T:bg helper h.txt 9
+  ✓ Agent Helper task
+  ◆︎ Started a helper, it goes on in the background.
+
+  ${'─'.repeat(96)}
+  *   Type your message or @path/to/file
+  ${'─'.repeat(60)} YOLO mode (shift + tab to cycle) ──
+  ➜ project · git:(main) · test-model · 200.0k Context 0.6% used
+   · 1 local agent
+
+    main
+    ○︎ Helper task (Shell perl -e 'select(undef,undef,undef,9)'; echo helper > h.… ▶ 3s · 60 tokens`
+
+export const TURNS = {
+  /** Qwen Code 0.35.1, stopped with Escape. Afterwards it suggests a next prompt in its box. */
+  qwen: {
+    works: `  > T:write a.txt hi
+
+  ◆︎ I will write it.
+
+  ✓ WriteFile Writing to a.txt
+    1 hi
+
+  ⠴ (1s · ↑ 30 tokens · esc to cancel)
+
+  ${'─'.repeat(96)}
+  >   Type your message or @path/to/file
+  ${'─'.repeat(52)} auto-accept edits (shift + tab to cycle) ──
+  ➜ project · git:(main) · test-model · 200.0k Context 0.6% used
+  Enter to steer · Ctrl+Q to queue`,
+    over: `  > T:write a.txt hi
+
+  ◆︎ I will write it.
+
+  ✓ WriteFile Writing to a.txt
+    1 hi
+
+  ◆︎ Wrote a.txt.
+
+  ●︎ Request cancelled.
+
+  ${'─'.repeat(96)}
+  > Short title
+  ${'─'.repeat(52)} auto-accept edits (shift + tab to cycle) ──
+  ➜ project · git:(main) · test-model · 200.0k Context 0.6% used`,
+    says: {
+      works: '\x1b]7501;state=working:app=qwen-code\x1b\\\x1b]0;◐︎ Qwen - project\x07',
+      asks: '\x1b]7501;state=blocked:kind=permission:app=qwen-code:msg=UGVybWlzc2lvbiBuZWVkZWQ6IFNoZWxs\x1b\\\x1b]0;✳︎ Qwen - project\x07',
+      rests: '\x1b]7501;state=idle:app=qwen-code\x1b\\\x1b]0;Qwen - project\x07'
+    }
+  }
+} satisfies Record<string, Turn>

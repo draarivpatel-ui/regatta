@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentKind, DetectedAgent } from '../shared/types'
-import { CODEX, type Recorded } from './status/word.screens'
+import { CODEX, QWEN_HELPER, TURNS, type Recorded, type Turn } from './status/word.screens'
 
 let print: (data: string) => void = () => {}
 
@@ -66,7 +66,7 @@ async function pane(kind: AgentKind) {
       await wait(20)
     },
     /** It works on a prompt and draws its sign of work all the time, as the real ones do. */
-    async works(r: Recorded, word: string, ms = 3000) {
+    async works(r: Pick<Recorded, 'screen'> & Partial<Recorded>, word: string, ms = 3000) {
       await p.types('fix the tests\r')
       await p.shows(r)
       await p.sends(word)
@@ -194,4 +194,106 @@ describe('Codex says it in its output', () => {
     }
     expect(p.seen).not.toContain('idle')
   })
+})
+
+describe.each(Object.entries(TURNS) as [AgentKind, Turn][])('%s says it in its output', (kind, { works, over, says }) => {
+  const draws = async (p: Awaited<ReturnType<typeof pane>>, screen: string, ms: number) => {
+    for (let t = 0; t < ms; t += 400) {
+      await p.wait(250)
+      await p.shows({ screen })
+    }
+  }
+
+  it('is ready soon after the end of its turn, so what the person changes then is in no step', async () => {
+    const p = await pane(kind)
+    await p.works({ screen: works }, says.works)
+    await p.sends(says.rests)
+    await p.shows({ screen: over })
+    await p.wait(400)
+    expect(p.state()).toBe('idle')
+    expect(p.stepOpen()).toBe(false)
+    p.seen.length = 0
+    await p.types('\x1b')
+    await p.shows({ screen: `${over} ` })
+    expect(p.seen).toEqual([])
+    expect(p.stepOpen()).toBe(false)
+  })
+
+  it('goes on when it rests only for a moment between two prompts', async () => {
+    const p = await pane(kind)
+    await p.works({ screen: works }, says.works)
+    p.seen.length = 0
+    await p.sends(says.rests)
+    await p.shows({ screen: over })
+    await p.sends(says.works)
+    await p.shows({ screen: works })
+    await draws(p, works, 2000)
+    expect(p.seen).not.toContain('idle')
+    expect(p.stepOpen()).toBe(true)
+  })
+
+  it('is at work while its sign of work stands there, whatever a printed log says', async () => {
+    const p = await pane(kind)
+    await p.works({ screen: works }, says.works)
+    for (const printed of Object.values(says)) {
+      await p.sends(printed)
+      await draws(p, works, 2000)
+      expect(p.state()).toBe('working')
+      expect(p.stepOpen()).toBe(true)
+    }
+  })
+
+  it('stays ready when a log is printed while it rests', async () => {
+    const p = await pane(kind)
+    await p.works({ screen: works }, says.works)
+    await p.sends(says.rests)
+    await p.shows({ screen: over })
+    await p.wait(1000)
+    for (const printed of Object.values(says)) {
+      await p.sends(printed)
+      await p.wait(3000)
+      expect(p.state()).toBe('idle')
+    }
+  })
+
+  it('is not ready at the start while a question that nobody here knows may stand there', async () => {
+    const p = await pane(kind)
+    await p.sends(says.rests)
+    for (let t = 0; t < 12_000; t += 4000) {
+      await p.shows({ screen: '  Sign in with your browser to go on' })
+      await p.wait(4000)
+    }
+    expect(p.seen).not.toContain('idle')
+  })
+
+  it('waits for an answer to a question that only it knows', async () => {
+    const p = await pane(kind)
+    await p.works({ screen: works }, says.works)
+    await p.sends(says.asks)
+    await p.shows({ screen: '  A question of a later version\n\n  (o) One way\n  ( ) Another way' })
+    await p.wait(600)
+    expect(p.state()).toBe('waiting')
+    await draws(p, '  A question of a later version\n\n  ( ) One way\n  (o) Another way', 2000)
+    expect(p.state()).toBe('waiting')
+  })
+})
+
+it('takes Qwen Code for working while its helper agent goes on, so what that writes is in the step', async () => {
+  const { works, over, says } = TURNS.qwen
+  const p = await pane('qwen')
+  await p.works({ screen: works }, says.works)
+  p.seen.length = 0
+  await p.sends(says.rests)
+  for (let s = 1; s < 12; s++) {
+    await p.shows({ screen: QWEN_HELPER.replace('▶ 3s', `▶ ${s}s`) })
+    await p.wait(850)
+  }
+  expect(p.seen).not.toContain('idle')
+  expect(p.stepOpen()).toBe(true)
+  await p.sends(says.works)
+  await p.sends(says.rests)
+  await p.shows({ screen: over })
+  await p.wait(1000)
+  expect(p.state()).toBe('idle')
+  expect(p.stepOpen()).toBe(false)
 })
