@@ -133,10 +133,13 @@ it('does not infer an end from prose, a clipped spinner, a draft or a resize', (
   expect(p.after(3000)).toBe('working')
 })
 
-it('keeps the usual wait when Tab moved the focus of Gemini into a silent command', () => {
+it.each([
+  ['Tab', '\t'],
+  ['a click', '\x1b[<0;12;5M']
+])('keeps the usual wait when %s moved the focus of Gemini into a silent command', (_, input) => {
   const p = pane('gemini')
   p.draw(AGENTS.gemini!.works)
-  p.s.onInput('\t')
+  p.s.onInput(input)
   // Gemini 0.74.1 shows no loading row while the command has the focus (Composer.tsx).
   p.draw(` ⊶  Shell sleep 3; echo x > f (Shift+Tab to unfocus)\n\n${GEMINI_BOX()}`)
   expect(p.after(7000)).toBe('working')

@@ -292,8 +292,8 @@ export class StatusTracker {
     this.boxOpen = false // until the screen is read again
     if (this.turnWork && !isTerminalReport(data)) this.returnedAt = Infinity
     if (!data && this.turnWork) this.turnWork = 'sent' // a resize can hide the work row
-    // Keys can move Gemini's focus into a command that still runs. It then hides its work row, and the command may be silent.
-    if (this.agent === 'gemini' && data && !isTerminalReport(data)) this.turnWork = null
+    // A key or a click can move Gemini's focus into a command that still runs. It then hides its work row, and the command may be silent.
+    if (this.agent === 'gemini' && data && (!isTerminalReport(data) || data.includes('\x1b[<0;'))) this.turnWork = null
     if (!submit) {
       this.touchedAt = this.now()
       return null
