@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createWorktree, gitStatus, parsePorcelain, projectOf, worktreesDir } from './git'
-import { emptyTrash, listTrash } from './heats/git-ops'
+import { emptyConfirmedTrash as emptyTrash } from '../../test/confirm-trash'
+import { listTrash } from './heats/git-ops'
 
 const IDENTITY = ['-c', 'user.name=Regatta Test', '-c', 'user.email=test@regatta.local', '-c', 'commit.gpgsign=false']
 

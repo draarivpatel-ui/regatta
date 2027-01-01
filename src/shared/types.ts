@@ -414,6 +414,8 @@ export type LeftoverWorktreeState =
 
 /** A worktree Regatta made that nothing uses anymore. */
 export interface LeftoverWorktree {
+  /** The private git folder of the listed worktree. Only a matching identity may move. */
+  identity?: string
   path: string
   /** The repository it belongs to, when git can tell. */
   repo: string | null
@@ -432,8 +434,14 @@ export interface LeftoverWorktree {
   reason: string | null
 }
 
+export type TrashSelection = Pick<TrashEntry, 'entryPath' | 'confirmation'>
+
+export type WorktreeSelection = Pick<LeftoverWorktree, 'state' | 'repo' | 'identity'>
+
 /** One retired worktree inside <worktreesDir>/.regatta-trash/<entryId>/<name>. */
 export interface TrashEntry {
+  /** Which entry and worktree folders were shown, including for trash made by older versions. */
+  confirmation?: string
   entryId: string
   entryPath: string
   trashPath: string

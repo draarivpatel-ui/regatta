@@ -54,7 +54,13 @@ describe('headlessArgs', () => {
 
     it('returns correct args with allowCommands', () => {
       const args = headlessArgs('codex', 'fix the bug', cwd, true)
-      expect(args).toEqual(['exec', '--json', '-s', 'workspace-write', '--approve-for-me', 'fix the bug'])
+      expect(args).toEqual([
+        'exec', '--json',
+        '-c', 'approvals_reviewer="auto_review"',
+        '-c', 'approval_policy="on-request"',
+        '-c', 'sandbox_mode="workspace-write"',
+        'fix the bug'
+      ])
     })
   })
 
@@ -73,12 +79,12 @@ describe('headlessArgs', () => {
   describe('opencode', () => {
     it('returns correct args without allowCommands', () => {
       const args = headlessArgs('opencode', 'fix the bug', cwd, false)
-      expect(args).toEqual(['run', '--dir', cwd, 'fix the bug'])
+      expect(args).toEqual(['run', 'fix the bug'])
     })
 
     it('returns correct args with allowCommands', () => {
       const args = headlessArgs('opencode', 'fix the bug', cwd, true)
-      expect(args).toEqual(['run', '--dir', cwd, '--auto', 'fix the bug'])
+      expect(args).toEqual(['run', '--auto', 'fix the bug'])
     })
   })
 

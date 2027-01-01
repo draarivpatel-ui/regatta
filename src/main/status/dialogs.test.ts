@@ -76,6 +76,17 @@ const CODEX_FORM_UNANSWERED = `  Submit with unanswered questions?
 
   Press enter to confirm or esc to go back`
 
+const CODEX_MODEL_MENU = `  Codex just got an upgrade. Introducing gpt-next-codex.
+
+  gpt-next-codex is recommended for better performance and reliability.
+
+  You can continue using gpt-current-codex if you prefer.
+
+› 1. Try new model
+  2. Use existing model
+
+  enter/esc confirm · ⌃c quit`
+
 const GEMINI_EDIT = `╭──────────────────────────────────────────────────────────────────────────────╮
 │  No changes detected.                                                        │
 ╰──────────────────────────────────────────────────────────────────────────────╯
@@ -127,6 +138,56 @@ const QWEN_LINE = `${QWEN_EDIT}
 const QWEN_LINE_CUT = '  1. Yes, allow once\n  ⠏ Waiting for user confirma…'
 
 // A screen that OpenCode 2.6.7 captured of itself (packages/cli-rs/parity/fixtures/E.13b/child-permission/prompted.json).
+// Grok 2.0.31, as it stood in a pane of 100 and of 44 columns.
+const GROK_EDIT = `    ◆ Create a.txt +1
+      1  hi
+  ◆ Running Write \`/src/app/a.txt\` 7.6s                                             8.0s ⇣1.26k [stop]
+ ┃
+ ┃  ›  Allow Edit to /src/app/a.txt?
+ ┃
+ ┃  2 (○) Yes, allow edits in app/ and memory for this session
+ ┃  3 (●) Yes
+ ┃  4 (○) No, reject (type to add feedback)
+ ┃    (○) Yes, and don't ask again for anything (always-approve mode)
+ ┃
+ 2/4:select  │  Tab:next option  │  Ctrl+c:cancel  │  Esc:scrollback                    [unified]`
+
+const GROK_EDIT_NARROW = `  ◆ Running Write \`…   3.0s ⇣1.26k [stop]
+ ┃
+ ┃  ›  Allow Edit to /src/…/a.txt?
+ ┃
+ ┃  2 (○) Yes, allow edits in app/ and
+ ┃        memory for this session
+ ┃  3 (●) Yes
+ ┃  4 (○) No, reject (type to add feedb
+ ┃    (○) Yes, and don't ask again for
+ ┃        anything (always-approve
+ ┃        mode)
+ 2/4:select  │  Tab:next option [unified]`
+
+const GROK_QUESTION = `  ◆ Waiting for answers: Which color do you like?…                             0.1s ⇣1.26k [stop]
+ ┃
+ ┃  Which color do you like?
+ ┃
+ ┃
+ ┃  1 (○) Red
+ ┃  2 (○) Blue
+ ┃  z (○) Type your answer here
+ ┃
+ ┃  ↑/↓ navigate · y copy                                                        Enter:submit
+ ┃
+ Tab:next answer  │  Esc:scrollback  │  Shift+x:dismiss                                 [unified]`
+
+const GROK_QUESTION_TYPED = GROK_QUESTION.replace('z (○) Type your answer here', 'z (●) ❯ green please').replace(
+  /Tab:next.*/,
+  'Enter:submit  │  Esc:back                                                              [unified]'
+)
+
+const GROK_INPUT = ` ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ ❯                                                                                            │
+ ╰─────────────────────────────────────────────────────────────────────────────────────── Test ─╯
+ Shift+Tab:mode  │  Ctrl+x:shortcuts                                                    [unified]`
+
 const OPENCODE_CAPTURED = `     Build · provider/model · 1.0s
 
   ┃
@@ -179,6 +240,32 @@ const OPENCODE_FORM_SINGLE = `  What is the name?
   enter submit  esc dismiss`
 
 const OPENCODE_KEYS = 'ctrl+f fullscreen  ⇆ select  enter confirm'
+
+/** The permission footer of OpenCode 2.7.0, laid out as its SessionQuestion source lays it out. */
+const opencode270PermissionRows = (width: number): string[] => {
+  const side = width > 120 ? width - 42 : null
+  const main = side ?? width
+  const keys = 'ctrl+f fullscreen  ⇆ select  enter confirm'
+  const choices = '  ┃   Allow once   Always allow   Reject'
+  const footer = main < 80
+    ? `  ┃  ${keys}`
+    : `${choices}${' '.repeat(Math.max(2, main - choices.length - keys.length))}${keys}`
+  const rows = [
+    '  ┃',
+    '  ┃  △ Permission required',
+    '  ┃',
+    '  ┃  - rg parser',
+    '  ┃',
+    '  ┃',
+    footer.slice(0, main).trimEnd(),
+    '  ┃'
+  ]
+  if (side === null) return rows
+  return rows.map((row, i) => {
+    const text = i === rows.length - 1 ? '/tmp/opencode/packages/tui:main' : ''
+    return text ? row.padEnd(side) + text : row
+  })
+}
 
 /** The permission row as OpenCode's space-between footer lays it out. */
 const opencodePermissionRow = (width: number, docked: boolean): string => {
@@ -292,9 +379,20 @@ describe('open dialogs', () => {
     expect(read('opencode', dockedOpenCode(200, folder))).toBe('waiting')
   })
 
+  it.each(['⌃c', '^c', 'ctrl+c'])('reads the first model menu of Codex with %s', (ctrl) => {
+    expect(read('codex', CODEX_MODEL_MENU.replace('⌃c', ctrl))).toBe('waiting')
+  })
+
   it.each([80, 100, 120])('reads an OpenCode permission without a sidebar at %s columns', (width) => {
     expect(read('opencode', opencodePermissionRows(width, false).join('\n'))).toBe('waiting')
   })
+
+  it.each(Array.from({ length: 121 }, (_row, i) => i + 40))(
+    'reads an OpenCode 2.7.0 permission at %s columns',
+    (width) => {
+      expect(read('opencode', opencode270PermissionRows(width).join('\n'))).toBe('waiting')
+    }
+  )
 
   it('does not take eight blanks in an OpenCode answer for the sidebar', () => {
     const screen = [
@@ -387,6 +485,11 @@ describe('open dialogs', () => {
     ['opencode', 'the reason being typed beside the line', `${OPENCODE_REASON_TYPED}\n  ┃`],
     ['opencode', 'a form beside the line', beside(OPENCODE_FORM)],
     ['opencode', 'a form with one field beside the line', beside(OPENCODE_FORM_SINGLE)],
+    ['grok', 'an edit', GROK_EDIT],
+    ['grok', 'an edit in a narrow pane', GROK_EDIT_NARROW],
+    ['grok', 'a question', GROK_QUESTION],
+    ['grok', 'a question while the keys are elsewhere', GROK_QUESTION.replace(/Tab:next.*/, 'Tab:question                   [unified]')],
+    ['grok', 'a question with an answer being typed', GROK_QUESTION_TYPED],
     ['aider', 'a new file', AIDER_CREATE],
     ['aider', 'a command', AIDER_SHELL],
     ['aider', 'a web page', AIDER_URL],
@@ -400,7 +503,7 @@ describe('open dialogs', () => {
 
   it.each(open)('%s does not wait when an answer shows: %s', (agent, _name, screen) => {
     // patterns.ts has always read these words as a question, wherever they stand.
-    if (/press enter to confirm/i.test(screen)) return
+    if (/press enter to confirm|allow edits/i.test(screen)) return
     for (const end of ['\n> ', '\nAll done.\n> ']) expect(read(agent, screen + end)).not.toBe('waiting')
   })
 })
@@ -420,12 +523,20 @@ describe('answers about dialogs', () => {
     ['qwen', '  ⠏ Waiting for user comments'],
     ['opencode', 'Allow once  Always allow  Reject are the three actions.'],
     ['opencode', 'Press enter confirm or esc dismiss in the form.'],
+    ['opencode', '  ┃  output ctrl+f fullscreen  ⇆ select  enter con'],
+    ['opencode', `  ┃  ctrl+f fullscreen  ⇆ select  enter con\n${OPENCODE_INPUT}`],
     // The input box of OpenCode stands below an answer that shows a question, with and without its last row, or half drawn.
     ['opencode', `${OPENCODE_CAPTURED}\n${OPENCODE_INPUT}`],
     ['opencode', `${OPENCODE_CAPTURED}\n  ┃`],
     ['opencode', `${OPENCODE_CAPTURED}\n  ┃\n  ┃\n  ┃`],
     ['opencode', `${OPENCODE_CAPTURED}\n${OPENCODE_INPUT}\n  /src/app:main      ctrl+p commands`],
+    // The input box of Grok stands below an answer that shows a question, and below an error, which has the same line beside it.
+    ['grok', `${GROK_QUESTION}\n${GROK_INPUT}`],
+    ['grok', ` ┃  Retry failed: the server is overloaded\n${GROK_INPUT}`],
+    ['grok', ' ┃  A quoted line of an answer that still comes in\n Shift+Tab:mode  │  Ctrl+c:cancel      [unified]'],
     ['codex', 'Use tab to add notes | enter to submit answer'],
+    ['codex', 'The menu offered Try new model, and I kept the existing one.'],
+    ['codex', `${CODEX_MODEL_MENU}\n› Ask Codex to do anything\ngpt-current-codex · /src/app`],
     ['aider', '- Create new file? (Y)es/(N)o [Yes]: '],
     ['aider', 'Aider prints "Create new file? (Y)es/(N)o [Yes]: " and reads a line.'],
     // An answer that still comes in, without an input box below it.
@@ -449,6 +560,9 @@ describe('one dialog after another', () => {
     ['opencode', OPENCODE_WIDE, OPENCODE_ALWAYS],
     ['opencode', OPENCODE_CAPTURED, OPENCODE_CAPTURED.replace('rg parser', 'rg lexer')],
     ['opencode', beside(OPENCODE_WIDE), beside(OPENCODE_FORM)],
+    ['grok', GROK_EDIT, GROK_EDIT.replaceAll('a.txt', 'b.txt')],
+    ['grok', GROK_EDIT_NARROW, GROK_EDIT_NARROW.replace('a.txt', 'b.txt')],
+    ['grok', GROK_EDIT, GROK_QUESTION],
     ['aider', AIDER_CREATE, `${AIDER_CREATE}y\nsrc/b.py\nCreate new file? (Y)es/(N)o [Yes]: `]
   ] as Array<[AgentKind, string, string]>)('%s: an answered one is over, the next one waits (%#)', (agent, first, second) => {
     const s = tracker(agent)
@@ -509,7 +623,7 @@ describe('rows of a narrow pane', () => {
 
   it('aider: puts a broken question together, with the cursor on it', async () => {
     const term = await terminal(40, AIDER_SHELL.replaceAll('\n', '\r\n'))
-    const { rows, cursorRow } = readRows(term.buffer.active, term.rows, true)
+    const { rows, cursorRow } = readRows(term.buffer.active, term.rows, true, term.cols)
     expect(rows[1]!.trimEnd()).toBe("Run shell command? (Y)es/(N)o/(S)kip all/(D)on't ask again [Yes]:")
     expect(cursorRow).toBe(1)
     expect(read('aider', rows.join('\n'))).toBe('waiting')
@@ -518,14 +632,50 @@ describe('rows of a narrow pane', () => {
   it('aider: keeps the blank at the edge', async () => {
     const line = `${'x'.repeat(39)} next word`
     const term = await terminal(40, line)
-    expect(readRows(term.buffer.active, term.rows, true).rows[0]!.trimEnd()).toBe(line)
+    expect(readRows(term.buffer.active, term.rows, true, term.cols).rows[0]!.trimEnd()).toBe(line)
+  })
+
+  it('reads only up to the width of the pane after it got narrower', () => {
+    const full = 'abcdefghij-old-cells-beyond-the-edge'
+    const line = {
+      isWrapped: false,
+      translateToString: (_trimRight: boolean, startColumn = 0, endColumn = full.length) => full.slice(startColumn, endColumn)
+    }
+    const buf = {
+      viewportY: 0,
+      baseY: 0,
+      cursorY: 0,
+      getLine: (y: number) => (y === 0 ? line : undefined)
+    }
+    expect(readRows(buf, 1, false, 10).rows).toEqual(['abcdefghij'])
+  })
+
+  it('drops old cells beyond the edge in the alternate screen after a resize', async () => {
+    const term = await terminal(
+      100,
+      '\x1b[?1049h',
+      `\x1b[1;1H${'A'.repeat(96)} tail-after-edge`,
+      `\x1b[2;1H${'宽'.repeat(48)} widetail`
+    )
+    term.resize(40, 10)
+    const { rows } = readRows(term.buffer.active, term.rows, false, term.cols)
+    expect(rows[0]!.trimEnd()).toBe('A'.repeat(40))
+    expect(rows[1]!.trimEnd()).toBe('宽'.repeat(20))
+    expect(rows[2]!.trimEnd()).toBe('etail')
+  })
+
+  it('keeps wide characters and wrapped rows inside the width of the pane', async () => {
+    const term = await terminal(41, `${'宽'.repeat(21)}end`)
+    const { rows } = readRows(term.buffer.active, term.rows, false, term.cols)
+    expect(rows[0]!.trimEnd()).toBe('宽'.repeat(20))
+    expect(rows[1]!.trimEnd()).toBe('宽end')
   })
 
   it('the others: a mark left from an earlier drawing joins nothing', async () => {
     // 26 letters break at 20 columns. Then both rows are written over, and the mark on the second one stays.
     const term = await terminal(20, 'abcdefghijklmnopqrstuvwxyz', '\x1b[1;1Hthe answer          \x1b[2;1H>     ')
     expect(term.buffer.active.getLine(1)?.isWrapped).toBe(true)
-    const { rows, cursorRow } = readRows(term.buffer.active, term.rows, false)
+    const { rows, cursorRow } = readRows(term.buffer.active, term.rows, false, term.cols)
     expect(rows.slice(0, 2).map((row) => row.trimEnd())).toEqual(['the answer', '>'])
     expect(cursorRow).toBe(1)
     expect(read('gemini', rows.join('\n'))).toBe('idle')
