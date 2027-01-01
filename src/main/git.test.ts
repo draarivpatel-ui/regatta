@@ -356,4 +356,35 @@ describe('projectOf', () => {
     expect(await projectOf(plain, open)).toBe(plain)
     expect(await projectOf(open, join(plain, 'gone'))).toBe(open)
   }, 30000)
+
+  it('keeps a submodule a project of its own, never a folder inside .git', async () => {
+    const app = makeRepo()
+    sh([...IDENTITY, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', makeRepo(), 'vendor/lib'], app)
+    const lib = join(app, 'vendor', 'lib')
+    for (const open of [makeRepo(), app, null]) expect(await projectOf(lib, open)).toBe(lib)
+  }, 30000)
+
+  it('keeps a checkout whose git folder is elsewhere a project of its own', async () => {
+    const base = temp('regatta-apart-')
+    const apart = join(base, 'apart')
+    sh(['init', '-q', '--separate-git-dir', join(base, 'store'), apart], base)
+    expect(await projectOf(apart, makeRepo())).toBe(apart)
+  }, 30000)
+
+  it('never takes a bare repository for the project of its worktrees', async () => {
+    const base = temp('regatta-bare-')
+    const bare = join(base, 'bare.git')
+    sh(['clone', '-q', '--bare', makeRepo(), bare], base)
+    for (const name of ['one', 'two']) sh(['worktree', 'add', '-q', '-b', name, join(base, name)], bare)
+    expect(await projectOf(join(base, 'one'), makeRepo())).toBe(join(base, 'one'))
+    // With one of them open the other still counts to it.
+    expect(await projectOf(join(base, 'two'), join(base, 'one'))).toBe(join(base, 'one'))
+  }, 30000)
+
+  it('still counts a worktree of a project that is not open to its main checkout', async () => {
+    const open = makeRepo()
+    const other = realpathSync(makeRepo())
+    const tree = await createWorktree(other, 'pane')
+    expect(await projectOf(tree.path, open)).toBe(other)
+  }, 30000)
 })

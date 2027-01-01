@@ -182,7 +182,8 @@ export async function projectOf(folder: string, open: string | null): Promise<st
     const first = (await tryGit(['worktree', 'list', '--porcelain', '-z'], here))?.split('\0', 1)[0]
     if (!first?.startsWith('worktree ')) return folder
     const main = realpathSync.native(first.slice('worktree '.length))
-    return main !== a[1] ? main : folder
+    // For a submodule, a git folder kept elsewhere and a bare repository it names the git folder, which is nobody's project.
+    return main !== a[1] && existsSync(join(main, '.git')) ? main : folder
   } catch {
     return folder
   }
