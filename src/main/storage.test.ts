@@ -938,10 +938,10 @@ describe('scanStorage worktree state', () => {
     mkdirSync(join(brokenLane, 'node_modules', 'broken', '.git'), { recursive: true })
 
     const linkedLane = addWorktree(repo, worktreesDir, 'proj', 'nested-linked')
-    const target = temp('regatta-storage-state-linked-clone-')
+    const target = join(linkedLane, 'node_modules', '.pnpm', 'inside@1.0.0', 'node_modules', 'inside')
+    mkdirSync(target, { recursive: true })
     sh(['init', '-b', 'main'], target)
     sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], target)
-    mkdirSync(join(linkedLane, 'node_modules'))
     symlinkSync(target, join(linkedLane, 'node_modules', 'linked'), 'dir')
 
     const covered = makeLane('nested-covered', 'covered')
@@ -974,6 +974,72 @@ describe('scanStorage worktree state', () => {
     sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], hidden)
 
     const row = rowOf(await scanStorage(deps({ worktreesDir })), 'modules-after-names')
+    expect(row.state).toBe('unknown')
+    expect(row.removable).toBe(false)
+    expect(row.reason).toContain('commits that exist nowhere else')
+  }, 30000)
+
+  it('does not keep a lane for work in a linked package outside the lane', async () => {
+    const repo = makeRepo('node_modules/\n')
+    const worktreesDir = temp('regatta-storage-state-external-link-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'external-link')
+    const outside = temp('regatta-storage-state-outside-project-')
+    sh(['init', '-b', 'main'], outside)
+    writeFileSync(join(outside, 'tracked.txt'), 'first\n')
+    sh(['add', 'tracked.txt'], outside)
+    sh([...IDENTITY, 'commit', '-m', 'outside project'], outside)
+    writeFileSync(join(outside, 'tracked.txt'), 'changed outside\n')
+    mkdirSync(join(lane, 'node_modules'))
+    symlinkSync(outside, join(lane, 'node_modules', 'linked'), 'dir')
+
+    expect(rowOf(await scanStorage(deps({ worktreesDir })), 'external-link')).toMatchObject({ state: 'merged', removable: true, ignoredFiles: [] })
+  }, 30000)
+
+  it('does not treat a link to the lane itself as a repository inside node_modules', async () => {
+    const repo = makeRepo('node_modules/\n')
+    const worktreesDir = temp('regatta-storage-state-self-link-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'self-link')
+    mkdirSync(join(lane, 'node_modules'))
+    symlinkSync('..', join(lane, 'node_modules', 'self'), 'dir')
+    writeFileSync(join(lane, 'work.txt'), 'only here\n')
+    sh(['add', 'work.txt'], lane)
+    sh([...IDENTITY, 'commit', '-m', 'lane work'], lane)
+
+    const row = rowOf(await scanStorage(deps({ worktreesDir })), 'self-link')
+    expect(row.state).toBe('unpublished')
+    expect(row.reason ?? '').not.toContain('node_modules')
+  }, 30000)
+
+  it('checks local branches when the head of a nested repository has no commit yet', async () => {
+    const repo = makeRepo('node_modules/\n')
+    const worktreesDir = temp('regatta-storage-state-unborn-modules-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'unborn-modules')
+    const hidden = join(lane, 'node_modules', 'pkg')
+    mkdirSync(hidden, { recursive: true })
+    sh(['init', '-b', 'main'], hidden)
+    sh(['checkout', '--orphan', 'side'], hidden)
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only on a branch'], hidden)
+    sh(['symbolic-ref', 'HEAD', 'refs/heads/main'], hidden)
+
+    const row = rowOf(await scanStorage(deps({ worktreesDir })), 'unborn-modules')
+    expect(row.state).toBe('unknown')
+    expect(row.removable).toBe(false)
+    expect(row.reason).toContain('commits that exist nowhere else')
+  }, 30000)
+
+  it('keeps a nested worktree of another repository when its refs have no remote copy', async () => {
+    const repo = makeRepo('node_modules/\n')
+    const worktreesDir = temp('regatta-storage-state-modules-worktree-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'modules-worktree')
+    const other = temp('regatta-storage-state-other-repository-')
+    sh(['init', '-b', 'main'], other)
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'other repository'], other)
+    mkdirSync(join(lane, 'node_modules'))
+    const hidden = join(lane, 'node_modules', 'inside-worktree')
+    sh(['worktree', 'add', '-b', 'inside', hidden, 'HEAD'], other)
+    expect(readFileSync(join(hidden, '.git'), 'utf8')).toContain('gitdir:')
+
+    const row = rowOf(await scanStorage(deps({ worktreesDir })), 'modules-worktree')
     expect(row.state).toBe('unknown')
     expect(row.removable).toBe(false)
     expect(row.reason).toContain('commits that exist nowhere else')
