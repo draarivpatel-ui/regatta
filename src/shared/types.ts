@@ -345,6 +345,8 @@ export interface ReturnedPane {
   id: string
   agent: AgentKind
   cwd: string
+  /** The project it was saved with, when that is another folder. */
+  project?: string
   /** Epoch ms, or null when it is not known. */
   lastUsed: number | null
   kind: ReturnedKind

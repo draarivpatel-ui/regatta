@@ -179,6 +179,11 @@ describe('panes that came back', () => {
     expect(spawned).toEqual([])
   })
 
+  it('say which project they were saved with', () => {
+    plant(pane(), pane({ cwd: join(dir, 'lane'), project: work }))
+    expect(app().back.state().panes.map((p) => p.project)).toEqual([undefined, work])
+  })
+
   it('start one agent with its chat at a press, also when it is pressed twice, in the same place and without a word to it', async () => {
     plant(pane({ agent: 'shell', chat: null, account: null }), pane(), pane({ agent: 'gemini', chat: null, account: null }))
     const { back, manager, press } = app()

@@ -12,6 +12,11 @@ export interface ReturnedText {
   looks: boolean
 }
 
+/** The project of every pane, those from before the restart too, to tell projects of one name apart. */
+export function openPaths(s: { sessions: Record<string, SessionInfo>; returned: Record<string, ReturnedPane> }): string[] {
+  return [...Object.values(s.sessions), ...Object.values(s.returned)].map((pane) => pane.project ?? pane.cwd)
+}
+
 /** What the Fleet says above panes from last time. An agent that has ended, for example because its chat is gone, does not run any more. */
 export function runningText(sessions: SessionInfo[]): string {
   const count = sessions.filter((s) => s.status.state !== 'done' && s.status.state !== 'failed').length

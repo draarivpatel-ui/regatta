@@ -484,8 +484,8 @@ export class PaneReturn {
   }
 
   private describe(id: string, pane: SavedPane): ReturnedPane {
-    const { agent, cwd, lastUsed } = pane
-    return { id, agent, cwd, lastUsed, kind: this.kindOf(id, pane), error: this.errors.get(id) ?? null, ...(this.signInMissing(pane) ? { signInMissing: true } : {}) }
+    const { agent, cwd, project, lastUsed } = pane
+    return { id, agent, cwd, ...(project ? { project } : {}), lastUsed, kind: this.kindOf(id, pane), error: this.errors.get(id) ?? null, ...(this.signInMissing(pane) ? { signInMissing: true } : {}) }
   }
 
   /** Whether the sign-in saved for the pane is not there any more. */

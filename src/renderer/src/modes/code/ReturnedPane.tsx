@@ -8,12 +8,12 @@ import { useAgentSearch } from '../../store/agentSearch'
 import { useSessions } from '../../store/sessions'
 import { useUi } from '../../store/ui'
 import { useNow } from '../../lib/useNow'
-import { basename } from '../../lib/format'
+import { paneFolder } from '../../lib/format'
 import { bridge } from '../../lib/bridge'
 import { AgentBadge } from '../../components/marks'
 import { Button, IconButton, cx } from '../../components/ui'
 import { NewPaneMenu } from './Toolbar'
-import { returnedText } from './returned'
+import { openPaths, returnedText } from './returned'
 
 export function ReturnedPane({ pane, focused }: { pane: ReturnedPaneInfo; focused: boolean }): React.JSX.Element {
   const section = useRef<HTMLElement>(null)
@@ -21,6 +21,7 @@ export function ReturnedPane({ pane, focused }: { pane: ReturnedPaneInfo; focuse
   const { maximizedId, toggleMaximize } = useUi()
   const [busy, setBusy] = useState(false)
   const { id, agent, cwd } = pane
+  const folder = useSessions((s) => paneFolder(pane, openPaths(s)))
   const { line, button, looks } = returnedText(pane, useNow())
 
   // The pane takes the keys away from the terminal that had them, but gives them to no button.
@@ -43,7 +44,7 @@ export function ReturnedPane({ pane, focused }: { pane: ReturnedPaneInfo; focuse
     <section
       ref={section}
       tabIndex={-1}
-      aria-label={`${agentDefinition(agent).name}, ${basename(cwd)}, from last time`}
+      aria-label={`${agentDefinition(agent).name}, ${folder}, from last time`}
       data-testid="returned-pane"
       data-session={id}
       data-kind={pane.kind}
@@ -58,7 +59,7 @@ export function ReturnedPane({ pane, focused }: { pane: ReturnedPaneInfo; focuse
         <AgentBadge kind={agent} size={18} />
         <span className="shrink-0 whitespace-nowrap font-mono text-[12.5px] font-medium text-fg">{agentDefinition(agent).short}</span>
         <span className="ml-1 min-w-0 truncate text-[11px] text-faint" title={cwd}>
-          {basename(cwd)}
+          {folder}
         </span>
         <div className="ml-auto flex shrink-0 items-center gap-0.5 opacity-70 transition-opacity group-hover:opacity-100">
           <IconButton
@@ -85,7 +86,7 @@ export function ReturnedPane({ pane, focused }: { pane: ReturnedPaneInfo; focuse
               variant="outline"
               data-testid="returned-start"
               aria-describedby={`returned-line-${id}`}
-              aria-label={`${button}, ${agentDefinition(agent).name}, ${basename(cwd)}`}
+              aria-label={`${button}, ${agentDefinition(agent).name}, ${folder}`}
               disabled={busy}
               onClick={() => void press()}
               // A key that is held down from before must not start an agent.

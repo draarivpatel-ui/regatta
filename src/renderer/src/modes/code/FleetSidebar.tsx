@@ -3,12 +3,12 @@ import type { ReturnedPane, SessionInfo, SessionState } from '@shared/types'
 import { useSessions } from '../../store/sessions'
 import { useUi } from '../../store/ui'
 import { useNow } from '../../lib/useNow'
-import { STATE_COLOR, ago, basename, paneFolder, projectLabel } from '../../lib/format'
+import { STATE_COLOR, ago, paneFolder, projectLabel } from '../../lib/format'
 import { AgentBadge, StatusDot } from '../../components/marks'
 import { IconButton, cx } from '../../components/ui'
 import { agentDefinition } from '@shared/agents'
 import { PreviewPanel } from '../../panels/PreviewPanel'
-import { runningText } from './returned'
+import { openPaths, runningText } from './returned'
 
 const GROUPS: { title: string; states: SessionState[]; empty?: string }[] = [
   { title: 'Waiting on you', states: ['waiting'] },
@@ -51,6 +51,7 @@ function FleetRow({ s, now, project, projectTitle }: { s: SessionInfo; now: numb
 function ReturnedRow({ pane }: { pane: ReturnedPane }): React.JSX.Element {
   const focus = useSessions((st) => st.focus)
   const focused = useSessions((st) => st.focusedId === pane.id)
+  const folder = useSessions((st) => paneFolder(pane, openPaths(st)))
   return (
     <button
       type="button"
@@ -62,7 +63,7 @@ function ReturnedRow({ pane }: { pane: ReturnedPane }): React.JSX.Element {
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[12.5px] font-medium text-muted">{agentDefinition(pane.agent).name}</span>
         <span className="mt-0.5 block truncate text-[11.5px]">From last time</span>
-        <span className="block truncate text-[11px]" title={pane.cwd}>{basename(pane.cwd)}</span>
+        <span className="block truncate text-[11px]" title={pane.cwd}>{folder}</span>
       </span>
     </button>
   )
