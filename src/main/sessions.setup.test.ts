@@ -693,4 +693,39 @@ describe('pane project identity', () => {
     expect(pane.project).toBe(there ? api : join(copy, 'api'))
     expect(existsSync(join(pane.cwd, 'marker')) ? readFileSync(join(pane.cwd, 'marker'), 'utf8').trim() : null).toBe(there ? 'api' : null)
   }, 20_000)
+
+
+  it('does not make a pane again when it is closed during the project identity check', async () => {
+    const folder = temp('regatta-pane-plain-')
+    const { manager } = setupManager(makeRepo())
+    const oldIdentity = JSON.stringify(['/old', '1', '2'])
+    const checked = JSON.stringify(['/new', '1', '2'])
+    let calls = 0
+    let release: (value: string) => void = () => undefined
+    const gate = new Promise<string>((resolve) => {
+      release = resolve
+    })
+    const deps = (manager as unknown as { deps: { repositoryIdentity?: (folder: string) => Promise<string | null> } }).deps
+    deps.repositoryIdentity = async () => {
+      calls += 1
+      if (calls === 1) return oldIdentity
+      if (calls === 2) return checked
+      if (calls === 3) return gate
+      return checked
+    }
+    const pane = await manager.create({ ...options, cwd: folder })
+    expect(spawned).toHaveLength(1)
+    rmSync(folder, { recursive: true, force: true })
+    mkdirSync(folder)
+
+    const restarting = manager.restart(pane.id)
+    await waitFor(() => calls === 3)
+    manager.remove(pane.id)
+    release(checked)
+
+    await expect(restarting).rejects.toThrow(`No session ${pane.id}`)
+    expect(spawned).toHaveLength(1)
+    expect(manager.get(pane.id)).toBeUndefined()
+    expect(manager.list()).toEqual([])
+  })
 })

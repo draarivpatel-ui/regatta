@@ -129,6 +129,91 @@ it('keeps one visible setup command for duplicate spellings of a project', () =>
   expect(settings.projectSetup(real)).toBe('')
 })
 
+
+it('keeps a setup command with its project when only the capitals of its name change', () => {
+  if (process.platform !== 'darwin') return
+  const before = join(dir, 'CaseApp')
+  const after = join(dir, 'caseapp')
+  mkdirSync(before)
+  const settings = new SettingsStore(dir)
+  settings.setWorkspace(before)
+  settings.setPrefs({ projectSetupCommands: { [before]: 'npm install' } })
+  renameSync(before, after)
+
+  const key = settings.workspace(home).canonicalRoot ?? ''
+  expect(settings.prefs().projectSetupCommands?.[key]).toBe('npm install')
+  expect(settings.projectSetup(before)).toBe('npm install')
+  expect(settings.projectSetup(after)).toBe('npm install')
+})
+
+it('keeps a setup command with its project when it moves and a link stays at the old place', () => {
+  const before = join(dir, 'BeforeProject')
+  const moved = join(dir, 'MovedProject')
+  mkdirSync(before)
+  const settings = new SettingsStore(dir)
+  settings.setWorkspace(before)
+  settings.setPrefs({ projectSetupCommands: { [before]: 'npm install' } })
+  renameSync(before, moved)
+  symlinkSync(moved, before, 'dir')
+
+  const key = settings.workspace(home).canonicalRoot ?? ''
+  expect(key).toBe(canonical(moved))
+  expect(settings.prefs().projectSetupCommands?.[key]).toBe('npm install')
+  expect(settings.projectSetup(before)).toBe('npm install')
+  expect(settings.projectSetup(moved)).toBe('npm install')
+})
+
+it('keeps an edit or a clear made while the project folder is away', () => {
+  const disk = join(dir, 'disk')
+  const away = `${disk}-away`
+  const target = join(disk, 'project')
+  const link = join(dir, 'current')
+  mkdirSync(target, { recursive: true })
+  symlinkSync(disk, link, 'dir')
+  const through = join(link, 'project')
+  const key = canonical(target)
+  const settings = new SettingsStore(dir)
+  settings.setWorkspace(through)
+  settings.setPrefs({ projectSetupCommands: { [through]: 'old command' } })
+  expect(settings.projectSetup(through)).toBe('old command')
+
+  renameSync(disk, away)
+  const rootKey = settings.workspace(home).canonicalRoot ?? ''
+  expect(rootKey).toBe(key)
+  expect(settings.prefs().projectSetupCommands?.[rootKey]).toBe('old command')
+  settings.setPrefs({ projectSetupCommands: { ...settings.prefs().projectSetupCommands, [rootKey]: 'new command' } })
+  expect(settings.prefs().projectSetupCommands).toEqual({ [key]: 'new command' })
+  renameSync(away, disk)
+  expect(settings.projectSetup(through)).toBe('new command')
+
+  renameSync(disk, away)
+  const clearing = { ...settings.prefs().projectSetupCommands }
+  delete clearing[rootKey]
+  settings.setPrefs({ projectSetupCommands: clearing })
+  expect(settings.prefs().projectSetupCommands).toEqual({})
+  renameSync(away, disk)
+  expect(settings.projectSetup(through)).toBe('')
+})
+
+it('follows a chain of links to a project whose disk is away at the first start', () => {
+  const disk = join(dir, 'disk')
+  const away = `${disk}-away`
+  const target = join(disk, 'project')
+  const second = join(dir, 'second')
+  const first = join(dir, 'first')
+  mkdirSync(target, { recursive: true })
+  symlinkSync(disk, second, 'dir')
+  symlinkSync(second, first, 'dir')
+  const spelling = join(first, 'project')
+  writeFileSync(join(dir, 'regatta-settings.json'), JSON.stringify({ workspaceRoot: home, recent: [], prefs: { projectSetupCommands: { [spelling]: 'setup' } } }))
+  renameSync(disk, away)
+
+  const settings = new SettingsStore(dir)
+  renameSync(away, disk)
+  expect(settings.projectSetup(spelling)).toBe('setup')
+  expect(settings.prefs().projectSetupCommands).toEqual({ [canonical(target)]: 'setup' })
+})
+
 describe('a setup command that 0.1.15 saved under a link', () => {
   let file = ''
   let a = ''
