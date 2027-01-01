@@ -496,6 +496,8 @@ async function findRepository(real: string, lists?: ScanLists): Promise<Reposito
   // Only the list combines these queries. A move still asks for the branch and the
   // operation directory separately, at the points where it needs them.
   const args = ['rev-parse', '--git-common-dir']
+  // A tag or branch named HEAD as well must not make git warn here: then no lane of this repository could be checked.
+  if (lists) args.unshift('-c', 'core.warnAmbiguousRefs=false')
   if (lists) args.push('--git-dir', 'HEAD', '--symbolic-full-name', 'HEAD')
   const common = await runGit(args, real)
   let printed = common.failed ? '' : stripGitNewline(common.stdout)
@@ -1045,7 +1047,8 @@ function finishRow({ row, identity, unsaved, ignoredFiles }: HistoryCheck, unpub
 }
 
 /** A zero count even with every lane's branch excluded proves that all their commits exist
- * elsewhere. Otherwise ask about each lane separately. A failed query never authorizes a move. */
+ * elsewhere. Otherwise ask about each lane separately, also when git fails: one damaged or renamed
+ * lane must not hold back the others. A failed query never authorizes a move. */
 async function checkHistory(groups: Map<string, HistoryCheck[]>): Promise<void> {
   const separate: HistoryCheck[] = []
   await mapLimit([...groups], CHECKS_AT_ONCE, async ([repo, group]) => {
@@ -1057,7 +1060,10 @@ async function checkHistory(groups: Map<string, HistoryCheck[]>): Promise<void> 
         for (const check of group) finishRow(check, count > 0)
       }
     } catch (err) {
-      for (const { row } of group) checkFailed(row, err)
+      // A git that hangs was killed without an exit code. Asking it again for each lane would only add up the waits.
+      const hangs = err instanceof Error && ((err as { code?: unknown }).code === null || err.message.includes('timed out or was killed'))
+      if (group.length > 1 && !hangs) separate.push(...group)
+      else for (const { row } of group) checkFailed(row, err)
     }
   })
   await mapLimit(separate, CHECKS_AT_ONCE, async (check) => {
