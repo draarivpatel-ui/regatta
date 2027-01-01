@@ -58,6 +58,10 @@ function validDraft(draft: CustomAgentDraft): { name: string; command: string; a
   return { name, command, args: [...draft.args] }
 }
 
+function diskOf(path: string): string | undefined {
+  return /^\/Volumes\/[^/]+/.exec(path)?.[0]
+}
+
 function pathParts(path: string): string[] {
   return path.split(/[\\/]/).filter(Boolean)
 }
@@ -116,14 +120,22 @@ export class SettingsStore {
     this.data = next
   }
 
-  workspace(fallbackRoot: string): WorkspaceInfo {
+  /** The open project. It looks at no other folder: a recent one can be on a disk that does not answer. */
+  openFolder(fallbackRoot: string): string {
     const last = this.data.workspaceRoot
     const before = this.opened
     if (last && before !== last && existsSync(last)) this.opened = last
     const root = (this.opened ??= fallbackRoot)
     if (before && before !== root) this.cameBack()
+    return root
+  }
+
+  workspace(fallbackRoot: string): WorkspaceInfo {
+    const root = this.openFolder(fallbackRoot)
     const key = canonical(root)
-    return { root, name: basename(root) || root, recent: this.data.recent.filter((r) => r !== root && canonical(r) !== key), canonicalRoot: key }
+    // A folder on another disk is another one, without a look at it.
+    const elsewhere = (path: string): boolean => path.startsWith('/Volumes/') && diskOf(path) !== diskOf(key)
+    return { root, name: basename(root) || root, recent: this.data.recent.filter((r) => r !== root && (elsewhere(r) || canonical(r) !== key)), canonicalRoot: key }
   }
 
   /**
@@ -132,7 +144,7 @@ export class SettingsStore {
    * so it does not run in the folder that stands in for it either.
    */
   root(fallbackRoot: string, unattended = false): string {
-    const { root } = this.workspace(fallbackRoot)
+    const root = this.openFolder(fallbackRoot)
     const last = this.data.workspaceRoot
     if (unattended && last && last !== root) throw new Error(`The project ${last} is not open: its folder was not there when Regatta started. Connect its disk or put it back, then this can run.`)
     if (!existsSync(root)) throw new Error(`The project folder ${root} is not there. Connect its disk or put it back, or open the project where it is now.`)

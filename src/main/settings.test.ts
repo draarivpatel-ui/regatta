@@ -7,6 +7,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { canonical } from './paths'
 import { SettingsStore } from './settings'
 
+/** Every folder that was looked at. A disk that does not answer holds up the whole app for each look. */
+const looks = vi.hoisted((): string[] => [])
+vi.mock('./paths', async (orig) => {
+  const actual = await orig<typeof import('./paths')>()
+  return { ...actual, canonical: (path: string) => (looks.push(path), actual.canonical(path)) }
+})
+
 let dir: string
 let home: string
 let project: string
@@ -139,6 +146,19 @@ it('treats two spellings of one folder as one recent project', () => {
   const recent = settings.workspace(home).recent
   expect(recent.filter((r) => canonical(r) === canonical(real))).toEqual([link])
   expect(recent).not.toContain(real)
+})
+
+it('does not look at recent projects to find the open one, nor at one on another disk for the list', () => {
+  const near = join(dir, 'near')
+  const away = '/Volumes/regatta-no-such-disk/project'
+  mkdirSync(near)
+  writeFileSync(join(dir, 'regatta-settings.json'), JSON.stringify({ workspaceRoot: project, recent: [project, away, near] }))
+  const settings = new SettingsStore(dir)
+  looks.length = 0
+  expect(settings.root(home)).toBe(project)
+  expect(looks).toEqual([])
+  expect(settings.workspace(home).recent).toEqual([away, near])
+  expect(looks).not.toContain(away)
 })
 
 it('remembers a chosen folder with the recent projects without changing the open one', () => {

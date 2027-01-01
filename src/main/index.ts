@@ -274,7 +274,7 @@ else if (!isFirst) {
     prefs: () => settings.prefs(),
     session: (id) => sessions?.get(id),
     sessions: () => sessions?.list() ?? [],
-    openProject: () => settings.workspace(defaultRoot).root,
+    openProject: () => settings.openFolder(defaultRoot),
     windowFocused: () => Boolean(win && !win.isDestroyed() && win.isFocused()),
     focusSession: (id) => {
       if (win && !win.isDestroyed()) {
