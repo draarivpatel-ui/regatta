@@ -10,7 +10,7 @@ import { basename, join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import type { LeftoverWorktree, StorageMeasurement, StorageReport } from '../shared/types'
 import { listTrash, provideModules, setGitOpsHooksSandbox } from './heats/git-ops'
-import { cancelStorageMeasurements, closeStorage, emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, waitForStorageMeasurements, type StorageDeps } from './storage'
+import { cancelStorageMeasurements, closeStorage, emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, waitForStorageMeasurements, type StorageDeps, type StorageScanOptions } from './storage'
 
 vi.setConfig({ hookTimeout: 120_000 })
 
@@ -122,7 +122,7 @@ function fileWithBytes(path: string, bytes: number): void {
   writeFileSync(path, 'x'.repeat(bytes))
 }
 
-async function emptyListedTrash(d: StorageDeps, options = {}) {
+async function emptyListedTrash(d: StorageDeps, options: StorageScanOptions = {}) {
   return emptyStorageTrash(d, options, await listTrash(d.worktreesDir))
 }
 
