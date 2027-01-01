@@ -134,7 +134,7 @@ describe('at its usage limit', () => {
     const { s, wait, draw } = pane('aider')
     s.onInput('T:limit\r')
     draw(`⠋ Waiting for openai/test-model\n${AIDER}`)
-    expect(s.onLimit('')).toBeNull()
+    expect(s.onLimit('')?.state).toBe('waiting')
     expect(wait(9000)).toBe('waiting')
     draw(`${AIDER}\nwrote a.ts\n${'─'.repeat(100)}\n>`)
     expect(s.get().state).toBe('idle')
