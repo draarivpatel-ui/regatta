@@ -169,12 +169,12 @@ async function stop(child: ChildProcess): Promise<void> {
 const REAL_GIT = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim()
 
 /** Puts a `git` first on the PATH that writes down every call (arguments only) and then runs the real one. */
-function logGit(): { calls: () => string[][]; stop: () => void } {
+function logGit(prelude = ''): { calls: () => string[][]; stop: () => void } {
   const bin = temp('regatta-storage-gitlog-')
   const log = join(bin, 'calls.log')
   writeFileSync(
     join(bin, 'git'),
-    `#!/bin/sh\nline=$(printf '%s\\037' "$@")\nprintf '%s\\n' "$line" >> '${log}'\nexec '${REAL_GIT}' "$@"\n`,
+    `#!/bin/sh\nline=$(printf '%s\\037' "$@")\nprintf '%s\\n' "$line" >> '${log}'\nsub=''; sub2=''; skip=0\nfor a in "$@"; do\n  if [ $skip = 1 ]; then skip=0; continue; fi\n  if [ -z "$sub" ] && [ "$a" = "-c" ]; then skip=1; continue; fi\n  if [ -z "$sub" ] && [ "$a" = "--no-optional-locks" ]; then continue; fi\n  if [ -z "$sub" ]; then sub=$a; elif [ -z "$sub2" ]; then sub2=$a; fi\ndone\n${prelude}\nexec '${REAL_GIT}' "$@"\n`,
     { mode: 0o755 }
   )
   const saved = process.env['PATH']
@@ -564,6 +564,43 @@ fi`)
   }, 30000)
 })
 
+
+describe('scanStorage scan sharing', () => {
+  it('shares one in-flight scan instead of running several at once', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-share-scan-')
+    addWorktree(repo, worktreesDir, 'proj', 'one')
+    const shim = logGit('if [ "$sub" = worktree ] && [ "$sub2" = list ]; then sleep 1; fi')
+    try {
+      const d = deps({ worktreesDir })
+      const reports = await Promise.all([scanStorage(d), scanStorage(d), scanStorage(d)])
+      expect(new Set(reports.map((report) => report.scanId)).size).toBe(1)
+      expect(shim.calls().filter(([cmd, sub]) => cmd === 'worktree' && sub === 'list')).toHaveLength(1)
+    } finally {
+      shim.stop()
+    }
+  }, 30000)
+
+  it('makes a scan that cannot use the running answer wait its turn', async () => {
+    const firstRepo = makeRepo()
+    const secondRepo = makeRepo()
+    const firstTrees = temp('regatta-storage-first-scan-')
+    const secondTrees = temp('regatta-storage-second-scan-')
+    addWorktree(firstRepo, firstTrees, 'proj', 'one')
+    addWorktree(secondRepo, secondTrees, 'proj', 'two')
+    const shim = logGit('if [ "$sub" = worktree ] && [ "$sub2" = list ]; then sleep 1; fi')
+    try {
+      const first = scanStorage(deps({ worktreesDir: firstTrees }))
+      const second = scanStorage(deps({ worktreesDir: secondTrees }))
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      expect(shim.calls().filter(([cmd, sub]) => cmd === 'worktree' && sub === 'list')).toHaveLength(1)
+      await Promise.all([first, second])
+      expect(shim.calls().filter(([cmd, sub]) => cmd === 'worktree' && sub === 'list')).toHaveLength(2)
+    } finally {
+      shim.stop()
+    }
+  }, 30000)
+})
 
 describe('scanStorage worktree state', () => {
   it('says when a lane is merged or has nothing new', async () => {
