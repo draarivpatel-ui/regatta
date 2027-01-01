@@ -334,6 +334,29 @@ describe('scanStorage items', () => {
 })
 
 describe('scanStorage leftovers', () => {
+  it('reads late locks and unlocks without repeating the shared list', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-late-lock-')
+    for (let n = 0; n < 6; n++) addWorktree(repo, worktreesDir, '', `first-${n}`)
+    const pinned = addWorktree(repo, worktreesDir, '', 'pinned')
+    const released = addWorktree(repo, worktreesDir, '', 'released')
+    sh(['worktree', 'lock', released], repo)
+    const shim = logGit(`if [ "$sub" = worktree ] && [ "$sub2" = list ]; then
+      '${REAL_GIT}' "$@" || exit 1
+      '${REAL_GIT}' worktree lock --reason busy '${pinned}' || exit 1
+      '${REAL_GIT}' worktree unlock '${released}' || exit 1
+      exit 0
+    fi`)
+    try {
+      const report = await scanStorage(deps({ worktreesDir }))
+      expect(rowOf(report, 'pinned')).toMatchObject({ removable: false, reason: expect.stringContaining('busy') })
+      expect(rowOf(report, 'released').removable).toBe(true)
+      expect(shim.calls().filter(([cmd, sub]) => cmd === 'worktree' && sub === 'list')).toHaveLength(1)
+    } finally {
+      shim.stop()
+    }
+  }, 30000)
+
   it('reads each repository list once per scan and checks a new lock again before a move', async () => {
     const repo = makeRepo()
     const other = makeRepo()

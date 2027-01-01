@@ -2079,14 +2079,20 @@ function resolveIdentityGitFolder(identity: string | null): ResolvedIdentityGit 
   }
 }
 
-function existingWorktreeLockReason(identity: string | null): string | null {
+/** An empty lock file is still a lock. Only a missing file means unlocked. */
+export function worktreeLockReason(identity: string): string | null {
   const parsed = parseWorktreeIdentity(identity)
-  if (!parsed) return null
+  if (!parsed) throw new Error('git could not identify the worktree lock')
+  const lockedFile = join(parsed.gitDir, 'locked')
+  const st = lstatSync(lockedFile, { throwIfNoEntry: false })
+  if (!st) return null
+  if (!st.isFile()) throw new Error('the worktree lock is not a regular file')
+  return stripGitNewline(readFileSync(lockedFile, 'utf8'))
+}
+
+function existingWorktreeLockReason(identity: string | null): string | null {
   try {
-    const lockedFile = join(parsed.gitDir, 'locked')
-    const st = lstatSync(lockedFile)
-    if (!st.isFile() || st.isSymbolicLink()) return null
-    return readFileSync(lockedFile, 'utf8').replace(/\r?\n$/, '')
+    return identity ? worktreeLockReason(identity) : null
   } catch {
     return null
   }

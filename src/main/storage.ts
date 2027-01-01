@@ -8,7 +8,7 @@ import { lstat, opendir, type Dirent } from 'node:fs'
 import { lstat as lstatLater, readdir, readFile, readlink, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type { EmptyTrashResult, TrashSelection, WorktreeSelection, LeftoverWorktree, LeftoverWorktreeState, LicenseNotice, StorageItem, StorageMeasurement, StorageReport } from '../shared/types'
-import { COULD_NOT_CHECK, TRASH_DIR_NAME, TRASH_LOCK_REASON, countCommitsOnlyOnBranches, emptyTrash, inUseInside, listTrash, mapLimit, operationInGitDir, operationInProgress, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity } from './heats/git-ops'
+import { COULD_NOT_CHECK, TRASH_DIR_NAME, TRASH_LOCK_REASON, countCommitsOnlyOnBranches, emptyTrash, inUseInside, listTrash, mapLimit, operationInGitDir, operationInProgress, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity, worktreeLockReason } from './heats/git-ops'
 import { withRepoLock } from './heats/repo-lock'
 import { diskLooks } from './disk-looks'
 import { withoutRepoRouting } from './env'
@@ -460,8 +460,7 @@ interface RepositoryLookup {
   problem: string | null
 }
 
-// A failed list keeps every lane of this repository. A successful list records each folder's
-// reason for keeping it, or null for an unlocked linked worktree.
+// A shared list proves membership, not lock state. Only a move uses the list's lock answer.
 type WorktreeList = Map<string, string | null> | string
 type ScanLists = Map<string, Promise<WorktreeList>>
 type LaneHead = { branch: string | null; gitDir?: string; tip: string }
@@ -478,7 +477,7 @@ async function readWorktreeList(repo: string, stopAt?: string): Promise<Worktree
     if (reasons.has(real)) continue // As before, the first matching entry wins.
     let problem = null
     if (index === 0) problem = "It is the repository's own folder, not a worktree made from it, so it was kept."
-    else if (entry.locked !== null && entry.locked !== TRASH_LOCK_REASON) {
+    else if (stopAt && entry.locked !== null && entry.locked !== TRASH_LOCK_REASON) {
       problem = `Git has it locked${entry.locked ? ` (${entry.locked})` : ''}, so it was kept. Unlock it in git first if you want it gone.`
     }
     reasons.set(real, problem)
@@ -1028,6 +1027,11 @@ async function describeLeftover(candidate: Candidate, unknownUse: boolean, defer
     if (!identity || worktreeIdentity(real) !== identity) {
       row.reason ??= 'Regatta cannot tell whether it is the worktree it made, so it was kept.'
       return row
+    }
+    // The shared list can predate this row by seconds. Ask its private folder, not that snapshot.
+    const locked = worktreeLockReason(identity)
+    if (locked !== null && locked !== TRASH_LOCK_REASON) {
+      row.reason ??= `Git has it locked${locked ? ` (${locked})` : ''}, so it was kept. Unlock it in git first if you want it gone.`
     }
     if (files instanceof Error) throw files
     if (!files) {
