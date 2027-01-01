@@ -105,6 +105,17 @@ describe('Claude Code asks', () => {
     expect(state()).toBe('waiting')
   })
 
+  it('ends an unanswered question only after it has been gone for a second', () => {
+    const { s, state, pass } = atWork()
+    s.onScreen(ASK_44)
+    pass(35)
+    s.onScreen(ASK_44.slice(0, -14))
+    pass(900)
+    expect(state()).toBe('waiting')
+    pass(100)
+    expect(state()).toBe('working')
+  })
+
   it('and the hook can be first, when the screen was not known yet', () => {
     const { s, state } = atWork()
     s.onHook('Notification', ASKED)
