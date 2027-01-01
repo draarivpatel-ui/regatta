@@ -10,7 +10,7 @@ import { canonical } from './paths'
 
 interface SetupFolder {
   folder: string
-  /** Inode and birth time of that folder, when known: another folder at the same path has another one. */
+  /** Inode and birth time of that folder, when known: they let a moved folder be followed without trusting a link. */
   id?: string
   /** 0.1.15 may write another one under the same spelling. That one is for the folder the spelling leads to then. */
   command: string
@@ -86,7 +86,12 @@ function spellingScore(folder: string, key: string): number {
 }
 
 function folderId(path: string): string | null {
-  try { const st = statSync(path, { bigint: true }); return st.isDirectory() ? `${st.ino}:${st.birthtimeNs}` : null } catch { return null }
+  try {
+    const st = statSync(path, { bigint: true })
+    return st.isDirectory() ? `${st.ino}:${st.birthtimeNs}` : null
+  } catch {
+    return null
+  }
 }
 
 /** The real folder a setup command was typed for. Links are followed even while their target is not there, with a loop limit. */
@@ -99,17 +104,24 @@ function realFolder(path: string): string | null {
     seen.add(at)
     let next: string | null = null
     try {
-      for (let part = at; part !== dirname(part) && !next; part = dirname(part)) {
-        if (lstatSync(part, { throwIfNoEntry: false })?.isSymbolicLink()) next = resolve(dirname(part), readlinkSync(part), relative(part, at))
+      for (let part = at; part !== dirname(part); part = dirname(part)) {
+        if (lstatSync(part, { throwIfNoEntry: false })?.isSymbolicLink()) {
+          next = resolve(dirname(part), readlinkSync(part), relative(part, at))
+          break
+        }
       }
-    } catch { return null }
+    } catch {
+      return null
+    }
     if (!next) return links > 0 ? canonical(at) : null
     at = next
   }
   return null
 }
 
-function whichFolder(path: string): string { return realFolder(path) ?? canonical(path) }
+function whichFolder(path: string): string {
+  return realFolder(path) ?? canonical(path)
+}
 
 /**
  * Setup commands keyed by the folder itself, not by one spelling of it. A direct path to the folder
@@ -195,15 +207,24 @@ export class SettingsStore {
     return this.data.prefs.projectSetupCommands ? { ...this.data.prefs, projectSetupCommands: this.setupCommands() } : this.data.prefs
   }
 
-  private setupFolderOf(spelling: string, command: string, changing = false): SetupFolder {
+  private setupFolderOf(spelling: string, command: string): SetupFolder {
     const real = realFolder(spelling)
     const now = real ? folderId(spelling) : null
-    const notes = Object.entries(this.data.setupFolders ?? {}).filter((entry): entry is [string, SetupFolder] => typeof entry[1] === 'object' && entry[1] !== null && typeof entry[1].folder === 'string')
-    const written = notes.find(([at, note]) => at === spelling && note.command === command)?.[1] ?? notes.find(([, note]) => note.command === command && (note.folder === real || note.folder === spelling))?.[1] ??
-      (changing ? notes.find(([, note]) => note.folder === real || note.folder === spelling)?.[1] : undefined)
+    const notes = Object.entries(this.data.setupFolders ?? {}).filter((entry): entry is [string, SetupFolder] =>
+      typeof entry[1] === 'object' && entry[1] !== null && typeof entry[1].folder === 'string'
+    )
+    // The spelling is the only tie to its note after a link is pointed at another project.
+    const bySpelling = notes.find(
+      ([at, note]) => at === spelling && note.command === command
+    )?.[1]
+    // The visible key can already be normalized away from the spelling that first made the note.
+    const byFolder = notes.find(
+      ([, note]) => note.command === command && (note.folder === real || note.folder === spelling)
+    )?.[1]
+    const written = bySpelling ?? byFolder
     if (written) {
-      if (typeof written.id === 'string') return { folder: now === written.id && real !== null ? real : written.folder, id: written.id, command }
       if (real === written.folder) return { folder: written.folder, ...(now ? { id: now } : {}), command }
+      if (typeof written.id === 'string') return { folder: now === written.id && real !== null ? real : written.folder, id: written.id, command }
       const old = folderId(written.folder)
       return { folder: written.folder, ...(old ? { id: old } : {}), command }
     }
@@ -231,11 +252,7 @@ export class SettingsStore {
 
   /** The setup command typed for this project, found by the folder itself rather than its spelling. */
   projectSetup(project: string): string {
-    const key = whichFolder(project)
-    const command = this.setupCommands()[key]
-    if (!command) return ''
-    const written = Object.values(this.data.setupFolders ?? {}).find((note) => typeof note === 'object' && note !== null && note.folder === key && note.command === command)
-    return written?.id && folderId(project) !== written.id ? '' : command
+    return this.setupCommands()[whichFolder(project)] ?? ''
   }
 
   /** Remembers a folder chosen for a pane with the recent projects, without making it the open project. */
@@ -278,7 +295,7 @@ export class SettingsStore {
       // The window names folders the way `prefs` did. One of those stays what it is, also when a link took its place.
       // This also leaves only whole notes.
       this.setupCommands()
-      const result = bySetupFolder(next.projectSetupCommands, (spelling, command) => this.setupFolderOf(spelling, command, true))
+      const result = bySetupFolder(next.projectSetupCommands, (spelling, command) => this.setupFolderOf(spelling, command))
       next.projectSetupCommands = result.commands
       setupFolders = Object.fromEntries(
         Object.entries(result.commands).flatMap(([folder, command]) => {
