@@ -581,7 +581,7 @@ async function reallyIgnoredSet(real: string, paths: string[], deadline: number)
     // Ask for non-matches too: a parent printed by ls-files may itself be visible, but a
     // missing answer must never be taken to mean that a file is safe to discard.
     const spelled = batch.map((path) => `./${path}`)
-    const check = await runGit(['check-ignore', '-z', '--no-index', '--verbose', '--non-matching', '--stdin'], real, `${spelled.join('\0')}\0`, ignoredBudgetLeft(deadline))
+    const check = await runGit(['check-ignore', '-z', '--no-index', '--verbose', '--non-matching', '--stdin'], real, `${spelled.join('\u0000')}\0`, ignoredBudgetLeft(deadline))
     if (check.failed && check.exitCode !== 1) {
       throw new Error(`git could not check an ignore rule${firstLine(check.stderr) ? ` (${firstLine(check.stderr)})` : ''}`)
     }
@@ -1126,6 +1126,7 @@ interface ScanJob {
   /** True when a plain list asked for later may take this scan's answer. */
   reusable: boolean
   closedBefore: number
+  inUseAtStart: string
   callbacks: Set<(measurement: StorageMeasurement) => void>
   promise: Promise<StorageReport>
   resolve: (report: StorageReport) => void
@@ -1141,6 +1142,18 @@ function stopSharingScans(): void {
   for (const job of [activeScanJob, ...scanQueue]) if (job) job.reusable = false
 }
 
+/** The folder answers a scan reads. A changed answer must not take a scan that began before the change. */
+function inUseSignature(deps: StorageDeps): string {
+  const read = (ask: () => string[]): string => {
+    try {
+      return `ok:${JSON.stringify([...new Set(ask())].sort())}`
+    } catch {
+      return 'err'
+    }
+  }
+  return JSON.stringify([read(deps.inUse), read(deps.inUseOriginal)])
+}
+
 /** The whole app gets one structural scan at a time. A matching list request made during one takes that answer. */
 function enqueueScanReport(
   deps: StorageDeps,
@@ -1151,8 +1164,12 @@ function enqueueScanReport(
   closedBefore = timesClosed
 ): Promise<StorageReport> {
   const background = options.background === true
+  const inUseNow = inUseSignature(deps)
   if (reusable) {
-    const existing = [activeScanJob, ...scanQueue].find((job) => job?.reusable && job.deps === deps && job.background === background)
+    const existing = [activeScanJob, ...scanQueue].find((job) => {
+      if (!job?.reusable || job.deps !== deps || job.background !== background) return false
+      return job !== activeScanJob || job.inUseAtStart === inUseNow
+    })
     if (existing) {
       if (options.onMeasured) existing.callbacks.add(options.onMeasured)
       existing.closedBefore = closedBefore
@@ -1171,7 +1188,7 @@ function enqueueScanReport(
   })
   const callbacks = new Set<(measurement: StorageMeasurement) => void>()
   if (options.onMeasured) callbacks.add(options.onMeasured)
-  const job: ScanJob = { deps, kept, emptyErrors, background, reusable, closedBefore, callbacks, promise, resolve: resolveJob, reject: rejectJob }
+  const job: ScanJob = { deps, kept, emptyErrors, background, reusable, closedBefore, inUseAtStart: inUseNow, callbacks, promise, resolve: resolveJob, reject: rejectJob }
   scanQueue.push(job)
   void pumpScanQueue()
   return promise
@@ -1184,6 +1201,7 @@ async function pumpScanQueue(): Promise<void> {
     while (scanQueue.length > 0) {
       const job = scanQueue.shift()!
       activeScanJob = job
+      job.inUseAtStart = inUseSignature(job.deps)
       // A newer structural scan that can measure replaces the measurement of the scan before it.
       if (job.closedBefore === timesClosed) cancelStorageMeasurements()
       try {

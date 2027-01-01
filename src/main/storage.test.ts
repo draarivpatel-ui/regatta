@@ -619,6 +619,62 @@ describe('scanStorage scan sharing', () => {
     }
   }, 30000)
 
+  it('does not share a scan across a waiting saved pane appearing or closing', async () => {
+    const { PaneList } = await import('./saved-panes')
+    const { originalPaneFoldersInUse, storageInUse } = await import('./storage-in-use')
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-returned-scan-wt-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'saved')
+    const dataDir = temp('regatta-storage-returned-scan-data-')
+    const list = new PaneList({ dir: dataDir, codexHome: () => dataDir })
+    const d = deps({ dataDir, worktreesDir })
+    d.inUse = () => storageInUse({ openPanes: [], savedPaneFolders: [], waitingPanes: list.list(), engines: [] })
+    d.inUseOriginal = () => originalPaneFoldersInUse({ savedPaneFolders: [], waitingPanes: list.list() })
+    const gateDir = temp('regatta-storage-returned-scan-gate-')
+    const goFirst = join(gateDir, 'first-go')
+    const waitingFirst = join(gateDir, 'first-waiting')
+    const phaseTwo = join(gateDir, 'second-phase')
+    const goSecond = join(gateDir, 'second-go')
+    const waitingSecond = join(gateDir, 'second-waiting')
+    const shim = logGit(`if [ "$sub" = worktree ] && [ "$sub2" = list ]; then
+      if [ ! -e '${goFirst}' ]; then
+        touch '${waitingFirst}'
+        n=0; while [ ! -e '${goFirst}' ] && [ $n -lt 100 ]; do n=$((n+1)); sleep 0.05; done
+      elif [ -e '${phaseTwo}' ] && [ ! -e '${goSecond}' ]; then
+        touch '${waitingSecond}'
+        n=0; while [ ! -e '${goSecond}' ] && [ $n -lt 100 ]; do n=$((n+1)); sleep 0.05; done
+      fi
+    fi`)
+    try {
+      const before = scanStorage(d)
+      await vi.waitUntil(() => existsSync(waitingFirst), { timeout: 10_000, interval: 10 })
+      const pane = { cwd: lane, worktree: lane, agent: 'shell' as const, setupDone: true, branch: 'regatta/saved', chat: null, account: null, unsure: false, begun: false, lastUsed: 1 }
+      list.bringBack([{ id: 'returned', pane }])
+      const protectedScan = scanStorage(d)
+      writeFileSync(goFirst, 'go\n')
+      const [beforeReport, protectedReport] = await Promise.all([before, protectedScan])
+      expect(names(beforeReport)).toEqual(['saved'])
+      expect(protectedReport.scanId).not.toBe(beforeReport.scanId)
+      expect(names(protectedReport)).toEqual([])
+
+      writeFileSync(phaseTwo, 'on\n')
+      const whileWaiting = scanStorage(d)
+      await vi.waitUntil(() => existsSync(waitingSecond), { timeout: 10_000, interval: 10 })
+      expect(list.closed('returned')).toBe(true)
+      const afterClose = scanStorage(d)
+      writeFileSync(goSecond, 'go\n')
+      const [waitingReport, closedReport] = await Promise.all([whileWaiting, afterClose])
+      expect(names(waitingReport)).toEqual([])
+      expect(closedReport.scanId).not.toBe(waitingReport.scanId)
+      expect(names(closedReport)).toEqual(['saved'])
+    } finally {
+      writeFileSync(goFirst, 'go\n')
+      writeFileSync(goSecond, 'go\n')
+      shim.stop()
+      list.finish()
+    }
+  }, 30000)
+
   it('measures again for a request that reopens Storage during a running scan', async () => {
     const repo = makeRepo()
     const worktreesDir = temp('regatta-storage-reopen-scan-')
@@ -2672,7 +2728,7 @@ describe('round four recovery and trash', () => {
     const moved = await removeWorktrees(d, [lane])
     const entry = moved.trash[0]!
     expect(readFileSync(join(entry.trashPath, 'draft.txt'), 'utf8')).toBe('uncommitted')
-    const good = { cwd: lane, worktree: lane, agent: 'shell', setupDone: true, branch: 'regatta/old', chat: null, account: null, unsure: false, begun: false, lastUsed: 1 }
+    const good = { cwd: lane, worktree: lane, agent: 'shell' as const, setupDone: true, branch: 'regatta/old', chat: null, account: null, unsure: false, begun: false, lastUsed: 1 }
     writeFileSync(join(dataDir, PANES_FILE), JSON.stringify({ version: 1, panes: damaged ? [good, null] : [good] }), { mode: 0o600 })
     writeFileSync(join(dataDir, 'regatta-panes-start.json'), JSON.stringify({ starts: 2, windows: 0, aside: [] }), { mode: 0o600 })
     const list = new PaneList({ dir: dataDir, codexHome: () => dataDir })
