@@ -33,6 +33,15 @@ const ANSWER_MARKS: Partial<Record<AgentKind, RegExp>> = { claude: /^\s*⏺/u, q
 const ECHO_MS = 1000
 /** Codex reports the end of a turn before it paints it. A sign of work on the screen this soon after is the old one. */
 const LAST_PAINT_MS = 500
+/** On a busy computer that paint can come later. Codex counts the seconds of each turn from 0, so the old sign does not count less. */
+const LATE_PAINT_MS = 5000
+const CODEX_SECONDS = /^• Working \((?:(\d+)h )?(?:(\d+)m )?(\d+)s • esc to interrupt\)/mu
+
+/** For how long Codex says that it works, or null. */
+function codexSeconds(screen: string): number | null {
+  const m = CODEX_SECONDS.exec(screen)
+  return m && Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3])
+}
 
 /**
  * Claude Code runs its helper agents in the background: it ends the turn, they go on, and it starts again by itself when one
@@ -50,6 +59,8 @@ export class StatusTracker {
   private lastHookAt = 0
   /** When Codex last reported the end of a turn. */
   private turnEndedAt = -Infinity
+  /** The seconds of work Codex last showed before that. */
+  private workedFor = 0
   /** When the last input without Enter came, or another size. */
   private touchedAt = -Infinity
   /** It is "working", but all it did since then was to answer keys. */
@@ -202,7 +213,10 @@ export class StatusTracker {
     const authority = this.hookAuthority(t)
     if (!authority) {
       const working = matchWorking(bottom)
+      const seconds = working && codexSeconds(bottom)
       if (working && t - this.turnEndedAt < LAST_PAINT_MS) return null
+      if (seconds && seconds >= this.workedFor && t - this.turnEndedAt < LATE_PAINT_MS) return null
+      if (seconds !== null) this.workedFor = seconds
       if (working) return this.set('working', working.label, 'output')
     }
 

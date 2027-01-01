@@ -1571,11 +1571,26 @@ describe('the end of a turn of Codex (as 0.180.0 reports and paints it)', () => 
     expect([state(), calls]).toEqual(['idle', ['start', 'end']])
   })
 
+  it('stays the end when a busy computer paints the last sign of work late, but not when the next turn counts from 0', async () => {
+    const at = (seconds: number) => BUSY.replace('2s', `${seconds}s`)
+    const { manager, calls, id, pty, state } = await atWork()
+    manager.onHook(id, 'notify', end(['write a.txt']))
+    await new Promise((r) => setTimeout(r, 600))
+    pty.data(at(3))
+    await new Promise((r) => setTimeout(r, 200))
+    pty.data(DONE)
+    await new Promise((r) => setTimeout(r, 200))
+    expect([state(), calls]).toEqual(['idle', ['start', 'end']])
+    pty.data(at(0))
+    await vi.waitUntil(() => state() === 'working')
+    expect(calls).toEqual(['start', 'end', 'start'])
+  })
+
   it('is over when Codex goes on with a prompt that waited, or with the next one', async () => {
     const { manager, calls, id, pty, state } = await atWork()
     manager.onHook(id, 'notify', end(['write a.txt']))
     await new Promise((r) => setTimeout(r, 600))
-    pty.data(BUSY)
+    pty.data(BUSY.replace('2s', '0s')) // the next turn counts from 0
     await vi.waitUntil(() => state() === 'working')
     expect(calls).toEqual(['start', 'end', 'start'])
     manager.onHook(id, 'notify', end(['write a.txt', 'the one that waited']))
