@@ -1,6 +1,6 @@
 // What an agent says itself about its state.
 //
-// Codex, Qwen Code and OpenCode report it with OSC 7501 (https://www.superlogical.com/rex/docs/build/program-status):
+// Codex, Qwen Code, OpenCode and Grok report it with OSC 7501 (https://www.superlogical.com/rex/docs/build/program-status):
 //
 //   ESC ] 7501 ; state=blocked:kind=permission:app=codex ESC \
 //
@@ -10,8 +10,8 @@
 // Gemini CLI only has the window title for it: "◇  Ready (folder)".
 //
 // Checked with Codex 0.180.0 (codex-rs/tui/src/terminal_program_status.rs), Qwen Code 0.35.1
-// (packages/cli/src/ui/hooks/use-program-status.ts), OpenCode 2.7.0 and Gemini CLI 0.74.1
-// (packages/cli/src/utils/windowTitle.ts).
+// (packages/cli/src/ui/hooks/use-program-status.ts), OpenCode 2.7.0, Gemini CLI 0.74.1
+// (packages/cli/src/utils/windowTitle.ts) and Grok 2.0.31.
 
 import type { AgentKind } from '../../shared/types'
 
@@ -19,7 +19,10 @@ import type { AgentKind } from '../../shared/types'
 export type Word = 'works' | 'asks' | 'rests' | 'silent'
 
 /** The name each agent reports under. Others are not listened to, also not when they say the same. */
-const APPS: Partial<Record<AgentKind, string>> = { codex: 'codex', qwen: 'qwen-code', opencode: 'opencode' }
+const APPS: Partial<Record<AgentKind, string>> = { codex: 'codex', qwen: 'qwen-code', opencode: 'opencode', grok: 'grok' }
+
+/** What to answer when it asks whether anybody listens (`7501;?`). Without an answer Grok says nothing. */
+export const LISTENS = '\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\'
 
 const STATES: Record<string, Word> = { working: 'works', blocked: 'asks', idle: 'rests', done: 'rests', error: 'rests', clear: 'silent' }
 

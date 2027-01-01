@@ -192,5 +192,41 @@ ${'▀'.repeat(100)}
       asks: `\x1b]0;${'✋  Action Required (project)'.padEnd(80)}\x07`,
       rests: `\x1b]0;${'◇  Ready (project)'.padEnd(80)}\x07`
     }
+  },
+  /** Grok 2.0.31, once its question was answered. Afterwards it suggests a next prompt in its box. */
+  grok: {
+    works: `
+  main /tmp/project                                                                 0k / 200k │ [Dashboard]
+
+     ❯ T:say hi                                                                          7:35 PM
+
+     The answer is h                                                                     7:35 PM
+
+   ⠦ Responding… 2.2s                                                                  9.2s [stop]
+
+  ╭${'─'.repeat(94)}╮
+  │ ❯                                                                                            │
+  ╰${'─'.repeat(87)} Test ─╯
+
+  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts                                  [unified]`,
+    over: `
+  main /tmp/project                                                               1.3k / 200k │ [Dashboard]
+
+     ❯ T:say hi                                                                          7:35 PM
+
+     The answer is hi.                                                                   7:35 PM
+
+     Worked for 9.7s
+
+  ╭${'─'.repeat(94)}╮
+  │ ❯ Short title                                                                                │
+  ╰${'─'.repeat(87)} Test ─╯
+
+  Tab/→:accept suggestion  │  Shift+Tab:mode  │  Ctrl+x:shortcuts                        [unified]`,
+    says: {
+      works: '\x1b]7501;state=working:app=grok:msg=UmVzcG9uZGluZw==\x1b\\',
+      asks: '\x1b]7501;state=blocked:kind=permission:app=grok:msg=UnVuIGEgY29tbWFuZA==\x1b\\',
+      rests: '\x1b]7501;state=done:app=grok:msg=VHVybiBjb21wbGV0ZSBpbiA5LjdzLg==\x1b\\'
+    }
   }
 } satisfies Record<string, Turn>

@@ -2,14 +2,16 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentKind, DetectedAgent } from '../shared/types'
+import { LISTENS } from './status/word'
 import { CODEX, QWEN_HELPER, TURNS, type Recorded, type Turn } from './status/word.screens'
 
 let print: (data: string) => void = () => {}
+let typed = ''
 
 vi.mock('@lydell/node-pty', () => ({
   spawn: () => ({
     pid: 4242,
-    write: () => undefined,
+    write: (data: string) => void (typed += data),
     resize: () => undefined,
     kill: () => undefined,
     onData: (listener: (data: string) => void) => void (print = listener),
@@ -20,7 +22,10 @@ vi.mock('@lydell/node-pty', () => ({
 const { SessionManager } = await import('./sessions')
 let manager: InstanceType<typeof SessionManager> | undefined
 
-beforeEach(() => void vi.useFakeTimers())
+beforeEach(() => {
+  typed = ''
+  vi.useFakeTimers()
+})
 afterEach(() => {
   manager?.disposeAll()
   vi.useRealTimers()
@@ -296,4 +301,14 @@ it('takes Qwen Code for working while its helper agent goes on, so what that wri
   await p.wait(1000)
   expect(p.state()).toBe('idle')
   expect(p.stepOpen()).toBe(false)
+})
+
+it('tells Grok once that somebody listens, and no other agent', async () => {
+  for (const [kind, answer] of [['grok', LISTENS], ['claude', ''], ['codex', ''], ['opencode', '']] as const) {
+    typed = ''
+    const p = await pane(kind)
+    await p.sends('\x1b]7501;?\x1b\\')
+    await p.sends('\x1b]7501;?\x1b\\')
+    expect(typed, kind).toBe(answer)
+  }
 })

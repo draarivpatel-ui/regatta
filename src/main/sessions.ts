@@ -16,7 +16,7 @@ import { ModulesSupply } from './heats/modules-supply'
 import { detectLimit, formatResetTime } from './relay'
 import { readRows } from './status/rows'
 import { helpersGoOn, StatusTracker } from './status/tracker'
-import { readTitle, readWord, type Word } from './status/word'
+import { LISTENS, readTitle, readWord, type Word } from './status/word'
 import { canAnswer, editsLine, enterDelay, heldGap, isTerminalReport, typedText, type HeldKey } from './typed-text'
 
 const execFile = promisify(execFileCb)
@@ -399,7 +399,16 @@ export class SessionManager {
       // It may send nothing more, and until the next look what the user changes would count as its work.
       setTimeout(() => this.sessions.get(id) === session && this.applyStatus(session, session.tracker.tick()), WORD_MS)
     }
-    session.screen.parser.registerOscHandler(7501, (body) => (says(readWord(agent.kind, body)), true))
+    // Claude Code asks as well, but its hooks say more. The others do not wait for an answer. A later "?" can come from a file.
+    let asked = agent.kind !== 'grok'
+    session.screen.parser.registerOscHandler(7501, (body) => {
+      if (body === '?' && !asked) {
+        asked = true
+        session.pty?.write(LISTENS)
+      }
+      says(readWord(agent.kind, body))
+      return true
+    })
     session.screen.parser.registerOscHandler(0, (title) => (says(readTitle(agent.kind, title)), false))
     if (session.preparation && !session.preparation.done) {
       this.sessions.set(id, session)
