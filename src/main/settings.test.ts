@@ -180,9 +180,7 @@ it('treats two spellings of one folder as different recent projects by their tex
   settings.setWorkspace(project)
 
   const recent = settings.workspace(home).recent
-  expect(recent).toContain(real)
-  expect(recent).toContain(link)
-  expect(recent[0]).toBe(project)
+  expect(recent).toEqual([link, other, real])
 })
 
 it('does not look at recent projects to find the open one', () => {
