@@ -396,6 +396,11 @@ function firstLine(text: string): string {
   )
 }
 
+function gitCheckError(message: string, stderr: string): Error {
+  const detail = firstLine(stderr)
+  return new Error(detail ? `${message} (${detail})` : message)
+}
+
 interface ListedWorktree {
   path: string
   /** The words after `locked` in git's list (empty when git gave none), or null when it is not locked. */
@@ -509,13 +514,13 @@ async function findRepository(real: string, lists?: ScanLists, queueOnly = false
     const ref = fields.pop()
     const tip = fields.pop()
     if (!tip || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(tip) ||
-        !ref || (ref !== 'HEAD' && !ref.startsWith('refs/heads/')) || common.stderr.trim()) {
-      throw new Error('git could not identify the worktree')
+        !ref || (ref !== 'HEAD' && !/^refs\/heads\/[^\x00-\x20\x7f]+$/.test(ref))) {
+      throw gitCheckError('git could not identify the worktree', common.stderr)
     }
     head = { branch: ref === 'HEAD' ? null : ref.slice('refs/heads/'.length), tip }
     if (fields.length > 2) return { ...await findRepository(real), head }
     const [root, dir] = fields
-    if (!root || !dir) throw new Error('git could not identify the worktree directories')
+    if (!root || !dir) throw gitCheckError('git could not identify the worktree directories', common.stderr)
     printed = root
     head.gitDir = isAbsolute(dir) ? dir : resolve(real, dir)
   }
@@ -536,7 +541,7 @@ async function branchOf(real: string): Promise<string | null> {
   const out = await runGit(['symbolic-ref', '-q', 'HEAD'], real)
   if (out.exitCode === 1 && !out.stdout && !out.stderr) return null
   const branch = stripGitNewline(out.stdout).match(/^refs\/heads\/([^\x00-\x20\x7f]+)$/)?.[1]
-  if (out.failed || out.stderr || !branch) throw new Error('Regatta could not check which branch is in use')
+  if (out.failed || !branch) throw gitCheckError('Regatta could not check which branch is in use', out.stderr)
   return branch
 }
 
@@ -691,7 +696,7 @@ async function unwatchedFileChanged(real: string, unwatched: IndexNotes['unwatch
         if (!skip) return true
         if (sparse === undefined) {
           const config = await runGit(['config', '--bool', '--get', 'core.sparseCheckout'], real)
-          if (config.failed && (config.exitCode !== 1 || config.stdout || config.stderr)) throw new Error('git could not check sparse checkout')
+          if (config.failed && (config.exitCode !== 1 || config.stdout || config.stderr)) throw gitCheckError('git could not check sparse checkout', config.stderr)
           sparse = !config.failed && config.stdout.trim() === 'true'
         }
         if (!sparse) return true
@@ -703,7 +708,7 @@ async function unwatchedFileChanged(real: string, unwatched: IndexNotes['unwatch
         if (!st.isSymbolicLink()) return true
         // The index stores the link text. Never hash the file it points to.
         const hash = await runGit(['hash-object', '--stdin'], real, await readlink(file, { encoding: 'buffer' }))
-        if (hash.failed) throw new Error('git could not check an unwatched link')
+        if (hash.failed) throw gitCheckError('git could not check an unwatched link', hash.stderr)
         if (hash.stdout.trim() !== oid) return true
       } else {
         if (!st.isFile() || mode !== (st.mode & 0o100 ? '100755' : '100644')) return true
@@ -841,7 +846,7 @@ async function worktreeFiles(real: string, checkOperation: boolean): Promise<Fil
 async function currentTip(real: string): Promise<string> {
   const tipOut = await runGit(['rev-parse', '--verify', '--quiet', 'HEAD'], real)
   const tip = tipOut.failed ? '' : stripGitNewline(tipOut.stdout)
-  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(tip)) throw new Error('git could not tell which commit it is on')
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(tip)) throw gitCheckError('git could not tell which commit it is on', tipOut.stderr)
   return tip
 }
 
@@ -1182,10 +1187,15 @@ function enqueueScanReport(
   const inUseNow = inUseSignature(deps)
   if (reusable) {
     const existing = [activeScanJob, ...scanQueue].find((job) => {
-      if (!job?.reusable || job.closedBefore !== closedBefore || job.deps !== deps || job.background !== background) return false
-      return job !== activeScanJob || job.inUseAtStart === inUseNow
+      if (!job?.reusable || job.deps !== deps || job.background !== background) return false
+      return job !== activeScanJob || (job.closedBefore === closedBefore && job.inUseAtStart === inUseNow)
     })
     if (existing) {
+      // A queued scan has read nothing yet. Only the new view should receive its sizes.
+      if (existing.closedBefore !== closedBefore) {
+        existing.callbacks.clear()
+        existing.closedBefore = closedBefore
+      }
       if (options.onMeasured) existing.callbacks.add(options.onMeasured)
       return existing.promise
     }

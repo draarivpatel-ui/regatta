@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import type { LeftoverWorktree, StorageMeasurement, StorageReport } from '../shared/types'
-import { listTrash, provideModules, setGitOpsHooksSandbox } from './heats/git-ops'
+import { listTrash, provideModules, setGitOpsHooksSandbox, trashOwnedWorktree, worktreeIdentity } from './heats/git-ops'
 import { withRepoLock } from './heats/repo-lock'
 import { cancelStorageMeasurements, closeStorage, emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, waitForStorageMeasurements, type StorageDeps, type StorageScanOptions } from './storage'
 
@@ -727,6 +727,36 @@ describe('scanStorage scan sharing', () => {
     }
   }, 30000)
 
+
+  it('runs only two scans for five opens while the first scan is blocked', async () => {
+    const worktreesDir = temp('regatta-storage-queued-opens-')
+    const lane = addWorktree(makeRepo(), worktreesDir, 'proj', 'one')
+    const d = deps({ worktreesDir })
+    const gate = join(temp('regatta-storage-opens-gate-'), 'go')
+    const shim = logGit(gitWaitsBySignal('[ "$sub" = rev-list ]', gate))
+    const events: StorageMeasurement[][] = [[], [], [], [], []]
+    const open = (index: number) => scanStorage(d, { background: true, onMeasured: (event) => events[index]!.push(event) })
+    try {
+      const scans = [open(0)]
+      await vi.waitUntil(() => existsSync(`${gate}.once`), { timeout: 10_000, interval: 10 })
+      for (let i = 1; i < events.length; i++) {
+        closeStorage()
+        if (i === 4) sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], lane)
+        scans.push(open(i))
+      }
+      writeFileSync(gate, 'go\n')
+      const reports = await Promise.all(scans)
+      await waitForStorageMeasurements()
+      expect(shim.calls().filter(([cmd, sub]) => cmd === 'worktree' && sub === 'list')).toHaveLength(2)
+      expect(reports[0]!.scanId).not.toBe(reports[4]!.scanId)
+      expect(rowOf(reports[4]!, 'one').state).toBe('unpublished')
+      expect(events.slice(0, 4).flat()).toEqual([])
+      expectEverySize(reports[4]!, events[4]!)
+    } finally {
+      writeFileSync(gate, 'go\n')
+      shim.stop()
+    }
+  }, 30000)
 
   it('lists the lanes as they are when a move starts during an older scan', async () => {
     const repo = makeRepo()
@@ -1794,6 +1824,91 @@ describe('removeWorktrees', () => {
     writeFileSync(join(dirty, 'loose.txt'), 'scratch\n')
     return { repo, worktreesDir, clean, dirty, deps: deps({ worktreesDir }) }
   }
+
+  it('empties the trash when git warns about Mac ._ files next to its packs', async () => {
+    const { repo, deps: d, clean } = setup()
+    sh(['gc', '-q'], repo)
+    const packs = join(repo, '.git/objects/pack')
+    for (const name of readdirSync(packs)) writeFileSync(join(packs, `._${name}`), Buffer.alloc(4096, 1))
+    const { trash } = await removeWorktrees(d, [clean])
+    expect((await emptyStorageTrash(d, {}, trash)).outcomes[0]?.status).toBe('deleted')
+    expect(existsSync(trash[0]!.trashPath)).toBe(false)
+  }, 30000)
+
+  it.each(['damaged commit-graph', 'missing alternates folder'])('empties the trash when git warns about a %s', async (problem) => {
+    const { repo, deps: d, clean } = setup()
+    const { trash } = await removeWorktrees(d, [clean])
+    expect(trash).toHaveLength(1)
+    const info = join(repo, '.git/objects/info')
+    if (problem === 'damaged commit-graph') {
+      sh(['config', 'core.commitGraph', 'true'], repo)
+      writeFileSync(join(info, 'commit-graph'), 'invalid graph\n')
+    } else {
+      // Git 2.56 also warns on config. Give the sandbox query a match so it succeeds
+      // rather than confusing an exit 1 with diagnostics with a verified empty list.
+      sh(['config', 'filter.example.clean', ''], repo)
+      writeFileSync(join(info, 'alternates'), `${join(repo, 'missing')}\n`)
+    }
+    const { outcomes } = await emptyStorageTrash(d, {}, trash)
+    expect(outcomes[0]?.status, outcomes[0]?.reason ?? '').toBe('deleted')
+    expect(existsSync(trash[0]!.trashPath)).toBe(false)
+  }, 30000)
+
+  it('accepts a complete worktree and branch answer with a warning', async () => {
+    const { deps: d, clean } = setup()
+    const shim = wrapGit(`case "$*" in *" --symbolic-full-name HEAD"|*" symbolic-ref -q HEAD") echo warning >&2 ;; esac`)
+    try {
+      const shown = rowOf(await scanStorage(d), 'clean')
+      expect(shown).toMatchObject({ branch: 'regatta/clean', removable: true })
+      expect((await removeWorktrees(d, [clean], {}, { [clean]: shown })).moved).toEqual([clean])
+    } finally {
+      shim.stop()
+    }
+  }, 30000)
+
+  it.each(['scan', 'move'])('shows the first Git line for an incomplete %s answer', async (step) => {
+    const { deps: d, clean } = setup()
+    const command = step === 'scan' ? '--symbolic-full-name HEAD' : 'symbolic-ref -q HEAD'
+    const shim = wrapGit(`case "$*" in *" ${command}") echo partial; echo 'first detail' >&2; echo 'second detail' >&2; exit 0 ;; esac`)
+    try {
+      const report = step === 'scan' ? await scanStorage(d) : await removeWorktrees(d, [clean])
+      const row = rowOf(report, 'clean')
+      expect(row.removable).toBe(false)
+      expect(row.reason).toContain('first detail')
+      expect(row.reason).not.toContain('second detail')
+    } finally {
+      shim.stop()
+    }
+  }, 30000)
+
+  it.each(['orphan', 'deleted branch'])('parks prior commits when an engine discards a lane without a HEAD commit (%s)', async (kind) => {
+    const { repo, worktreesDir, clean } = setup()
+    const record = { root: repo, dir: worktreesDir, path: clean, identity: worktreeIdentity(clean), branch: 'regatta/clean' }
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'previous tip'], clean)
+    const previous = sh(['rev-parse', 'HEAD'], clean).trim()
+    if (kind === 'orphan') sh(['checkout', '-q', '--orphan', 'unborn'], clean)
+    else sh(['update-ref', '-d', 'refs/heads/regatta/clean'], repo)
+    const result = await trashOwnedWorktree(record)
+    expect(result.status).toBe('trashed')
+    expect(existsSync(result.trashPath!)).toBe(true)
+    expect(sh(['rev-list', result.keepRef!], repo).split('\n')).toContain(previous)
+  }, 30000)
+
+  it.each(['exit 1', 'exit 128', 'echo short; exit 0'])('keeps an engine lane if its HEAD check is inconclusive (%s)', async (failure) => {
+    const { repo, worktreesDir, clean } = setup()
+    const record = { root: repo, dir: worktreesDir, path: clean, identity: worktreeIdentity(clean) }
+    const shim = wrapGit(`case "$*" in *" rev-parse --verify -q HEAD") echo 'first detail' >&2; echo 'fatal: second detail' >&2; ${failure} ;; esac`)
+    try {
+      const result = await trashOwnedWorktree(record)
+      expect(result.status).toBe('kept')
+      expect(existsSync(clean)).toBe(true)
+      expect(result.reason).toContain('first detail')
+      expect(result.reason).not.toContain('second detail')
+    } finally {
+      shim.stop()
+    }
+    expect((await trashOwnedWorktree(record)).status).toBe('trashed')
+  }, 30000)
 
   it.each(['kill -KILL $$', 'echo error >&2; exit 1', 'echo partial; exit 1', 'exit 128', 'exit 0'])('keeps unseen commits on an inconclusive branch check (%s)', async (failure) => {
     const { deps: d, clean } = setup()

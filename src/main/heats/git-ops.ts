@@ -297,23 +297,29 @@ export async function tryGit(args: string[], cwd: string, opts?: GitOptions): Pr
   }
 }
 
-/** Only a silent exit 1 is a negative answer to a quiet ref query. */
-async function quietRef(root: string, args: string[]): Promise<string | null> {
+/** A complete answer can come with warnings. Only a silent exit 1 means no ref. */
+async function quietRef(root: string, args: string[], expected = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/): Promise<string | null> {
   try {
     const { stdout, stderr } = await gitFull(args, root)
     const answer = stripGitNewline(stdout)
-    if (!answer || stderr || /[\x00-\x20\x7f]/.test(answer)) throw new Error('git did not give a clear ref answer')
+    if (!expected.test(answer)) throw new Error(stderr.trim().split('\n')[0] || 'git did not give a clear ref answer')
     return answer
   } catch (err) {
     const failure = err as { code?: unknown; stdout?: string; stderr?: string }
     if (failure.code === 1 && failure.stdout === '' && failure.stderr === '') return null
+    const detail = failure.stderr?.trim().split('\n')[0]
+    if (detail) throw new Error(detail)
     throw err
   }
 }
 
+function quietTip(root: string, ref: string): Promise<string | null> {
+  return quietRef(root, ['-c', 'core.warnAmbiguousRefs=false', 'rev-parse', '--verify', '-q', ref])
+}
+
 async function requiredTip(root: string, ref: string): Promise<string> {
-  const tip = await quietRef(root, ['-c', 'core.warnAmbiguousRefs=false', 'rev-parse', '--verify', '-q', ref])
-  if (!tip || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(tip)) throw new Error(`git could not verify ${ref}`)
+  const tip = await quietTip(root, ref)
+  if (!tip) throw new Error(`git could not verify ${ref}`)
   return tip
 }
 
@@ -989,9 +995,8 @@ export async function deleteOwnedBranch(
   try {
     const current = await quietRef(root, ['rev-parse', '--verify', '--quiet', ref])
     if (current === null) return { deleted: false, reason: null }
-    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(current)) throw new Error('git did not identify the branch tip')
     tip = current
-    if (await quietRef(root, ['symbolic-ref', '-q', ref])) {
+    if (await quietRef(root, ['symbolic-ref', '-q', ref], /^refs\/[^\x00-\x20\x7f]+$/)) {
       return keep(`Branch ${name} was kept: it is now a symbolic ref, not the branch Regatta made.`)
     }
   } catch (err) {
@@ -1964,7 +1969,9 @@ export async function keepWorktreeHistory(
   const resolvedFromDotGit = worktreeGitDir ? resolve(worktreeGitDir) : readDotGitTarget(target)
   const gitDir = resolvedFromDotGit ?? stripGitNewline(await git(['rev-parse', '--absolute-git-dir'], target))
   await requireFileReflogs(gitDir)
-  const ids = [await requiredTip(gitDir, 'HEAD')]
+  // An unborn or deleted branch has no tip. Its earlier commits still need parking.
+  const head = await quietTip(gitDir, 'HEAD')
+  const ids = head ? [head] : []
   // Every log the worktree owns, old and new id of every entry: HEAD's, and those of its own refs (refs/worktree,
   // refs/bisect, refs/rewritten and any other), where a ref that moved from A to B may be the only one remembering A.
   for (const file of filesUnder(join(gitDir, 'logs'))) ids.push(...idsInLog(readFileSync(file, 'utf8')))
