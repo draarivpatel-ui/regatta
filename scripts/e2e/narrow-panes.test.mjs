@@ -138,6 +138,11 @@ export default async function narrowPanes() {
     })
 
     await t.step('a waiting pane with a sign-in and several projects keeps its controls inside at every width', async () => {
+      await t.app.evaluate(({ BrowserWindow }, pageUrl) => {
+        const target = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === pageUrl)
+        target?.setSize(1280, 800)
+      }, win.url())
+      await win.waitForTimeout(200)
       await invoke(win, 'session:create', { agent: 'claude', cols: 80, rows: 24, cwd: shopOne })
       await invoke(win, 'session:create', { agent: 'claude', cols: 80, rows: 24, cwd: shopTwo })
       await win.waitForFunction(() => document.querySelectorAll('[data-testid=pane]').length === 2, undefined, { timeout: 10000 })

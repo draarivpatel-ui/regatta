@@ -19,6 +19,7 @@ export default async function popoverFocus() {
     await win.locator(`${menuSelector} button`).first().focus()
     await win.keyboard.press('Escape')
     await win.waitForSelector(menuSelector, { state: 'detached', timeout: 5000 })
+    await win.waitForTimeout(100)
     const active = await win.evaluate(() => ({
       testid: document.activeElement?.getAttribute('data-testid') ?? '',
       label: document.activeElement?.getAttribute('aria-label') ?? ''
