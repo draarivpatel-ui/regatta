@@ -1,6 +1,6 @@
 // Small JSON settings file in the app's user data folder.
 
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, statSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { isCustomAgentKind } from '../shared/agents'
@@ -10,6 +10,8 @@ import { canonical } from './paths'
 
 interface SetupFolder {
   folder: string
+  /** Inode and birth time of that folder, when known: another folder at the same path has another one. */
+  id?: string
   /** 0.1.15 may write another one under the same spelling. That one is for the folder the spelling leads to then. */
   command: string
 }
@@ -83,17 +85,44 @@ function spellingScore(folder: string, key: string): number {
   return score
 }
 
-/** The real folder a setup command was typed for, or null while that folder is not there. A broken link still says which one it is. */
-function realFolder(path: string): string | null {
-  if (existsSync(path)) return canonical(path)
+/** The folder itself, whatever lies in it: another one at the same path has another one. */
+function folderId(path: string): string | null {
   try {
-    for (let at = resolve(path); at !== dirname(at); at = dirname(at)) {
-      if (lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) return canonical(resolve(dirname(at), readlinkSync(at), relative(at, resolve(path))))
-    }
+    const st = statSync(path, { bigint: true })
+    return st.isDirectory() ? `${st.ino}:${st.birthtimeNs}` : null
   } catch {
-    // It cannot be looked at, so it counts as not there.
+    return null
+  }
+}
+
+/** The real folder a setup command was typed for. Links are followed even while their target is not there, with a loop limit. */
+function realFolder(path: string): string | null {
+  let at = resolve(path)
+  const seen = new Set<string>()
+  for (let links = 0; links < 20; links++) {
+    if (existsSync(at)) return canonical(at)
+    if (seen.has(at)) return null
+    seen.add(at)
+    let next: string | null = null
+    try {
+      for (let part = at; part !== dirname(part); part = dirname(part)) {
+        if (lstatSync(part, { throwIfNoEntry: false })?.isSymbolicLink()) {
+          next = resolve(dirname(part), readlinkSync(part), relative(part, at))
+          break
+        }
+      }
+    } catch {
+      return null
+    }
+    if (!next) return links > 0 ? canonical(at) : null
+    at = next
   }
   return null
+}
+
+/** Which folder a spelling means for a setup command, also while that folder is not there. */
+function whichFolder(path: string): string {
+  return realFolder(path) ?? canonical(path)
 }
 
 /**
@@ -102,14 +131,14 @@ function realFolder(path: string): string | null {
  * what lets Settings show, replace and clear the same command main will run. `folderOf` says null for
  * a folder that is not there.
  */
-function bySetupFolder(commands: Record<string, string>, folderOf: (spelling: string, command: string) => string | null): { commands: Record<string, string>; folders: Record<string, SetupFolder> } {
+function bySetupFolder(commands: Record<string, string>, folderOf: (spelling: string, command: string) => SetupFolder | null): { commands: Record<string, string>; folders: Record<string, SetupFolder> } {
   const entries = Object.entries(commands).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
   const best = new Map<string, { command: string; score: number }>()
   const folders: Record<string, SetupFolder> = {}
   for (const [spelling, command] of entries) {
-    const folder = folderOf(spelling, command)
-    if (folder) folders[spelling] = { folder, command }
-    const key = folder ?? spelling
+    const note = folderOf(spelling, command)
+    if (note) folders[spelling] = { ...note, command }
+    const key = note?.folder ?? spelling
     const score = spellingScore(spelling, key)
     const old = best.get(key)
     if (!old || score > old.score) best.set(key, { command, score })
@@ -158,7 +187,7 @@ export class SettingsStore {
 
   workspace(fallbackRoot: string): WorkspaceInfo {
     const root = this.openFolder(fallbackRoot)
-    const key = canonical(root)
+    const key = whichFolder(root)
     // A folder on another disk is another one, without a look at it.
     const elsewhere = (path: string): boolean => path.startsWith('/Volumes/') && diskOf(path) !== diskOf(key)
     return { root, name: basename(root) || root, recent: this.data.recent.filter((r) => r !== root && (elsewhere(r) || canonical(r) !== key)), canonicalRoot: key }
@@ -181,16 +210,37 @@ export class SettingsStore {
     return this.data.prefs.projectSetupCommands ? { ...this.data.prefs, projectSetupCommands: this.setupCommands() } : this.data.prefs
   }
 
+  /** Which folder one setup spelling means, using the note it already has when there is one. */
+  private setupFolderOf(spelling: string, command: string, changing = false): SetupFolder | null {
+    const real = realFolder(spelling)
+    const now = real ? folderId(spelling) : null
+    const stored = this.data.setupFolders
+    const notes: [string, SetupFolder][] = []
+    if (typeof stored === 'object' && stored !== null) {
+      for (const [at, note] of Object.entries(stored)) {
+        if (typeof note === 'object' && note !== null && typeof note.folder === 'string') notes.push([at, note])
+      }
+    }
+    const written =
+      notes.find(([at, note]) => at === spelling && note.command === command)?.[1] ??
+      notes.find(([, note]) => note.command === command && (note.folder === real || note.folder === spelling))?.[1] ??
+      (changing ? notes.find(([, note]) => note.folder === real || note.folder === spelling)?.[1] : undefined)
+    if (written) {
+      if (typeof written.id === 'string') return { folder: now === written.id && real !== null ? real : written.folder, id: written.id, command }
+      if (real === written.folder) return { folder: written.folder, ...(now ? { id: now } : {}), command }
+      const old = folderId(written.folder)
+      return { folder: written.folder, ...(old ? { id: old } : {}), command }
+    }
+    return { folder: real ?? canonical(spelling), ...(now ? { id: now } : {}), command }
+  }
+
   /**
    * The setup commands by their real folders. A spelling is looked up once and the folder written down: a link that is
-   * pointed at another project later does not take the command there. A folder that is not there is looked for again.
+   * pointed at another project later does not take the command there. When the folder itself moves, its number says so.
    */
   private setupCommands(): Record<string, string> {
     const known = this.data.setupFolders ?? {}
-    const { commands, folders } = bySetupFolder(this.data.prefs.projectSetupCommands ?? {}, (spelling, command) => {
-      const was = known[spelling]
-      return was?.command === command && typeof was.folder === 'string' ? was.folder : realFolder(spelling)
-    })
+    const { commands, folders } = bySetupFolder(this.data.prefs.projectSetupCommands ?? {}, (spelling, command) => this.setupFolderOf(spelling, command))
     if (JSON.stringify(folders) !== JSON.stringify(known)) {
       const data = { ...this.data, setupFolders: folders }
       try {
@@ -205,7 +255,11 @@ export class SettingsStore {
 
   /** The setup command typed for this project, found by the folder itself rather than its spelling. */
   projectSetup(project: string): string {
-    return this.setupCommands()[canonical(project)] ?? ''
+    const key = whichFolder(project)
+    const command = this.setupCommands()[key]
+    if (!command) return ''
+    const written = Object.values(this.data.setupFolders ?? {}).find((note) => typeof note === 'object' && note !== null && note.folder === key && note.command === command)
+    return written?.id && folderId(project) !== written.id ? '' : command
   }
 
   /** Remembers a folder chosen for a pane with the recent projects, without making it the open project. */
@@ -248,14 +302,14 @@ export class SettingsStore {
       // The window names folders the way `prefs` did. One of those stays what it is, also when a link took its place.
       // This also leaves only whole notes.
       this.setupCommands()
-      const known = new Set(Object.values(this.data.setupFolders ?? {}).map((written) => written.folder))
-      const real = new Set<string>()
-      next.projectSetupCommands = bySetupFolder(next.projectSetupCommands, (spelling) => {
-        const folder = known.has(spelling) ? spelling : realFolder(spelling)
-        if (folder) real.add(folder)
-        return folder
-      }).commands
-      setupFolders = Object.fromEntries(Object.entries(next.projectSetupCommands).flatMap(([folder, command]) => (real.has(folder) ? [[folder, { folder, command }]] : [])))
+      const result = bySetupFolder(next.projectSetupCommands, (spelling, command) => this.setupFolderOf(spelling, command, true))
+      next.projectSetupCommands = result.commands
+      setupFolders = Object.fromEntries(
+        Object.entries(result.commands).flatMap(([folder, command]) => {
+          const note = Object.values(result.folders).find((written) => written.folder === folder && written.command === command)
+          return note ? [[folder, note]] : []
+        })
+      )
     }
     this.save({ ...this.data, ...(setupFolders ? { setupFolders } : {}), prefs: { ...this.data.prefs, ...next } })
     return this.prefs()

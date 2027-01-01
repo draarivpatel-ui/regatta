@@ -1186,8 +1186,8 @@ export class SessionManager {
     if (checked && checked !== repository && (await this.deps.repositoryIdentity?.(project)) !== checked) {
       project = await this.projectFor(s.info.cwd)
       if (preparation) preparation.root = project
-      if (this.sessions.get(id) !== s) throw new Error(`No session ${id}`)
     }
+    if (this.sessions.get(id) !== s) throw new Error(`No session ${id}`)
     const opts = { ...s.opts, cwd: s.info.cwd, title: s.info.title, isolate: false, account: s.info.account }
     const brief = s.info.notice?.brief
     this.remove(id)
