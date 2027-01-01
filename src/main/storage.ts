@@ -722,18 +722,8 @@ async function hasClonedPackage(modules: string, deadline: number): Promise<bool
   for (const name of await readdir(modules)) {
     ignoredBudgetLeft(deadline)
     const path = join(modules, name)
-    const realFolder = await isRealFolder(path)
-    if (realFolder && (await pathExists(join(path, '.git')))) return true
-    if (!realFolder) continue
-    if (name.startsWith('@') && (await hasClonedPackage(path, deadline))) return true
-    if (name !== '.pnpm') continue
-    for (const packed of await readdir(path)) {
-      ignoredBudgetLeft(deadline)
-      const packedPath = join(path, packed)
-      if (!(await isRealFolder(packedPath))) continue
-      const nested = join(packedPath, 'node_modules')
-      if ((await isRealFolder(nested)) && (await hasClonedPackage(nested, deadline))) return true
-    }
+    if (await pathExists(join(path, '.git'))) return true
+    if (name.startsWith('@') && (await isRealFolder(path)) && (await hasClonedPackage(path, deadline))) return true
   }
   return false
 }

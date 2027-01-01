@@ -938,7 +938,7 @@ describe('scanStorage worktree state', () => {
     for (const name of ['plain', 'scoped']) expect(rowOf(report, name)).toMatchObject({ state: 'ignored', ignoredFiles: ['node_modules'] })
   }, 30000)
 
-  it('keeps clones in package-manager places as ignored, while ordinary installs and outside links stay merged', async () => {
+  it('names node_modules when a package directly in it is a clone, also through a link, and not for ordinary installs', async () => {
     const repo = makeRepo('node_modules/\n')
     const worktreesDir = temp('regatta-storage-state-module-clones-')
     const lane = (name: string): string => addWorktree(repo, worktreesDir, 'proj', name)
@@ -954,6 +954,7 @@ describe('scanStorage worktree state', () => {
     cloneIn('top-clone', 'node_modules/pkg')
     cloneIn('scope-clone', 'node_modules/@me/pkg')
     cloneIn('pnpm-clone', 'node_modules/.pnpm/pkg@1.0.0/node_modules/pkg')
+    symlinkSync(join('.pnpm', 'pkg@1.0.0', 'node_modules', 'pkg'), join(worktreesDir, 'proj', 'pnpm-clone', 'node_modules', 'pkg'), 'dir')
     cloneIn('nested-clone', 'packages/a/node_modules/pkg')
 
     const plain = lane('plain-npm')
@@ -976,12 +977,12 @@ describe('scanStorage worktree state', () => {
     symlinkSync(outside, join(linked, 'node_modules', 'linked'), 'dir')
 
     const report = await scanStorage(deps({ worktreesDir }))
-    for (const name of ['top-clone', 'scope-clone', 'pnpm-clone', 'nested-clone']) {
+    for (const name of ['top-clone', 'scope-clone', 'pnpm-clone', 'nested-clone', 'linked-outside']) {
       const row = rowOf(report, name)
       expect(row.state).toBe('ignored')
       expect(row.ignoredFiles.some((path) => path.endsWith('node_modules'))).toBe(true)
     }
-    for (const name of ['plain-npm', 'plain-pnpm', 'linked-outside']) {
+    for (const name of ['plain-npm', 'plain-pnpm']) {
       expect(rowOf(report, name)).toMatchObject({ state: 'merged', removable: true, ignoredFiles: [] })
     }
   }, 30000)
