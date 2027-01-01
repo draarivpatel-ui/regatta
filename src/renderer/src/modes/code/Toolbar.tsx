@@ -136,27 +136,39 @@ function LayoutMenu({ gridSize }: { gridSize: { width: number; height: number } 
   )
 }
 
-function NewPaneMenuItems({ close }: { close: () => void }): React.JSX.Element {
+function NewPaneMenuItems({ close, preferredProject }: { close: () => void; preferredProject?: string }): React.JSX.Element {
   const agents = useSessions((s) => s.agents)
   const sessions = useSessions((s) => s.sessions)
   const createSession = useSessions((s) => s.createSession)
   const workspace = useSessions((s) => s.workspace)
   const pickWorkspace = useSessions((s) => s.pickWorkspace)
   const pickFolder = useSessions((s) => s.pickFolder)
-  const [folder, setFolder] = useState<string | null>(null)
+  const [folder, setFolder] = useState<string | null | undefined>(undefined)
   const [isolate, setIsolate] = useState(false)
   const [showRecents, setShowRecents] = useState(false)
   const installed = agents.filter((a) => a.installed && a.kind !== 'shell')
   const missing = agents.filter((a) => !a.installed)
   const shell = agents.find((a) => a.kind === 'shell')
   const projectRoot = workspace?.root ?? null
-  const target = folder ?? projectRoot
   const recents = workspace?.recent ?? []
-  const openProjects = [...new Set([...(projectRoot ? [projectRoot] : []), ...Object.values(sessions).map((session) => session.project ?? session.cwd)])]
+  const openProjects = [
+    ...new Set([
+      ...(projectRoot ? [projectRoot] : []),
+      ...(preferredProject ? [preferredProject] : []),
+      ...Object.values(sessions).map((session) => session.project ?? session.cwd)
+    ])
+  ]
   const severalProjects = openProjects.length > 1
-  const allChoices = [...new Set([...(projectRoot ? [projectRoot] : []), ...recents, ...(folder ? [folder] : [])])]
+  const target = folder === undefined ? (preferredProject ?? projectRoot) : (folder ?? projectRoot)
+  const allChoices = [...new Set([...openProjects, ...recents, ...(folder ? [folder] : [])])]
   const visibleChoices = [
-    ...new Set([...(projectRoot ? [projectRoot] : []), ...(severalProjects ? recents : []), ...(folder ? [folder] : [])])
+    ...new Set([
+      ...(projectRoot ? [projectRoot] : []),
+      ...(severalProjects && preferredProject ? [preferredProject] : []),
+      ...(severalProjects ? Object.values(sessions).map((session) => session.project ?? session.cwd) : []),
+      ...(severalProjects ? recents : []),
+      ...(folder ? [folder] : [])
+    ])
   ]
   const hiddenRecents = recents.filter((path) => path !== projectRoot && path !== folder)
   const targetName = target ? projectLabel(target, allChoices) : 'this folder'
@@ -292,7 +304,7 @@ function NewPaneMenuItems({ close }: { close: () => void }): React.JSX.Element {
   )
 }
 
-export function NewPaneMenu({ compact = false }: { compact?: boolean }): React.JSX.Element {
+export function NewPaneMenu({ compact = false, preferredProject }: { compact?: boolean; preferredProject?: string }): React.JSX.Element {
   return (
     <Popover
       align="end"
@@ -311,7 +323,7 @@ export function NewPaneMenu({ compact = false }: { compact?: boolean }): React.J
         )
       }
     >
-      {(close) => <NewPaneMenuItems close={close} />}
+      {(close) => <NewPaneMenuItems close={close} preferredProject={preferredProject} />}
     </Popover>
   )
 }

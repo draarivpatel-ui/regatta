@@ -69,7 +69,7 @@ export function ReturnedPane({ pane, focused }: { pane: ReturnedPaneInfo; focuse
           >
             {maximizedId === id ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
           </IconButton>
-          <NewPaneMenu compact />
+          <NewPaneMenu compact preferredProject={pane.project ?? pane.cwd} />
           <IconButton onClick={() => void removeSession(id)} title="Close pane" aria-label="Close pane">
             <X size={14} />
           </IconButton>

@@ -212,7 +212,7 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
           >
             {maximizedId === id ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
           </IconButton>
-          <SmallNewPane />
+          <SmallNewPane preferredProject={projectPath} />
           <IconButton onClick={() => void removeSession(id)} title="Close pane" aria-label="Close pane">
             <X size={14} />
           </IconButton>
@@ -280,6 +280,6 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
   )
 }
 
-function SmallNewPane(): React.JSX.Element {
-  return <NewPaneMenu compact />
+function SmallNewPane({ preferredProject }: { preferredProject: string }): React.JSX.Element {
+  return <NewPaneMenu compact preferredProject={preferredProject} />
 }

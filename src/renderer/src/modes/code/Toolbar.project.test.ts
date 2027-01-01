@@ -20,7 +20,7 @@ vi.mock('../../components/ui', () => ({
   MenuDivider: () => null,
   MenuItem: ({ label, onClick }: { label: ReactNode; onClick: () => void }) => {
     if (label === 'Terminal') menu.start = onClick
-    return null
+    return label
   }
 }))
 
@@ -29,4 +29,17 @@ it('starts in the displayed project even when another disk returns before the pr
   menu.workspace.root = '/returned'
   menu.start()
   expect(menu.createSession).toHaveBeenCalledWith('shell', '/shown', false)
+})
+
+it('the plus of a pane offers the project of that pane first', () => {
+  menu.workspace.root = '/open/site'
+  menu.sessions = {
+    one: { project: '/work/client-one/shop', cwd: '/work/client-one/shop' },
+    two: { project: '/work/client-two/shop', cwd: '/work/client-two/shop' }
+  }
+  const markup = renderToStaticMarkup(createElement(NewPaneMenu, { compact: true, preferredProject: '/work/client-two/shop' }))
+  expect(markup).toContain('Start an agent in client-two/shop')
+  expect(markup).toContain('client-one/shop')
+  menu.start()
+  expect(menu.createSession).toHaveBeenCalledWith('shell', '/work/client-two/shop', false)
 })
