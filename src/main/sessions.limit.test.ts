@@ -154,6 +154,23 @@ describe('a scheduled resume and the message on the screen', () => {
     expect(limit()?.resumeScheduled).toBe(true)
   })
 
+  it('opens no second step while the agent only draws its box again below the message', async () => {
+    const stepStart = vi.fn()
+    const { manager, id, print, type } = await setup(stepStart)
+    type('fix the tests')
+    type('\r')
+    await vi.advanceTimersByTimeAsync(0)
+    await print('\r\n Working (1s, esc to interrupt)')
+    await print('\x1b[2J\x1b[HError: The usage limit has been reached\r\n')
+    expect(manager.get(id)!.status.state).toBe('waiting')
+    await print('\r\n  ctrl+p commands')
+    await print('\r\n  /tmp/project:main')
+    await vi.advanceTimersByTimeAsync(60_000)
+    // What the person changes meanwhile is theirs.
+    expect(stepStart).toHaveBeenCalledTimes(1)
+    expect(manager.get(id)!.status).toMatchObject({ state: 'waiting', reason: 'hit its usage limit' })
+  })
+
   it('is cancelled by typing, also after the pane drew something', async () => {
     const { id, relay, print, pane, type } = await setup()
     await print('Usage limit reached. Try again in 1h.\r\n')

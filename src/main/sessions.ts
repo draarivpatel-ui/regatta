@@ -600,6 +600,7 @@ export class SessionManager {
     }
     // No message on screen, so a later one is a new limit.
     session.limitHandled = null
+    this.applyStatus(session, session.tracker.onLimitGone())
     if (session.info.limit) {
       session.info.limit = null
       this.deps.emit('session:limit', { id: session.info.id, limit: null })

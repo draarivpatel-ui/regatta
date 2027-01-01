@@ -44,8 +44,8 @@ const SHOWS_WORK: ReadonlySet<AgentKind> = new Set<AgentKind>(['codex', 'gemini'
 const TURN_OVER_MS = 1500
 /** Claude Code says so in its last rows. It was silent for at most 0.7 s at work (2.1.358). */
 const CLAUDE_WORKS = /\besc to interrupt\b/
-/** A spinner at the start of a row, whatever stands behind it. */
-const SPINS = /^\s*[\u2801-\u28ff]\s/mu
+/** A spinner at the start of a row, whatever stands behind it: Qwen Code has its tips there, and they push "esc to cancel" apart. */
+const SPINS = /^\s*[\u2801-\u28ff](?![\u2801-\u28ff])/mu
 
 /**
  * Claude Code runs its helper agents in the background: it ends the turn, they go on, and it starts again by itself when one
@@ -77,6 +77,10 @@ export class StatusTracker {
   private restful = false
   /** Claude Code ended a turn while a prompt was waiting, and no hook says whether it goes on with it. */
   private mayGoOn = false
+  /** What the pane says while the message about a usage limit is on the screen and nobody has sent anything since. */
+  private limit: string | null = null
+  /** The screen, as last read, shows a sign of work. */
+  private busy = false
   /** When the agent last sent anything at all, also what nobody sees. */
   private lastBytesAt = -Infinity
   /** Text of the question currently shown, and of the last question the user answered. */
@@ -209,7 +213,8 @@ export class StatusTracker {
       return status
     }
 
-    if (this.agent === 'claude' ? CLAUDE_WORKS.test(bottom) : matchWorking(screen) !== null || SPINS.test(screen)) this.awaitsWork = false
+    this.busy = this.agent === 'claude' ? CLAUDE_WORKS.test(bottom) : matchWorking(screen) !== null || SPINS.test(screen)
+    if (this.busy) this.awaitsWork = false
     else this.restful = !dialog
 
     // The lowest question on screen is live if the cursor sits on it, or if nobody answered it
@@ -230,7 +235,11 @@ export class StatusTracker {
       break
     }
 
-    if (this.status.state === 'waiting' && (this.status.source === 'output' || this.hooked)) {
+    // At its usage limit an agent still draws, and its box is there again. Of Aider and the like nobody can tell whether
+    // it tries again, so there any output counts as work until it rests (see set).
+    const limited = this.limit !== null && this.status.reason === this.limit
+    const stays = limited && !this.busy && (this.agent === 'claude' || SHOWS_WORK.has(this.agent))
+    if (this.status.state === 'waiting' && (this.status.source === 'output' || this.hooked) && !stays) {
       // The question left the screen or was answered.
       return this.set('working', 'answered', this.hooked ? 'hook' : 'output')
     }
@@ -265,6 +274,7 @@ export class StatusTracker {
     this.lastSubmitAt = this.now()
     this.turnEndedAt = -Infinity
     this.awaitsWork = true
+    this.limit = null
     const s = this.status.state
     if (s === 'waiting') {
       if (this.liveDialog !== null) this.answeredDialog = this.liveDialog
@@ -283,6 +293,7 @@ export class StatusTracker {
   onHook(event: string, payload: unknown): SessionStatus | null {
     if (this.isFinal()) return null
     this.lastHookAt = this.now()
+    if (event !== 'StopFailure' && event !== 'Notification') this.limit = null // it goes on, or its turn ended well
     const p = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {}
     const message = String(p['message'] ?? '')
     const type = String(p['type'] ?? '')
@@ -365,12 +376,22 @@ export class StatusTracker {
   /**
    * The agent hit its usage limit, so it is waiting for the reset, not for an answer.
    * `text` is empty, or a reset label such as "resets 6:30 PM" formatted by the caller.
+   * Some try again by themselves first and say so below the message. They are at work until they give up.
    */
   onLimit(text: string): SessionStatus | null {
     if (this.isFinal()) return null
     const label = text.trim()
-    const reason = label ? `hit its usage limit (${label})` : 'hit its usage limit'
-    return this.set('waiting', reason, 'output')
+    const known = this.limit !== null && this.status.state === 'working'
+    this.limit = label ? `hit its usage limit (${label})` : 'hit its usage limit'
+    return this.busy || known ? null : this.set('waiting', this.limit, 'output')
+  }
+
+  /** The message about the limit is no longer on the screen. */
+  onLimitGone(): SessionStatus | null {
+    const { limit } = this
+    this.limit = null
+    if (limit === null || this.status.state !== 'waiting' || this.status.reason !== limit) return null
+    return this.set('working', 'answered', 'output')
   }
 
   /** Call about once a second for transitions that come from time passing. */
@@ -411,6 +432,8 @@ export class StatusTracker {
     this.echo = false
     this.hooked = false
     this.mayGoOn = false
+    // It rests, but below the message that its usage limit is reached.
+    if (this.limit !== null && (state === 'idle' || state === 'quiet')) return this.set('waiting', this.limit, source)
     if (this.status.state === state && this.status.reason === reason) return null
     const since = this.status.state === state ? this.status.since : this.now()
     this.status = { state, since, reason, source }

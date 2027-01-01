@@ -290,9 +290,10 @@ describe('StatusTracker: usage limit', () => {
     s.onScreen('Claude usage limit reached. Your limit will reset 3am\n> ')
     expect(s.onLimit('resets 3am')?.state).toBe('waiting')
     expect(s.get().reason).toBe('hit its usage limit (resets 3am)')
-    // New output would clear a question, so the caller reports the limit again.
-    s.onScreen('Claude usage limit reached. Your limit will reset 3am\nReading files\n> ')
-    expect(s.onLimit('resets 3am')?.state).toBe('waiting')
+    // What it draws meanwhile changes nothing, and the caller reports the same limit only once.
+    expect(s.onScreen('Claude usage limit reached. Your limit will reset 3am\nReading files\n> ')).toBeNull()
+    expect(s.onLimit('resets 3am')).toBeNull()
+    expect(s.get().state).toBe('waiting')
     expect(s.get().reason).toBe('hit its usage limit (resets 3am)')
   })
 
