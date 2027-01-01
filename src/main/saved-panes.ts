@@ -32,6 +32,8 @@ export interface SavedPane {
   agent: AgentKind
   cwd: string
   worktree: string | null
+  /** The project a worktree was made for, when it is known. Older files do not have it yet. */
+  project?: string
   branch: string | null
   account: string | null
   /** The id the agent itself gave the chat. Only Claude Code and Codex tell us. */
@@ -80,19 +82,21 @@ function isFolder(value: unknown): value is string {
 }
 
 /** Whether a pane can be saved: one in a folder with a name that is not safe to show is not read again. */
-function canSave({ cwd, worktree }: SavedPane): boolean {
-  return isFolder(cwd) && (worktree === null || isFolder(worktree))
+function canSave({ cwd, worktree, project }: SavedPane): boolean {
+  return isFolder(cwd) && (worktree === null || isFolder(worktree)) && (project === undefined || isFolder(project))
 }
 
 function readPane(raw: unknown, now: number): SavedPane | null {
   if (typeof raw !== 'object' || raw === null) return null
-  const { agent, cwd, worktree, branch, account, chat, unsure, begun, lastUsed, setupDone } = raw as Record<string, unknown>
+  const { agent, cwd, worktree, project, branch, account, chat, unsure, begun, lastUsed, setupDone } = raw as Record<string, unknown>
   if (typeof agent !== 'string' || !(isBuiltInAgentKind(agent) || isCustomAgentKind(agent)) || !isFolder(cwd)) return null
   if (worktree !== null && !(isFolder(worktree) && (cwd === worktree || cwd.startsWith(`${worktree}/`)))) return null
+  if (project !== undefined && project !== null && !isFolder(project)) return null
   return {
     agent,
     cwd,
     worktree,
+    ...(isFolder(project) ? { project } : {}),
     branch: plainText(branch, 255) ? branch : null,
     account: typeof account === 'string' && /^(claude|codex):[\w-]{1,80}$/.test(account) ? account : null,
     chat: unsure !== true && isChatId(chat) && resumeArgs(agent, chat).length > 0 ? chat : null,
@@ -165,14 +169,32 @@ export function readStarts(dir: string): Starts {
   }
 }
 
-/** Every folder of the saved panes, and of those that were left out while the window still offers them. Read only. */
+/**
+ * Every folder of the saved panes, and of those that were left out while the window still offers them. Read only.
+ * A file of this version is read by the same reader that brings the panes back, so one damaged entry leaves the
+ * good ones here. When the file cannot be used at all, only the folder-shaped paths its entries still name are
+ * known, and those stay protected.
+ */
 export function savedFolders(dir: string): string[] {
+  const ofPanes = (panes: readonly SavedPane[]): string[] => panes.flatMap((pane) => [pane.cwd, pane.worktree]).filter((path): path is string => path !== null)
+  const ofUnknown = (panes: unknown): string[] =>
+    Array.isArray(panes)
+      ? panes.flatMap((pane) => {
+          if (typeof pane !== 'object' || pane === null) return []
+          const { cwd, worktree } = pane as Record<string, unknown>
+          return [cwd, worktree].filter(isFolder)
+        })
+      : []
   return [PANES_FILE, ...readStarts(dir).aside].flatMap((name) => {
+    const file = join(dir, name)
     try {
-      const { panes } = JSON.parse(readOwnFile(join(dir, name))) as { panes: Record<string, unknown>[] }
-      return panes.flatMap((pane) => [pane['cwd'], pane['worktree']]).filter(isFolder)
+      return ofPanes(readPanesFile(file)?.panes ?? [])
     } catch {
-      return []
+      try {
+        return ofUnknown((JSON.parse(readOwnFile(file)) as { panes?: unknown }).panes)
+      } catch {
+        return []
+      }
     }
   })
 }
@@ -272,6 +294,8 @@ interface Slot {
   keys: CodexKeys
   /** Codex shows its list of chats. */
   choosing?: boolean
+  /** Every chat this live pane was continued with or learned. Memory only: being unsure changes what is saved, never this. */
+  usedChats: Set<string>
   /** The person set up keys of their own in Codex. */
   ownKeys?: boolean
 }
@@ -296,10 +320,11 @@ export class PaneList {
   constructor(private readonly deps: PaneListDeps) {}
 
   /** A pane was opened, or one from before the restart was started and keeps its place and its chat. `choosing`: it is picked in Codex. */
-  opened(info: SessionInfo, setupDone: boolean, chat: string | null, choosing = false): void {
+  opened(info: SessionInfo, setupDone: boolean, chat: string | null, choosing = false, project?: string): void {
     const { agent, worktree, branch, account } = info
-    const pane = { agent, cwd: resolve(info.cwd), worktree, branch, account, chat, unsure: false, begun: chat !== null || choosing, lastUsed: Date.now(), setupDone }
-    const slot: Slot = { id: info.id, info, unchecked: [], keys: new CodexKeys(), choosing, pane }
+    const pane: SavedPane = { agent, cwd: resolve(info.cwd), worktree, branch, account, chat, unsure: false, begun: chat !== null || choosing, lastUsed: Date.now(), setupDone }
+    if (project !== undefined && isFolder(project)) pane.project = project
+    const slot: Slot = { id: info.id, info, unchecked: [], keys: new CodexKeys(), choosing, usedChats: new Set(chat ? [chat] : []), pane }
     const at = this.slots.findIndex((s) => s.id === info.id)
     if (at === -1) this.slots.push(slot)
     else this.slots[at] = slot
@@ -335,7 +360,9 @@ export class PaneList {
 
   /** Claude Code names its chat. `empty`: this one has just begun, so it only says that the one before is over. */
   learned(id: string, chat: string, empty = false): void {
-    if (this.find(id)?.pane.chat !== chat) this.patch(id, empty ? { chat: null, begun: false } : { chat, begun: true }, true)
+    const slot = this.find(id)
+    if (slot?.info) slot.usedChats.add(chat)
+    if (slot?.pane.chat !== chat) this.patch(id, empty ? { chat: null, begun: false } : { chat, begun: true }, true)
   }
 
   /** Codex names the chat a turn ended in. While nothing is saved, nothing is looked up either. */
@@ -344,6 +371,12 @@ export class PaneList {
     if (!slot || slot.pane.chat === chat) return
     slot.unchecked = [...slot.unchecked.filter((c) => c !== chat), chat].slice(-MAX_UNCHECKED)
     if (this.saving) void this.check(slot)
+  }
+
+  /** A waiting pane from an older file gets the project its healthy worktree names, once. */
+  projectKnown(id: string, project: string): void {
+    const slot = this.find(id)
+    if (slot && slot.pane.project === undefined && isFolder(project)) this.patch(id, { project })
   }
 
   /** The pane is gone for good. */
@@ -356,7 +389,7 @@ export class PaneList {
 
   /** Puts panes from before a restart in the list, behind those that are there. Nothing is started. */
   bringBack(panes: { id: string; pane: SavedPane }[]): void {
-    this.slots.push(...panes.map(({ id, pane }) => ({ id, pane, info: null, unchecked: [], keys: new CodexKeys() })))
+    this.slots.push(...panes.map(({ id, pane }) => ({ id, pane, info: null, unchecked: [], keys: new CodexKeys(), usedChats: new Set<string>() })))
     this.touch(true)
   }
 
@@ -384,8 +417,8 @@ export class PaneList {
     return this.view
   }
 
-  list(): readonly { id: string; pane: SavedPane; live: boolean }[] {
-    return this.slots.map(({ id, pane, info }) => ({ id, pane, live: info !== null }))
+  list(): readonly { id: string; pane: SavedPane; live: boolean; usedChats: readonly string[] }[] {
+    return this.slots.map(({ id, pane, info, usedChats }) => ({ id, pane, live: info !== null, usedChats: [...usedChats] }))
   }
 
   /** Turns saving on, with the panes that are open now, or off. */

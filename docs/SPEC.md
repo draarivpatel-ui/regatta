@@ -64,9 +64,12 @@ accounts and subscriptions.
   then on, until its agent is started again, the pane offers "Choose the chat in Codex", which opens
   Codex's own list of the chats of that folder. A chat that is already open stays in that pane. If
   two panes saved one chat, a later copy offers a new chat while an earlier copy that can start is
-  waiting; when the earlier copy cannot start, the later one can continue instead.
-  While the setting is on, a plain left click that
-  only gives a Codex pane the keys is not sent to Codex, so it leaves the chat known. A pane that
+  waiting; when the earlier copy cannot start, the later one can continue instead. A live pane also
+  keeps every chat it used from being continued in another pane, even when the chat to save becomes unsure. A chat in a linked
+  worktree continues only while that worktree and the project it was saved with share the same git
+  folder. Otherwise the pane starts a new chat and says why. Its branch is asked from git when it
+  starts again, and stays unknown when git cannot answer. While the setting is on, a plain left click
+  that only gives a Codex pane the keys is not sent to Codex, so it leaves the chat known. A pane that
   was just opened or continued has the keys already, so a click there does go to Codex. When a held
   press becomes a drag, Codex gets all of it and selects text as before. Known limit: `f` in Codex's
   read only view of a chat and `n` after a provider error open another chat, which Regatta notices
@@ -75,8 +78,10 @@ accounts and subscriptions.
   these panes in grey. The saved file holds no text of a chat and no key. After two starts in a row
   where Regatta closed before the panes were in the window, or the window stopped working, it opens
   empty, says why and offers "Try again". The folders of those panes count as in use in Storage
-  until the note is closed. Closing it keeps the newest file with such panes and removes older ones,
-  which its button then says.
+  until the note is closed. A damaged entry in a recovery file does not hide the others there. If a
+  file cannot be used, the folder-shaped paths its JSON entries name still count; none can be known
+  from one that cannot even be read or parsed. Closing the note keeps
+  the newest file with such panes and removes older ones, which its button then says.
 - **Settings:** sections General, Appearance, Agents, Skills, Services, MCP, Agent tools, Usage,
   Notifications, Dictation, Servers, Storage, Labs, About.
 - **Notifications:** when an agent starts needing you, or finishes, while Regatta is in the

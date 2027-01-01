@@ -327,6 +327,7 @@ export type ReturnedKind =
   | 'unsure' // the person may have left the chat, so they pick it in Codex
   | 'unnamed' // Codex had not said yet which chat it was, so they pick it too
   | 'open' // another pane has this chat open
+  | 'other-project' // the folder is not certainly in the project the chat was saved with
   | 'terminal'
   | 'sign-in' // the sign-in of the chat was removed
   | 'setup' // the folder of an isolated pane was not finished

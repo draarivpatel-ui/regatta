@@ -24,6 +24,7 @@ describe('what a pane from before a restart says', () => {
     expect(text('unnamed', { agent: 'codex' })).toEqual({ line: `Regatta does not know which chat was last in this pane. ${warning}`, button: 'Choose the chat in Codex', looks: false })
     expect(text('unlooked')).toEqual({ line: 'Regatta could not look at this folder yet. Its disk may be slow or not connected.', button: 'Look again', looks: true })
     expect(text('open')).toMatchObject({ line: 'This chat is open in another pane.', button: 'Start a new chat' })
+    expect(text('other-project')).toEqual({ line: 'This folder belongs to another project, or the saved project cannot be read. This starts a new chat.', button: 'Start Claude Code', looks: false })
     expect(text('sign-in')).toMatchObject({ line: 'The sign-in for this chat was removed. A new chat uses your default sign-in.', button: 'Start a new chat' })
     expect(text('terminal', { agent: 'shell' })).toEqual({ line: `Last used yesterday, ${clock(at(30, 18))}.`, button: 'Open a new terminal', looks: false })
     expect(text('setup')).toMatchObject({ line: 'Setup did not finish. Starting now skips it.', button: 'Start Claude Code' })

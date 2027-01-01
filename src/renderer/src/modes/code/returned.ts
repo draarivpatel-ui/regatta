@@ -46,6 +46,8 @@ export function returnedText(pane: ReturnedPane, now: number): ReturnedText {
       return say('This starts a new chat.', start)
     case 'open':
       return say('This chat is open in another pane.', 'Start a new chat')
+    case 'other-project':
+      return say('This folder belongs to another project, or the saved project cannot be read. This starts a new chat.', start)
     case 'terminal':
       return say(lastUsed(pane.lastUsed, now), start)
     case 'sign-in':

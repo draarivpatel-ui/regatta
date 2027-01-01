@@ -526,7 +526,8 @@ describe('a file of panes', () => {
     ['a folder that turns the text around', { cwd: '/work/\u202epohs' }],
     ['a folder that is too long', { cwd: `/${'a'.repeat(1024)}` }],
     ['a worktree that is no folder', { worktree: '--force' }],
-    ['a worktree the folder is not in', { worktree: '/work/other' }]
+    ['a worktree the folder is not in', { worktree: '/work/other' }],
+    ['a project that is no folder', { project: 'project' }]
   ])('leaves out a pane with %s, and keeps the others', (_name, patch) => {
     expect(readOne(patch)).toBeUndefined()
   })

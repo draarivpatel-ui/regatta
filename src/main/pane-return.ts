@@ -4,15 +4,19 @@
 // counted before their file is opened, and the count goes away once the window has shown them and lived on for a while.
 // After two starts that did not get that far, the third opens without them and says so.
 
+import { execFile as execFileCb } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { lstat, readFile, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
+import { promisify } from 'node:util'
 import type { AgentKind, DetectedAgent, ReturnedKind, ReturnedPane, ReturnedPanes } from '../shared/types'
 import { writePrivateFile } from './atomic'
 import { diskLooks } from './disk-looks'
 import { ASIDE_FILE, PANES_FILE, START_FILE, markRemovedAccount, readPanesFile, readStarts, removePanesFiles, type PanesFile, type Starts, type PaneList, type SavedLayout, type SavedPane } from './saved-panes'
 import type { SessionManager } from './sessions'
+
+const execFile = promisify(execFileCb)
 
 const BAD_STARTS = 2
 /** How long the window must live on after it showed the panes. */
@@ -35,13 +39,20 @@ function gitPathLine(text: string): string | null {
   return line && !/[\r\n]/.test(line) ? line : null
 }
 
+interface WorktreeLink {
+  /** The project folder the worktree's own metadata names, when it has the usual shape. */
+  project: string | null
+  /** The real git folder the worktree and its project share. */
+  common: string
+}
+
 /**
- * Whether the folder at `path` is a healthy linked worktree of some project. This starts no git process:
- * the file points at the worktree's own folder in the project's git folder, and that folder points back here.
- * Links, including the one from /tmp to /private/tmp, are resolved on both sides. Errors are for the caller:
+ * The project and shared git folder of a healthy linked worktree, or false when it is none. This starts no git
+ * process: the file points at the worktree's own folder in the project's git folder, and that folder points back
+ * here. Links, including the one from /tmp to /private/tmp, are resolved on both sides. Errors are for the caller:
  * a missing file means not there, while a disk that cannot be read means unknown.
  */
-async function worktreeBelongs(path: string): Promise<boolean> {
+async function worktreeLink(path: string): Promise<WorktreeLink | false> {
   const file = join(path, '.git')
   const meta = await lstat(file)
   if (!meta.isFile() || meta.size > GIT_LINK_BYTES) return false
@@ -66,7 +77,60 @@ async function worktreeBelongs(path: string): Promise<boolean> {
   const backLine = gitPathLine(await readFile(back, 'utf8'))
   if (!backLine) return false
   const [here, there] = await Promise.all([realpath(file), realpath(resolve(realTarget, backLine))])
-  return here === there
+  return here === there ? { project: basename(projectGit) === '.git' ? dirname(projectGit) : null, common: commonReal } : false
+}
+
+function badGitData(): Error {
+  return Object.assign(new Error('The git metadata cannot be used.'), { code: 'EINVAL' })
+}
+
+/** The real git folder a folder shares with its worktrees, found from git's files rather than by starting git. */
+async function gitCommonFolder(path: string): Promise<string> {
+  let folder = await realpath(path)
+  for (;;) {
+    const file = join(folder, '.git')
+    let meta
+    try {
+      meta = await lstat(file)
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err
+      const parent = dirname(folder)
+      if (parent === folder) throw err
+      folder = parent
+      continue
+    }
+    if (meta.isDirectory()) return realpath(file)
+    if (!meta.isFile() || meta.size > GIT_LINK_BYTES) throw badGitData()
+    const line = gitPathLine(await readFile(file, 'utf8'))
+    const target = line?.startsWith('gitdir: ') ? line.slice('gitdir: '.length) : null
+    if (!target) throw badGitData()
+    const realTarget = await realpath(resolve(folder, target))
+    const common = join(realTarget, 'commondir')
+    let commonMeta
+    try {
+      commonMeta = await lstat(common)
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (code === 'ENOENT' || code === 'ENOTDIR') return realTarget
+      throw err
+    }
+    if (!commonMeta.isFile() || commonMeta.size > GIT_LINK_BYTES) throw badGitData()
+    const commonLine = gitPathLine(await readFile(common, 'utf8'))
+    if (!commonLine) throw badGitData()
+    return await realpath(resolve(realTarget, commonLine))
+  }
+}
+
+/** The branch git reports for a worktree now, or null when it cannot be read. */
+async function currentBranch(path: string): Promise<string | null> {
+  try {
+    const { stdout } = await execFile('git', ['-C', path, 'branch', '--show-current'], { timeout: 5000, maxBuffer: 1024 * 1024 })
+    const line = stdout.split('\n', 1)[0]?.replace(/\r$/, '')
+    return line && !/[\r\n\0]/.test(line) ? line : null
+  } catch {
+    return null
+  }
 }
 
 export interface PaneReturnDeps {
@@ -103,6 +167,8 @@ export class PaneReturn {
   private attempt = 0
   /** The panes whose folder is not there, and those where nobody could look. */
   private readonly missing = new Map<string, 'no-folder' | 'no-project' | 'unlooked'>()
+  /** A chat whose folder is not certainly in the project it was saved with. */
+  private readonly otherProject = new Set<string>()
   private readonly errors = new Map<string, string>()
   private readonly starting = new Set<string>()
 
@@ -216,8 +282,10 @@ export class PaneReturn {
       await this.look(id, pane)
       if (this.kindOf(id, pane) !== kind || !this.find(id)) return
       const account = kind === 'sign-in' || this.signInMissing(pane) ? null : pane.account
-      const folder = pane.worktree ? { root: pane.cwd, worktree: pane.worktree, branch: pane.branch, done: true, held: [] } : null
-      await this.deps.create({ agent: pane.agent, cwd: pane.cwd, cols, rows, account }, undefined, folder, { id, chat: kind === 'chat' ? pane.chat : null, choose: kind === 'unsure' || kind === 'unnamed' })
+      const branch = pane.worktree ? await currentBranch(pane.worktree) : pane.branch
+      if (!this.find(id)) return
+      const folder = pane.worktree ? { root: pane.project ?? pane.cwd, worktree: pane.worktree, branch, done: true, held: [] } : null
+      await this.deps.create({ agent: pane.agent, cwd: pane.cwd, cols, rows, account }, undefined, folder, { id, chat: kind === 'chat' ? pane.chat : null, choose: kind === 'unsure' || kind === 'unnamed', project: pane.project })
     } catch (err) {
       this.errors.set(id, err instanceof Error ? err.message : String(err))
     } finally {
@@ -328,7 +396,7 @@ export class PaneReturn {
     void (async () => {
       for (const { id, pane } of panes) {
         await this.look(id, pane)
-        if (this.missing.has(id)) this.changed()
+        if (this.missing.has(id) || this.otherProject.has(id)) this.changed()
       }
     })()
   }
@@ -430,10 +498,11 @@ export class PaneReturn {
     if (this.signInMissing(pane)) return 'sign-in'
     if (!pane.chat && !pane.begun) return 'unused'
     if (!pane.chat) return pane.agent !== 'codex' ? 'new' : pane.unsure ? 'unsure' : 'unnamed'
-    // Two panes in one chat would write over each other.
+    if (pane.worktree && this.otherProject.has(id)) return 'other-project'
+    // Two panes in one chat would write over each other. A live pane keeps every chat it used, also while nobody knows which one it is in now.
     const slots = this.deps.list.list()
     const at = slots.findIndex((slot) => slot.id === id)
-    return slots.some((slot, i) => i !== at && slot.pane.chat === pane.chat && (slot.live || (i < at && this.canContinueChat(slot.id, slot.pane)))) ? 'open' : 'chat'
+    return slots.some((slot, i) => i !== at && (slot.pane.chat === pane.chat || slot.usedChats.includes(pane.chat!)) && (slot.live || (i < at && this.canContinueChat(slot.id, slot.pane)))) ? 'open' : 'chat'
   }
 
   private async look(id: string, pane: SavedPane): Promise<void> {
@@ -452,9 +521,35 @@ export class PaneReturn {
       this.missing.set(id, folderThere === false ? 'no-folder' : 'unlooked')
       return
     }
-    const belongs = await this.ask(pane.worktree, (path) => worktreeBelongs(path))
-    if (belongs) this.missing.delete(id)
-    else this.missing.set(id, belongs === false ? 'no-project' : 'unlooked')
+    const link = await diskLooks.ask(pane.worktree, async (path) => {
+      try {
+        return await worktreeLink(path)
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code
+        return code === 'ENOENT' || code === 'ENOTDIR' ? false : null
+      }
+    })
+    if (!link) {
+      this.missing.set(id, link === false ? 'no-project' : 'unlooked')
+      return
+    }
+    this.missing.delete(id)
+    this.otherProject.delete(id)
+    if (pane.project === undefined && link.project !== null) this.deps.list.projectKnown(id, link.project)
+    if (!pane.chat) return
+    const project = pane.project ?? link.project
+    if (project === null) {
+      this.otherProject.add(id)
+      return
+    }
+    const same = await diskLooks.ask(project, async () => {
+      try {
+        return (await gitCommonFolder(project)) === link.common
+      } catch {
+        return false
+      }
+    })
+    if (same !== true) this.otherProject.add(id)
   }
 
   /** The answer, or null when there is none: it takes too long, or the disk does not let us look. */

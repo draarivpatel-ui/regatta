@@ -2241,3 +2241,49 @@ describe('Storage never runs user hooks or filters during scanStorage, removeWor
     }
   }, 60000)
 })
+
+describe('round four recovery and trash', () => {
+  it.each([false, true])('keeps the usable worktree while recovery offers or restores it, damaged sibling %s', async (damaged) => {
+    const { PaneList, savedFolders, PANES_FILE } = await import('./saved-panes')
+    const { PaneReturn } = await import('./pane-return')
+    const { originalPaneFoldersInUse, storageInUse } = await import('./storage-in-use')
+    const worktreesDir = temp('regatta-ret14-worktrees-')
+    const repo = makeRepo()
+    const lane = addWorktree(repo, worktreesDir, 'shop', 'old')
+    const dataDir = temp('regatta-ret14-pane-data-')
+    const d = deps({ worktreesDir, dataDir })
+    writeFileSync(join(lane, 'draft.txt'), 'uncommitted')
+    const moved = await removeWorktrees(d, [lane])
+    const entry = moved.trash[0]!
+    expect(readFileSync(join(entry.trashPath, 'draft.txt'), 'utf8')).toBe('uncommitted')
+    const good = { cwd: lane, worktree: lane, agent: 'shell', setupDone: true, branch: 'regatta/old', chat: null, account: null, unsure: false, begun: false, lastUsed: 1 }
+    writeFileSync(join(dataDir, PANES_FILE), JSON.stringify({ version: 1, panes: damaged ? [good, null] : [good] }), { mode: 0o600 })
+    writeFileSync(join(dataDir, 'regatta-panes-start.json'), JSON.stringify({ starts: 2, windows: 0, aside: [] }), { mode: 0o600 })
+    const list = new PaneList({ dir: dataDir, codexHome: () => dataDir })
+    const back = new PaneReturn({ dir: dataDir, list, locked: () => true, agents: () => [], hasAccount: () => true, create: async () => { throw new Error('unexpected') }, emit: () => {} })
+    back.open()
+    try {
+      expect(back.state().notice?.again).toBe(true)
+      d.inUse = () => storageInUse({ openPanes: [], savedPaneFolders: savedFolders(dataDir), waitingPanes: list.list(), engines: [] })
+      d.inUseOriginal = () => originalPaneFoldersInUse({ savedPaneFolders: savedFolders(dataDir), waitingPanes: list.list() })
+      const shown = await scanStorage(d)
+      const result = await emptyStorageTrash(d, {}, [entry])
+      if (damaged) {
+        back.tryAgain()
+        expect(back.state().panes.map((pane) => pane.cwd)).toEqual([lane])
+        const waiting = back.state().panes[0]!
+        const stillWaiting = await emptyStorageTrash(d, {}, [entry])
+        expect(stillWaiting.outcomes[0]?.status).toBe('skipped')
+        expect(back.close(waiting.id)).toBe(true)
+      }
+      expect(shown.trash[0]?.inUse).toEqual(['a pane or run'])
+      expect(result.outcomes[0]?.status).toBe('skipped')
+      expect(existsSync(join(entry.trashPath, 'draft.txt'))).toBe(true)
+      back.dismiss()
+      const released = await emptyStorageTrash(d, {}, [entry])
+      expect(released.outcomes[0]?.status).toBe('deleted')
+    } finally {
+      back.finish()
+    }
+  }, 30000)
+})

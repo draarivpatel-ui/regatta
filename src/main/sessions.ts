@@ -316,7 +316,7 @@ export class SessionManager {
    * `returned` starts a pane from before a restart in its old place: under its id, and with its chat if it has one.
    * `choose`: the person picks the chat in the list of the agent.
    */
-  async create(opts: CreateSessionOptions, project?: string, restartPreparation: PanePreparation | null = null, returned?: { id: string; chat: string | null; choose?: boolean }): Promise<SessionInfo> {
+  async create(opts: CreateSessionOptions, project?: string, restartPreparation: PanePreparation | null = null, returned?: { id: string; chat: string | null; choose?: boolean; project?: string }): Promise<SessionInfo> {
     if (this.disposed) throw new Error('Regatta is quitting, so no new pane was started.')
     const agent = this.deps.agents().find((a) => a.kind === opts.agent)
     if (!agent) throw new Error(`Unknown agent: ${opts.agent}`)
@@ -393,7 +393,7 @@ export class SessionManager {
     }
     if (session.preparation && !session.preparation.done) {
       this.sessions.set(id, session)
-      this.deps.panes?.opened(info, false, null)
+      this.deps.panes?.opened(info, false, null, false, session.preparation.root)
       this.deps.emit('session:created', info)
       session.preparation.ended = this.prepareAndLaunch(session, agent)
       return info
@@ -407,7 +407,7 @@ export class SessionManager {
       throw err
     }
     this.sessions.set(id, session)
-    this.deps.panes?.opened(info, true, chat, returned?.choose)
+    this.deps.panes?.opened(info, true, chat, returned?.choose, returned ? returned.project : preparation?.root)
     this.deps.emit('session:created', info)
     if (info.agent !== 'shell') this.deps.steps?.prepare?.(info.id, info.cwd)
     return info
