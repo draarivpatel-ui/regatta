@@ -37,11 +37,17 @@ export function basename(path: string): string {
   return parts[parts.length - 1] ?? path
 }
 
+/** The folder of a pane, with enough parent folders only when another pane's folder has the same name. */
+function folderLabel(path: string, paths: string[]): string {
+  const base = basename(path)
+  return paths.some((other) => other !== path && basename(other) === base) ? projectLabel(path, paths) : base
+}
+
 /** Where a pane works, as the lists say it: its project when there are several, and the folder of its own if it has one. */
-export function paneFolder(pane: { cwd: string; project?: string }, projects: string[]): string {
+export function paneFolder(pane: { cwd: string; project?: string }, projects: string[], folders: string[] = [pane.cwd]): string {
   const project = pane.project ?? pane.cwd
   if (pane.cwd === project) return projectLabel(project, projects)
-  const folder = basename(pane.cwd)
+  const folder = folderLabel(pane.cwd, folders)
   return new Set(projects).size > 1 ? `${projectLabel(project, projects)} · ${folder}` : folder
 }
 
