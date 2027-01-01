@@ -247,7 +247,7 @@ export class StatusTracker {
     const t = this.now()
     const authority = this.hookAuthority(t)
     if (!authority) {
-      const working = matchWorking(bottom)
+      const working = matchWorkingSign(bottom)
       if (working && t - this.turnEndedAt < LAST_PAINT_MS) return null
       if (working) return this.set('working', working.label, 'output')
     }
@@ -258,7 +258,7 @@ export class StatusTracker {
     }
     // The rich input boxes of Gemini, Qwen and the others in input-box.ts are no bare prompt. They also stand there
     // while the agent works, and right after a prompt was sent, so alone they say nothing: see tick.
-    this.boxOpen = !authority && inputBoxOpen(this.agent, bottom.split('\n')) && matchWorkingSign(screen) === null
+    this.boxOpen = !authority && inputBoxOpen(this.agent, bottom.split('\n')) && !this.busy
     return null
   }
 
