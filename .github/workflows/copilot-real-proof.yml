@@ -6,6 +6,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: copilot-real-proof-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   proof:
     name: real copilot in the built app

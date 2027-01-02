@@ -139,7 +139,7 @@ function writeProviderConfig(home, port) {
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'providers.json'), JSON.stringify({
     providers: [{ name: 'probe-provider', type: 'openai', baseUrl: `http://127.0.0.1:${port}/v1` }],
-    models: [{ id: 'probe-model', provider: 'probe-provider', maxPromptTokens: 128000, maxOutputTokens: 512 }]
+    models: [{ id: 'probe-model', provider: 'probe-provider', maxPromptTokens: 128000, maxOutputTokens: 512, capabilities: { supports: { streaming: true, toolCalls: true } } }]
   }, null, 2))
   writeFileSync(join(dir, 'settings.json'), JSON.stringify({ model: 'probe-provider/probe-model' }, null, 2))
 }
@@ -388,6 +388,7 @@ async function enterAndRestartRun() {
       save('restart-01-returned-pane', text)
       await t.shot('restart-01-returned-pane').catch(() => undefined)
       check('the restarted app returns the copilot pane', /copilot/i.test(text), flatten(text).slice(0, 160))
+      check('a chat cleared before quitting is not offered for Continue', /Start GitHub Copilot/i.test(text) && !/Continue chat/i.test(text), flatten(text).slice(0, 180))
     })
   } finally {
     results.push(...await merge(t, 'restart'))
