@@ -72,13 +72,12 @@ const COPILOT_KEYS = /^↑\/↓ to navigate · enter to select · esc to cancel\
  * pickers share that shape; all of them wait for the person, whatever the exact choice words are.
  */
 function copilotNumberedDialog(rows: string[]): boolean {
-  let i = rows.length - 1
-  while (i >= 0 && FRAME.test(rows[i]!)) i--
-  if (i < 0 || !COPILOT_KEYS.test(unframed(rows[i]!).trim())) return false
+  const keys = rows.findLastIndex((row) => COPILOT_KEYS.test(unframed(row).trim()))
+  if (keys === -1) return false
   let next = 0
   let count = 0
   let pointers = 0
-  i--
+  let i = keys - 1
   while (i >= 0 && FRAME.test(rows[i]!)) i--
   for (; i >= 0; i--) {
     const choice = CHOICE.exec(unframed(rows[i]!))

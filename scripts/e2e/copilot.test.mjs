@@ -44,7 +44,7 @@ export default async function copilot() {
     const text = await t.textOf(0)
     t.check('the stand-in is running in the pane', text.includes('Type a task'), text.replace(/\s+/g, ' ').slice(0, 100))
     const calls = t.standinCalls().join('\n')
-    t.check('Copilot gets a plugin dir for this pane', /copilot --plugin-dir \S+/.test(calls), calls)
+    t.check('Copilot gets a plugin dir for this pane', /copilot --plugin-dir \/\S+/.test(calls), calls)
     t.check('nothing was written as Copilot settings in the fake home', !existsSync(join(t.home, '.copilot')))
     await t.shot('02-pane-harbor')
   })

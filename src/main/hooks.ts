@@ -157,7 +157,8 @@ export class HookServer {
       writeFileSync(join(dir, 'plugin.json'), JSON.stringify({
         name: 'regatta-status',
         version: '1.0.0',
-        description: 'Reports Copilot session events to this Regatta window.'
+        description: 'Reports Copilot session events to this Regatta window.',
+        hooks: 'hooks.json'
       }), { mode: 0o600 })
       const hooks: Record<string, unknown[]> = {}
       for (const event of COPILOT_EVENTS) {

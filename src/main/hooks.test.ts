@@ -100,8 +100,8 @@ describe('HookServer', () => {
     expect(plugin.dir).not.toContain('.copilot')
     expect(statSync(plugin.dir).mode & 0o777).toBe(0o700)
 
-    const manifest = JSON.parse(readFileSync(join(plugin.dir, 'plugin.json'), 'utf8')) as { name?: string }
-    expect(manifest.name).toBe('regatta-status')
+    const manifest = JSON.parse(readFileSync(join(plugin.dir, 'plugin.json'), 'utf8')) as { name?: string; hooks?: string }
+    expect(manifest).toMatchObject({ name: 'regatta-status', hooks: 'hooks.json' })
     const config = JSON.parse(readFileSync(join(plugin.dir, 'hooks.json'), 'utf8')) as {
       version: number
       hooks: Record<string, { type: string; url: string; timeoutSec: number }[]>
