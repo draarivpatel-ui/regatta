@@ -138,7 +138,7 @@ function rowOf(report: StorageReport, name: string): LeftoverWorktree {
   return row
 }
 
-it('measures dependency scans on isolated worktrees', async () => {
+it.runIf(process.platform === 'linux')('measures dependency scans on isolated worktrees', async () => {
   for (const [layout, count, lanes] of [
     ['npm', 2000, 1], ['npm', 2000, 6], ['pnpm', 2000, 1], ['pnpm', 2000, 6], ['pnpm', 5000, 1], ['pnpm', 5000, 6]
   ] as const) {

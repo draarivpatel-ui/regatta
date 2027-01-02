@@ -37,6 +37,11 @@ jobs:
         run: npm run typecheck
       - name: Build app
         run: npm run build
+      - name: Check storage, rollback warnings and stalled drives on this proof branch
+        run: |
+          timeout -k 10 240 npm test -- --maxWorkers=1 --reporter=verbose \
+            src/main/storage.test.ts src/main/checkpoints.nested.test.ts src/main/paths.test.ts \
+            -t 'measures dependency scans|keeps a nested checkout|fifth nested install|names node_modules when|overlapping inner work|unanswered key|confirmed inner warning|folderIdentity'
 
   # Most of the time goes to tests that start real git processes, one after the other. test/shards.mts deals the
   # files out so that the machines finish at about the same time.
