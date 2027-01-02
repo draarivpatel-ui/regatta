@@ -127,8 +127,10 @@ accounts and subscriptions.
 
 ## Phase 4: cost and limits
 
-- **Budgets and usage:** per-agent usage from each CLI's own reports, daily budgets that stop a
-  run before it overspends, and a loop guard that stops a run repeating the same failing step.
+- **Budgets and usage:** per-agent usage from each CLI's own reports, daily budgets that refuse a
+  new run at the limit and stop a run when usage reported during it passes the limit. An agent that
+  reports only when it finishes can finish over the limit; the next start is refused. A loop guard
+  stops a run repeating the same failing step.
 - **Relay:** when an agent hits its usage limit, offer to wait for the reset or continue now in
   another agent with a written brief of the work so far.
 - **Accounts:** several sign-ins per CLI (work, personal), a default, and a choice per pane.
