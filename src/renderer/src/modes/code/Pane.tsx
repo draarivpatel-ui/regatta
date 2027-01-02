@@ -33,14 +33,15 @@ const H29 = pair('@max-[29rem]:hidden', '@[29rem]:hidden', '@[29rem]:contents', 
 const H30 = pair('@max-[30rem]:hidden', '@[30rem]:hidden', '@[30rem]:contents', '@[30rem]:inline-flex')
 const NAME22 = { show: '@[22rem]:inline', icon: '@[22rem]:hidden' }
 const NAME28 = { show: '@[28rem]:inline', icon: '@[28rem]:hidden' }
+const NAME32 = { show: '@[32rem]:inline', icon: '@[32rem]:hidden' }
 
 const FIT = {
   plainOne: { elapsed: 'hidden @[13rem]:inline', signin: null, name: null, budget: null, maximize: H18, plus: H21 },
   plainSeveral: { elapsed: 'hidden @[30rem]:inline', signin: null, name: null, budget: null, maximize: H13, plus: H14 },
   signedOne: { elapsed: 'hidden @[12rem]:inline', signin: H16, name: NAME22, budget: null, maximize: H19, plus: H21 },
-  signedSeveral: { elapsed: 'hidden @[30rem]:inline', signin: H22, name: NAME22, budget: null, maximize: H13, plus: H16 },
-  crowdedOne: { elapsed: 'hidden @[12rem]:inline', signin: H21, name: NAME28, budget: H17, maximize: H26, plus: H29 },
-  crowdedSeveral: { elapsed: 'hidden @[30rem]:inline', signin: H22, name: NAME28, budget: H12, maximize: H19, plus: H19 }
+  signedSeveral: { elapsed: 'hidden @[30rem]:inline', signin: H22, name: NAME32, budget: null, maximize: H13, plus: H16 },
+  crowdedOne: { elapsed: 'hidden @[12rem]:inline', signin: H21, name: NAME32, budget: H17, maximize: H26, plus: H29 },
+  crowdedSeveral: { elapsed: 'hidden @[30rem]:inline', signin: H22, name: NAME32, budget: H19, maximize: H19, plus: H19 }
 } as const
 
 export function Pane({ session, focused }: { session: SessionInfo; focused: boolean }): React.JSX.Element {
@@ -122,7 +123,7 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
     >
       <header
         className={cx(
-          'flex h-[38px] shrink-0 items-center gap-2 border-b px-2.5 @max-[28rem]:gap-1 @max-[28rem]:px-1.5',
+          'flex h-[38px] shrink-0 items-center gap-2 border-b px-2.5 @max-[32rem]:gap-0.5 @max-[32rem]:px-1',
           waiting ? 'border-st-waiting/25 bg-st-waiting/[0.05]' : 'border-line bg-panel/60'
         )}
       >

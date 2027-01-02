@@ -57,11 +57,11 @@ export function ReturnedPane({ pane, focused }: { pane: ReturnedPaneInfo; focuse
         focused ? 'border-accent/45 shadow-[0_0_0_1px_rgba(45,212,191,0.12)]' : 'border-line hover:border-line-strong'
       )}
     >
-      <header className="flex h-[38px] shrink-0 items-center gap-2 border-b border-line bg-panel/60 px-2.5 @max-[28rem]:gap-1 @max-[28rem]:px-1.5">
+      <header className="flex h-[38px] shrink-0 items-center gap-2 border-b border-line bg-panel/60 px-2.5 @max-[32rem]:gap-0.5 @max-[32rem]:px-1">
         <span className="shrink-0 @max-[12rem]:hidden">
           <AgentBadge kind={agent} size={18} />
         </span>
-        <span className="hidden min-w-0 shrink truncate whitespace-nowrap font-mono text-[12.5px] font-medium text-fg @[20rem]:inline">{agentDefinition(agent).short}</span>
+        <span className="min-w-0 shrink truncate whitespace-nowrap font-mono text-[12.5px] font-medium text-fg">{agentDefinition(agent).short}</span>
         <span className="ml-1 min-w-0 flex-1 truncate text-[11px] text-faint" title={cwd}>
           {folder}
         </span>
