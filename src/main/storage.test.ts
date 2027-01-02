@@ -1922,6 +1922,21 @@ describe('removeWorktrees', () => {
     }
   }, 30000)
 
+  it.each(['scan', 'move'])('shows the fatal Git line for an incomplete %s answer', async (step) => {
+    const { deps: d, clean } = setup()
+    const command = step === 'scan' ? '--symbolic-full-name HEAD' : 'symbolic-ref -q HEAD'
+    const shim = wrapGit(`case "$*" in *" ${command}") echo partial; echo 'warning detail' >&2; echo 'fatal: second detail' >&2; exit 0 ;; esac`)
+    try {
+      const report = step === 'scan' ? await scanStorage(d) : await removeWorktrees(d, [clean])
+      const row = rowOf(report, 'clean')
+      expect(row.removable).toBe(false)
+      expect(row.reason).toContain('fatal: second detail')
+      expect(row.reason).not.toContain('warning detail')
+    } finally {
+      shim.stop()
+    }
+  }, 30000)
+
   it.each(['orphan', 'deleted branch'])('parks prior commits when an engine discards a lane without a HEAD commit (%s)', async (kind) => {
     const { repo, worktreesDir, clean } = setup()
     const record = { root: repo, dir: worktreesDir, path: clean, identity: worktreeIdentity(clean), branch: 'regatta/clean' }
@@ -1932,7 +1947,23 @@ describe('removeWorktrees', () => {
     const result = await trashOwnedWorktree(record)
     expect(result.status).toBe('trashed')
     expect(existsSync(result.trashPath!)).toBe(true)
-    expect(sh(['rev-list', result.keepRef!], repo).split('\n')).toContain(previous)
+    expect(sh(['rev-parse', `${result.keepRef!}^1`], repo).trim()).toBe(previous)
+  }, 30000)
+
+  it('empties the trash when its earlier keep ref was deleted by hand', async () => {
+    const { repo, worktreesDir, clean, deps: d } = setup()
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'previous tip'], clean)
+    const head = sh(['rev-parse', 'HEAD'], clean).trim()
+    const record = { root: repo, dir: worktreesDir, path: clean, identity: worktreeIdentity(clean), branch: 'regatta/clean', expectedBranchTip: head, keepAs: 'manual-copy' }
+    const moved = await trashOwnedWorktree(record)
+    expect(moved.status).toBe('trashed')
+    sh(['update-ref', '-d', moved.keepRef!], repo)
+
+    const { outcomes } = await emptyStorageTrash(d, {}, await listTrash(worktreesDir))
+    expect(outcomes).toHaveLength(1)
+    expect(outcomes[0]?.status, outcomes[0]?.reason ?? '').toBe('deleted')
+    expect(existsSync(moved.trashPath!)).toBe(false)
+    expect(sh(['rev-parse', `${moved.keepRef!}^1`], repo).trim()).toBe(head)
   }, 30000)
 
   it.each(['exit 1', 'exit 128', 'echo short; exit 0'])('keeps an engine lane if its HEAD check is inconclusive (%s)', async (failure) => {
@@ -1943,8 +1974,8 @@ describe('removeWorktrees', () => {
       const result = await trashOwnedWorktree(record)
       expect(result.status).toBe('kept')
       expect(existsSync(clean)).toBe(true)
-      expect(result.reason).toContain('first detail')
-      expect(result.reason).not.toContain('second detail')
+      expect(result.reason).toContain('fatal: second detail')
+      expect(result.reason).not.toContain('first detail')
     } finally {
       shim.stop()
     }
