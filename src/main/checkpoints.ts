@@ -1316,7 +1316,7 @@ interface Registration extends OpenStep {
   /** The steps of other sessions it would share the folder with, or that would share it with them. */
   met: Set<Registration>
   /** Repositories inside its folder in which another session had a step at the same time, with what `repositoryAt` said then. */
-  apart?: Map<string, string | null>
+  apart?: Map<string, { id: string | null; keys?: Set<string> }>
   /** Steps on the other side of such a border that began when this turn was over, while its last snapshot was still to come. */
   followed?: Set<Registration>
 }
@@ -3037,7 +3037,7 @@ export class Checkpoints {
     if (a.maybe || b.maybe) {
       for (const [reg, other] of [[a, b], [b, a]] as const) {
         const between = repositoryBetween(reg.root, other.root)
-        if (between) this.setApart(reg, between)
+        if (between) this.setApart(reg, between, other)
       }
       a.met.add(b)
       b.met.add(a)
@@ -3049,7 +3049,7 @@ export class Checkpoints {
       // All of it and not only the folder of the other agent, which can write beside that folder as well.
       const between = repositoryBetween(reg.root, other.root)
       if (between) {
-        this.setApart(reg, between)
+        this.setApart(reg, between, other)
         if (!step || !this.holdsApart(reg, step.files)) {
           if (step?.unsettled && reg.met.size === 0) {
             delete step.unsettled
@@ -3068,14 +3068,19 @@ export class Checkpoints {
     }
   }
 
-  private setApart(reg: Registration, root: string): void {
+  private setApart(reg: Registration, root: string, other: Registration): void {
     reg.apart ??= new Map()
-    if (!reg.apart.has(root)) reg.apart.set(root, repositoryAt(root))
+    if (!reg.apart.has(root)) reg.apart.set(root, { id: repositoryAt(root), keys: new Set() })
+    // Until a real turn overlaps, remember which keys alone account for the warning.
+    const entry = reg.apart.get(root)!
+    if (other.unanswered) return
+    if (other.maybe) entry.keys?.add(other.id)
+    else delete entry.keys
   }
 
   /** Whether a repository another agent worked in was moved or taken apart meanwhile. Its files can be anywhere in the folder now. */
   private lostApart(reg: Registration): boolean {
-    return [...(reg.apart ?? [])].some(([root, id]) => id === null || repositoryAt(root) !== id)
+    return [...(reg.apart ?? [])].some(([root, { id }]) => id === null || repositoryAt(root) !== id)
   }
 
   /** Whether a step has files of a repository inside its folder after all, in which another agent worked meanwhile. */
@@ -3092,6 +3097,11 @@ export class Checkpoints {
     for (const other of met) {
       other.met.delete(reg)
       const step = this.allSteps.get(other.id)
+      if (!answered && reg.unanswered) {
+        // Remove only the notice. The original repository identity still guards the rollback.
+        for (const entry of other.apart?.values() ?? []) entry.keys?.delete(reg.id)
+        if (step?.unsettled) step.innerRepositories = this.apartFolderNames(other)
+      }
       if (answered) this.overlap(reg, other)
       else if (step?.unsettled && other.met.size === 0) {
         delete step.unsettled
@@ -3561,7 +3571,7 @@ export class Checkpoints {
       }
       for (const next of open.followed ?? []) {
         const between = repositoryBetween(open.root, next.root)
-        if (between) this.setApart(open, between)
+        if (between) this.setApart(open, between, next)
         else if (begun.includes(next)) open.shared = true
       }
       close()
@@ -4088,7 +4098,8 @@ export class Checkpoints {
   /** The nested repositories of overlapping independent steps, as relative paths fit for the history file. */
   private apartFolderNames(open: Registration): string[] {
     const names: string[] = []
-    for (const root of open.apart?.keys() ?? []) {
+    for (const [root, entry] of open.apart ?? []) {
+      if (entry.keys?.size === 0) continue
       const name = relative(open.root, root).split(sep).join('/')
       if (isSafeRelativePath(name)) names.push(name)
     }
