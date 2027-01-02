@@ -62,6 +62,15 @@ ${bar('─')}
 ${bar('─')}
 ← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab`
 
+// The same signed-out screen in a wide pane, as captured inside the built app. Its path is shortened;
+// the frame rows and status row are the real shape.
+export const COPILOT_WIDE = `Please use /login to sign in to use Copilot
+/tmp/project Run on: This computer ctrl+e change environment
+╻${bar('▄', 145)}
+┃
+╹${bar('▀', 145)}
+← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab`
+
 const copilotFrame = (rows: string[]): string =>
   [`╭${bar('─', 78)}╮`, ...rows.map((r) => `│ ${r.padEnd(77)}│`), `╰${bar('─', 78)}╯`].join('\n')
 
