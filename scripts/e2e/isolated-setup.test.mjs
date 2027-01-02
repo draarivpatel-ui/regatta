@@ -2,7 +2,7 @@
 // and a failing setup keeps the agent from starting.
 
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launch } from './lib.mjs'
@@ -55,12 +55,11 @@ function keepShots(t, name) {
 
 async function waitForSavedSetup(profile, repo, command) {
   let saved
-  const root = realpathSync(repo)
   const end = Date.now() + 6000
   while (Date.now() < end && saved !== command) {
     try {
       const settings = JSON.parse(readFileSync(join(profile, 'regatta-settings.json'), 'utf8'))
-      saved = settings.prefs?.projectSetupCommands?.[root] ?? settings.prefs?.projectSetupCommands?.[repo]
+      saved = settings.prefs?.projectSetupCommands?.[repo]
     } catch {
       // The settings writer renames the file into place, so a read can catch the moment before it.
     }

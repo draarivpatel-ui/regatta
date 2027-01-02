@@ -1,6 +1,11 @@
 import { expect, it, vi } from 'vitest'
 import { SidePanel } from './SidePanel'
 
+vi.mock('react', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('react')>()
+  return { ...actual, useState: (initial: unknown) => [initial, vi.fn()] }
+})
+
 let root = ''
 vi.mock('../store/sessions', () => ({
   useSessions: (select: (state: unknown) => unknown) => select({ workspace: { root } })

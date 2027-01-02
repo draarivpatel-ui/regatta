@@ -147,7 +147,7 @@ export function StorageSection(): React.JSX.Element {
     setRemoving(true)
     setRemoveError(null)
     void bridge
-      .invoke('storage:removeWorktrees', paths, Object.fromEntries(chosen.map(({ path, repo, identity, state }) => [path, { repo, identity, state }])))
+      .invoke('storage:removeWorktrees', paths, Object.fromEntries(chosen.map(({ path, repo, identity, state, branch }) => [path, { repo, identity, state, branch }])))
       .then((next) => {
         acceptReport(next)
         setSelected(new Set())

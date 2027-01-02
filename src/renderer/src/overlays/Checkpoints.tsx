@@ -5,7 +5,7 @@ import { ChevronRight, RotateCcw, Undo2 } from 'lucide-react'
 import { agentDefinition } from '@shared/agents'
 import type { CheckpointStep, RollbackFile, RollbackResult } from '@shared/checkpoints'
 import { bridge } from '../lib/bridge'
-import { basename, cleanError } from '../lib/format'
+import { basename, cleanError, paneFolder, projectLabel } from '../lib/format'
 import { useSessions } from '../store/sessions'
 import { useUi } from '../store/ui'
 import { SlideOver } from '../components/overlay'
@@ -214,6 +214,11 @@ function StepRow({
               {plan.unrecorded}
             </p>
           )}
+          {plan?.innerWork && (
+            <p data-testid="checkpoint-inner-work" className="mt-1 text-[12px] leading-relaxed text-st-waiting [overflow-wrap:anywhere]">
+              {plan.innerWork}
+            </p>
+          )}
           {leftOut && <LeftOutLine note={leftOut} testId="checkpoint-plan-left-out" className="mt-1 text-[12px]" />}
           {planned && (
             <div className="mt-2 border-t border-line pt-1.5">
@@ -280,12 +285,17 @@ function ResultCard({
     )
   }
   return (
-    <div ref={card} tabIndex={-1} role="group" aria-label={[result.summary, result.unrecorded, leftOut?.text].filter(Boolean).join('. ')} data-testid="checkpoint-result" className="mb-1 outline-none rounded-lg border border-accent/30 bg-accent/[0.06] px-3 py-2.5">
+    <div ref={card} tabIndex={-1} role="group" aria-label={[result.summary, result.unrecorded, result.innerWork, leftOut?.text].filter(Boolean).join('. ')} data-testid="checkpoint-result" className="mb-1 outline-none rounded-lg border border-accent/30 bg-accent/[0.06] px-3 py-2.5">
       <p className="text-[12.5px] font-medium text-fg">{result.summary}</p>
       {result.verified && <p className="mt-0.5 text-[11px] text-st-idle">Every rewound file was read back and matched.</p>}
       {result.unrecorded && (
         <p data-testid="checkpoint-unrecorded" className="mt-0.5 text-[11.5px] leading-relaxed text-st-waiting [overflow-wrap:anywhere]">
           {result.unrecorded}
+        </p>
+      )}
+      {result.innerWork && (
+        <p data-testid="checkpoint-inner-work" className="mt-0.5 text-[11.5px] leading-relaxed text-st-waiting [overflow-wrap:anywhere]">
+          {result.innerWork}
         </p>
       )}
       {leftOut && <LeftOutLine note={leftOut} testId="checkpoint-result-left-out" className="mt-0.5 text-[11.5px]" />}
@@ -325,6 +335,7 @@ export function CheckpointsPanel({ onClose }: { onClose: () => void }): React.JS
   const sessionId = useUi((s) => s.checkpointsFor)
   const session = useSessions((s) => (sessionId ? s.sessions[sessionId] : undefined))
   const workspace = useSessions((s) => s.workspace?.root)
+  const panes = useSessions((s) => s.sessions)
   const cwd = session?.cwd ?? workspace
 
   // Null until the first answer: a pane without steps of its own begins with those of the project.
@@ -405,7 +416,11 @@ export function CheckpointsPanel({ onClose }: { onClose: () => void }): React.JS
   }
 
   const undone = result && result.direction !== 'redo' ? steps.find((s) => s.id === result.stepId) : undefined
-  const subtitle = session ? `${agentDefinition(session.agent).name} in ${basename(session.cwd)}` : cwd && basename(cwd)
+  const projects = [...new Set([...(workspace ? [workspace] : []), ...Object.values(panes).map((pane) => pane.project ?? pane.cwd)])]
+  const severalProjects = projects.length > 1
+  const place = session ? (session.project ?? session.cwd) : cwd
+  const placeName = session ? paneFolder(session, projects) : place ? (severalProjects ? projectLabel(place, projects) : basename(place)) : undefined
+  const subtitle = session && placeName ? `${agentDefinition(session.agent).name} in ${placeName}` : placeName
 
   return (
     <SlideOver title="Checkpoints" subtitle={subtitle} onClose={onClose} testId="checkpoints-panel">

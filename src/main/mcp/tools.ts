@@ -24,7 +24,7 @@ export interface McpTool {
 }
 
 export interface McpToolDeps {
-  workspace: () => WorkspaceInfo
+  workspace: () => Pick<WorkspaceInfo, 'root' | 'name'>
   gitStatus: () => Promise<GitStatus | null>
   sessions: () => SessionInfo[]
   /** Everything the pane has printed so far (raw terminal output with escape codes). */

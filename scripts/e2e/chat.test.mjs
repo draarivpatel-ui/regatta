@@ -6,6 +6,10 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { launch } from './lib.mjs'
 
+function invoke(win, channel, ...args) {
+  return win.evaluate(([c, a]) => window.regatta.invoke(c, ...a), [channel, args])
+}
+
 export default async function chat() {
   const dir = mkdtempSync(join(tmpdir(), 'regatta-chat-'))
   writeFileSync(join(dir, 'README.md'), 'start\n')
@@ -18,6 +22,36 @@ export default async function chat() {
     await win.waitForSelector('[data-testid="chat-mode"]', { timeout: 8000 })
     t.check('chat mode opens', (await win.locator('[data-testid="chat-mode"]').count()) === 1)
     await t.shot('01-chat-mode')
+  })
+
+  await t.step('a long sign-in name does not cover the model picker', async () => {
+    const longName = 'signinnamewithoutanybreaksandlongenough'
+    const account = await invoke(win, 'accounts:add', 'claude', longName)
+    await invoke(win, 'accounts:setDefault', 'claude', account.id)
+    await win.selectOption('[data-testid="chat-agent"]', 'claude')
+    await win.waitForSelector('[data-testid="chat-account"]', { timeout: 8000 })
+    for (const width of [960, 1040]) {
+      await t.app.evaluate(({ BrowserWindow }, { pageUrl, width: wanted }) => {
+        const target = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === pageUrl)
+        target?.setSize(wanted, 800)
+      }, { pageUrl: win.url(), width })
+      await win.waitForTimeout(150)
+      const measured = await win.evaluate(() => {
+        const accountButton = document.querySelector('[data-testid="chat-account"]')
+        const model = document.querySelector('[data-testid="chat-model"]')
+        if (!accountButton || !model) return { missing: true, overlap: 999, width: window.innerWidth }
+        const one = accountButton.getBoundingClientRect()
+        const two = model.getBoundingClientRect()
+        return {
+          missing: false,
+          overlap: Math.max(0, Math.min(one.right, two.right) - Math.max(one.left, two.left)),
+          width: window.innerWidth,
+          accountRight: one.right,
+          modelLeft: two.left
+        }
+      })
+      t.check(`the sign-in button stays off the model picker at ${width} px`, !measured.missing && measured.overlap <= 1, JSON.stringify(measured))
+    }
   })
 
   await t.step('start a new chat', async () => {

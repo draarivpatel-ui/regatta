@@ -6,7 +6,7 @@
 // doubt it says nothing, and the patterns in patterns.ts decide as before.
 //
 // The rows are those of the released sources:
-//   Codex 0.180.0        codex-rs/tui/src/bottom_pane (approval_overlay.rs, request_user_input)
+//   Codex 0.180.0        codex-rs/tui/src/bottom_pane (approval_overlay.rs, request_user_input, mcp_server_elicitation.rs)
 //   Gemini CLI 0.74.1    packages/cli/src/ui/components/messages/ToolConfirmationMessage.tsx, AskUserDialog.tsx
 //   Qwen Code 0.35.1     screens, ToolConfirmationMessage.tsx and LoadingIndicator.tsx
 //   OpenCode 2.7.0       packages/tui/src/routes/session/permission.tsx and form.tsx
@@ -64,6 +64,157 @@ function confirmation(rows: string[]): boolean {
  */
 const GEMINI_QUESTION = /^Enter to (?:select|submit)(?: · [^·]+)* · Esc to cancel\s*$/
 
+/** Copilot's numbered selection dialogs end in these key hints, wrapped onto several rows in a narrow pane. */
+const COPILOT_KEYS_TEXT = '↑/↓ to navigate · enter to select · esc to cancel'
+const COPILOT_KEYS_COMPACT = COPILOT_KEYS_TEXT.replace(/\s+/gu, '')
+const COPILOT_SCROLL_KEYS_COMPACT = '↑/↓tonavigate·pgup/pgdntoscroll·entertoselect·esctocancel'
+const copilotCompact = (row: string): string => unframed(row).replace(/\s+/gu, '')
+const copilotRule = (row: string | undefined): boolean =>
+  row !== undefined && (/^[─━\s]+$/u.test(unframed(row).trim()) || /^(?:╻▄+|╹▀+)$/u.test(row.trim()))
+const copilotInput = (row: string | undefined): boolean => row !== undefined && /^(?:❯|┃)(?:\s|$)/u.test(row.trim())
+const copilotBottomFrame = (row: string): boolean => row.trimStart().startsWith('╰')
+
+/** The rows a key hint stands on, or null. The wrap can split it inside a word. */
+function copilotJoinedKeys(rows: string[], compact: string): { start: number; end: number } | null {
+  for (let end = 0; end < rows.length; end++) {
+    let text = ''
+    for (let start = end; start >= 0 && end - start < 3; start--) {
+      text = copilotCompact(rows[start]!) + text
+      if (text === compact) return { start, end }
+      if (text.length >= compact.length) break
+    }
+  }
+  return null
+}
+
+function copilotKeys(rows: string[]): { start: number; end: number; scrolled: boolean } | null {
+  const scrolled = copilotJoinedKeys(rows, COPILOT_SCROLL_KEYS_COMPACT)
+  if (scrolled) return { ...scrolled, scrolled: true }
+  const plain = copilotJoinedKeys(rows, COPILOT_KEYS_COMPACT)
+  return plain ? { ...plain, scrolled: false } : null
+}
+
+/** The first row of a wrapped Copilot question before `end`, or null. Output above it is no part of it. */
+function copilotQuestionStart(rows: string[], end: number, compact: string): number | null {
+  for (let start = 0; start < end; start++) {
+    let text = ''
+    for (let row = start; row < end && row - start < 3; row++) {
+      text += copilotCompact(rows[row]!).toLowerCase()
+      if (text === compact) return start
+      if (text.length >= compact.length) break
+    }
+  }
+  return null
+}
+
+/** Copilot's sign-in picker has no cancel hint. Its rows can wrap in a narrow pane, so join them before matching. */
+function copilotAccountPicker(rows: string[]): { rows: string[] } | null {
+  const keys = copilotJoinedKeys(rows, '↑/↓tonavigate·entertoselect')
+  if (!keys || keys.end !== rows.length - 1) return null
+  const question = copilotQuestionStart(rows, keys.start, 'whataccountdoyouwanttologinto?')
+  if (question === null) return null
+  const before = rows.slice(question, keys.start).map(copilotCompact).join('').toLowerCase()
+  if (!before.includes('1.github.com') || !before.includes('2.githubenterprisecloud')) return null
+  return { rows: rows.slice(question, keys.end + 1) }
+}
+
+/**
+ * Copilot draws numbered choices inside its frame, with one pointer. The trust question, permission menus and
+ * pickers share that shape; all of them wait for the person, whatever the exact choice words are. The return
+ * is cut to the dialog itself: Copilot's input and status rows below it change while the same question waits.
+ * A scrollable menu can show only some of its choices, and the theme menu puts the keys under the bottom frame.
+ */
+function copilotNumberedDialog(rows: string[]): { rows: string[] } | null {
+  const keys = copilotKeys(rows)
+  if (!keys) return null
+
+  // The live dialog usually ends at its own bottom frame after the keys. The color mode menu puts
+  // the keys under that frame instead, so both orders count. A permission menu can leave Copilot's
+  // awaiting-approval status on the bottom row or just under it.
+  let bottom = -1
+  for (let i = keys.end + 1; i < rows.length; i++) {
+    if (copilotBottomFrame(rows[i]!)) {
+      bottom = i
+      break
+    }
+    if (!FRAME.test(rows[i]!) && rows[i]!.trim() !== '') break
+  }
+  if (bottom === -1 && keys.start > 0 && copilotBottomFrame(rows[keys.start - 1]!)) bottom = keys.start - 1
+  if (bottom === -1) return null
+
+  const choicesEnd = bottom < keys.start ? bottom : keys.start
+  let next = 0
+  let count = 0
+  let pointers = 0
+  let first = -1
+  let highest = -1
+  let i = choicesEnd - 1
+  while (i >= 0 && FRAME.test(rows[i]!)) i--
+  for (; i >= 0; i--) {
+    const choice = CHOICE.exec(unframed(rows[i]!))
+    if (!choice) {
+      // A narrow pane wraps a long choice onto rows of their frame that have no number.
+      if (rows[i]!.trimStart().startsWith('│')) continue
+      break
+    }
+    const n = Number(choice[2])
+    if (count === 0) next = n
+    else if (n !== next - 1) return null
+    if (choice[1]) pointers++
+    count++
+    next = n
+    highest = i
+    if (n === 1) {
+      first = i
+      break
+    }
+  }
+  // Scrolled down in a short pane, the first choice is out of view and the question still waits.
+  if (keys.scrolled && first === -1) first = highest
+  if (first === -1 || pointers !== 1 || (count < 2 && !keys.scrolled)) return null
+
+  const trust = rows.slice(0, bottom).map(copilotCompact).join('').toLowerCase().includes('doyoutrustthefiles')
+  let inputAt = -1
+  for (let at = bottom + 1; at + 2 < rows.length; at++) {
+    if (copilotRule(rows[at]) && copilotInput(rows[at + 1]) && copilotRule(rows[at + 2])) {
+      inputAt = at
+      break
+    }
+  }
+  const interfaceRow = (index: number): boolean => index < keys.start || index > keys.end
+  if (inputAt !== -1) {
+    // Copilot leaves at most two interface rows (the sign-in line and the folder line) above its input box.
+    // In a narrow pane those rows wrap. A signed-out trust question is before the first turn, so when those
+    // rows begin with its sign-in line they are still its chrome however often they wrapped. Output before
+    // them means that the question was answered. Any other question keeps the two-row rule: more rows are
+    // output and the frame is only what an answer left behind.
+    const between = rows
+      .slice(bottom + 1, inputAt)
+      .filter((row, at) => interfaceRow(bottom + 1 + at) && row.trim() !== '' && !FRAME.test(row))
+    const signedOutTrust = trust && copilotCompact(between.join('')).toLowerCase().startsWith('pleaseuse/logintosignintousecopilot')
+    if (!signedOutTrust && between.length > 2) return null
+  } else if (
+    !rows
+      .slice(bottom + 1)
+      .every((row, at) => !interfaceRow(bottom + 1 + at) || row.trim() === '' || FRAME.test(row) || unframed(row).includes('awaiting approval'))
+  ) {
+    return null
+  }
+
+  let top = first
+  for (let at = first - 1; at >= 0; at--) {
+    if (rows[at]!.trimStart().startsWith('╭')) {
+      top = at
+      break
+    }
+  }
+  const cut = rows.slice(top, bottom + 1)
+  const frameEnd = /^[\s\u2500-\u257f█▀▄]+/u.exec(rows[bottom]!)?.[0].trimEnd()
+  if (frameEnd) cut[cut.length - 1] = frameEnd
+  if (keys.start > bottom) cut.push(...rows.slice(keys.start, keys.end + 1))
+  return { rows: cut }
+}
+
 function geminiQuestion(rows: string[]): boolean {
   let i = rows.length - 1
   while (i >= 0 && FRAME.test(rows[i]!)) i--
@@ -96,17 +247,28 @@ function qwenQueuedDialog(rows: string[]): string[] | null {
 }
 
 const CODEX_CONFIRM = /^\s*Press \S+ to confirm or \S+ to (?:cancel|go back)(?: or \S+ to open thread)?\s*$/
+const CODEX_SUBMIT = /^.{1,12} to submit(?: answer| all)?$/u
 const CODEX_TIP =
-  /^(?:option \d+\/\d+|tab to add notes|tab or esc to clear notes|.{1,12} to submit (?:answer|all)|←\/→ to navigate questions|.{1,20} change question|.{1,12} to interrupt)$/u
+  /^(?:option \d+\/\d+|tab to add notes|tab or esc to clear notes|←\/→ to navigate (?:questions|fields)|.{1,20} change (?:question|field)|.{1,12} to (?:interrupt|decline|cancel))$/u
 
-/** The key hints under the questions Codex asks. In a narrow pane they take several rows. */
+/**
+ * The key hints under the questions Codex asks. In a narrow pane they take several rows, broken only between two
+ * hints. A form of an MCP server always ends with "esc to cancel", and a wrong answer puts its error before the hints.
+ */
 function codexForm(rows: string[]): boolean {
+  let cancel = false
   for (let i = rows.length - 1; i >= 0; i--) {
-    const tips = rows[i]!.trim().split(' | ')
-    if (!tips.every((tip) => CODEX_TIP.test(tip))) return false
-    if (tips.some((tip) => / to submit (?:answer|all)$/.test(tip))) return true
+    let tips = rows[i]!.trim().split(' | ')
+    if (tips.length > 1 && CODEX_SUBMIT.test(tips[1]!) && (cancel || tips.includes('esc to cancel'))) tips = tips.slice(1)
+    if (!tips.every(codexTip)) return false
+    cancel ||= tips.includes('esc to cancel')
+    if (tips.some((tip) => / to submit (?:answer|all)$/.test(tip) || (cancel && CODEX_SUBMIT.test(tip)))) return true
   }
   return false
+}
+
+function codexTip(tip: string): boolean {
+  return CODEX_SUBMIT.test(tip) || CODEX_TIP.test(tip)
 }
 
 const CODEX_MODEL_MENU_KEYS = /^\s*enter\/esc confirm · (?:⌃|\^|ctrl\+)c quit\s*$/u
@@ -225,6 +387,20 @@ export function openDialog(agent: AgentKind, rows: string[]): Dialog | null {
       if (queued) rows = queued
       else rows = rows.slice(-8)
       if (queued || qwenWaits(last) || confirmation(rows)) label = PERMISSION
+      break
+    }
+    case 'copilot': {
+      const open = copilotNumberedDialog(rows)
+      if (open) {
+        rows = open.rows
+        label = QUESTION
+      } else {
+        const account = copilotAccountPicker(rows)
+        if (account) {
+          rows = account.rows
+          label = QUESTION
+        }
+      }
       break
     }
     case 'opencode': {

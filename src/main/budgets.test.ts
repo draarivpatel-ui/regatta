@@ -68,6 +68,15 @@ describe('BudgetGuard', () => {
     return { guard, emitted, usageCalls: () => calls }
   }
 
+  it('ignores a saved budget for an agent whose usage Regatta does not measure', async () => {
+    await writeFile(join(dataDir, 'budgets.json'), JSON.stringify({ daily: { copilot: 1 }, ledger: {} }), 'utf8')
+    const { guard } = makeGuard()
+    expect(guard.prefs().daily['copilot']).toBe(1)
+    expect(await guard.states()).toEqual([])
+    expect(guard.set('copilot', 2).daily['copilot']).toBe(1)
+    expect(await guard.states()).toEqual([])
+  })
+
   it('uses the newer completed scan when parallel budget checks finish out of order', async () => {
     let finish!: (summary: UsageSummary) => void
     const usage = vi.fn(async () => emptySummary())

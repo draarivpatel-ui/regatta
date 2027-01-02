@@ -12,6 +12,7 @@ import { GitWorktrees } from './git/GitWorktrees'
 import { RequestGate } from './git/requestGate'
 import { RefreshLoop } from './git/refreshLoop'
 import { cleanError } from './git/errors'
+import { basename, projectLabel } from '../lib/format'
 
 const STATUS_ORDER = ['U', 'M', 'A', 'D', 'R', 'C', '?']
 
@@ -46,10 +47,12 @@ function busyBannerText(busy: string): string {
   return `A ${busy} is in progress. Finish it in a terminal.`
 }
 
-export function GitPanel(): React.JSX.Element {
+export function GitPanel({ onScope }: { onScope?: (scope: { text: string; title: string } | null) => void } = {}): React.JSX.Element {
   const focusedId = useSessions((s) => s.focusedId)
   const sessions = useSessions((s) => s.sessions)
-  const focusedCwd = (focusedId ? sessions[focusedId]?.cwd : null) ?? null
+  const focusedSession = focusedId ? sessions[focusedId] : undefined
+  const focusedCwd = focusedSession?.cwd ?? null
+  const focusedProject = focusedSession ? (focusedSession.project ?? focusedSession.cwd) : null
   const workspace = useSessions((s) => s.workspace)
   const ready = useSessions((s) => s.ready)
   const projectCwd = workspace?.root ?? null
@@ -64,6 +67,7 @@ export function GitPanel(): React.JSX.Element {
   const [shown, setShown] = useState<Shown | null>(null)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [folderProblem, setFolderProblem] = useState<'folder-missing' | 'path-not-folder' | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [diff, setDiff] = useState<ShownDiff | null>(null)
   const [commitVersion, setCommitVersion] = useState(0)
@@ -84,7 +88,14 @@ export function GitPanel(): React.JSX.Element {
     const ticket = overviewGate.current.begin(target)
     setLoading(true)
     try {
-      const data = await bridge.invoke('git:overview', target)
+      const answer = await bridge.invoke('git:overview', target)
+      if (!overviewGate.current.isCurrent(ticket, folderRef.current)) return
+      if (!answer.ok) {
+        setLoadError(answer.message)
+        setFolderProblem(answer.code)
+        return
+      }
+      const data = answer.overview
       let head: string | null = null
       if (data?.detached) {
         try {
@@ -96,9 +107,11 @@ export function GitPanel(): React.JSX.Element {
       if (!overviewGate.current.isCurrent(ticket, folderRef.current)) return
       setShown({ folder: target, data, head, at: Date.now() })
       setLoadError(null)
+      setFolderProblem(null)
     } catch (err) {
       if (!overviewGate.current.isCurrent(ticket, folderRef.current)) return
       setLoadError(cleanError(err, 'Could not read this folder'))
+      setFolderProblem(null)
     } finally {
       if (overviewGate.current.isCurrent(ticket, folderRef.current)) setLoading(false)
     }
@@ -109,6 +122,7 @@ export function GitPanel(): React.JSX.Element {
     setShown(null)
     setDiff(null)
     setLoadError(null)
+    setFolderProblem(null)
     setActionError(null)
     savedScroll.current = 0
   }, [folder])
@@ -147,6 +161,7 @@ export function GitPanel(): React.JSX.Element {
         if (overviewGate.current.isCurrent(ticket, folderRef.current)) {
           setShown((prev) => ({ folder: target, data, head: prev && prev.folder === target ? prev.head : null, at: Date.now() }))
           setLoadError(null)
+          setFolderProblem(null)
         }
       } catch (err) {
         if (folderRef.current === target) setActionError(cleanError(err, `Could not ${kind} the file`))
@@ -194,6 +209,20 @@ export function GitPanel(): React.JSX.Element {
     refreshNow()
   }, [refreshNow])
 
+  const isPaneView = view === 'pane' && paneCwd !== null
+  const projectPaths = [...new Set([...(projectCwd ? [projectCwd] : []), ...Object.values(sessions).map((session) => session.project ?? session.cwd)])]
+  const severalProjects = projectPaths.length > 1
+  const paneProjectName = focusedProject ? projectLabel(focusedProject, projectPaths) : null
+  const paneScopeTitle = focusedProject && focusedProject !== folder ? `Pane project: ${focusedProject}\nRuns in ${folder}` : `Pane folder: ${folder}`
+  const openProjectName = folder ? projectLabel(folder, projectPaths) : null
+  const scopeText = !folder || !severalProjects ? null : isPaneView ? `Pane project: ${paneProjectName ?? basename(folder)}` : `Open project: ${openProjectName ?? basename(folder)}`
+  const scopeTitle = !folder || !severalProjects ? null : isPaneView ? paneScopeTitle : `Open project: ${folder}`
+
+  useEffect(() => {
+    onScope?.(scopeText && scopeTitle ? { text: scopeText, title: scopeTitle } : null)
+    return () => onScope?.(null)
+  }, [onScope, scopeText, scopeTitle])
+
   if (!ready) {
     return (
       <div className="flex h-full flex-col items-center justify-center px-6 text-center">
@@ -219,13 +248,13 @@ export function GitPanel(): React.JSX.Element {
         : 'Detached HEAD'
       : (overview.branch ?? 'No branch')
   const upstreamInfo = overview?.upstream ? `${overview.ahead} ahead, ${overview.behind} behind` : null
-  const isPaneView = view === 'pane' && paneCwd !== null
+  const folderMissing = folderProblem !== null
 
   return (
     <div className="flex h-full flex-col" data-testid="git-panel">
       <header className="flex h-[38px] shrink-0 items-center gap-2 border-b border-line px-3">
         <GitBranch size={16} className="shrink-0 text-accent" />
-        <span className="flex-1 truncate font-mono text-[12.5px] font-medium" data-testid="git-branch">
+        <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] font-medium" data-testid="git-branch">
           {branchDisplay}
         </span>
         {upstreamInfo && <span className="shrink-0 text-[11px] text-faint">{upstreamInfo}</span>}
@@ -324,7 +353,7 @@ export function GitPanel(): React.JSX.Element {
         )}
         {overview && (
           <div className="flex min-h-full flex-col" data-stale={loadError ? 'true' : undefined}>
-            {stagedFiles.length === 0 && changedFiles.length === 0 && (
+            {stagedFiles.length === 0 && changedFiles.length === 0 && !folderMissing && (
               <div className="flex flex-col items-center justify-center px-6 py-8 text-center">
                 <GitBranch size={24} className="mb-2 text-faint" />
                 <p className="text-[12.5px] text-muted">No changes.</p>

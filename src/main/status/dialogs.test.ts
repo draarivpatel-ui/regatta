@@ -68,6 +68,37 @@ const CODEX_FORM_TEXT = `  Question 2/2 (2 unanswered)
 
   enter to submit all | ⌃p / ⌃n change question | esc to interrupt`
 
+const CODEX_MCP_APPROVAL = `  Field 1/1
+  Allow this request?
+
+  › 1. Allow                   Run the tool and continue
+    2. Allow for this session  Run the tool and remember this choice for this session
+    3. Always allow            Run the tool and remember this choice for future tool calls
+    4. Cancel                  Cancel this tool call
+
+  enter to submit | esc to cancel`
+
+const CODEX_MCP_BOOLEAN = `  Field 1/1 (1 required unanswered)
+  Server: server-1 (environment env-b)
+
+  Allow this request?
+  Confirm
+  Approve the pending action.
+
+  › 1. True
+    2. False
+
+  enter to submit | f6 to decline | esc to cancel`
+
+const CODEX_MCP_TEXT = `  Field 1/1 (1 required unanswered)
+  Server: server-1
+
+  Enter a name
+
+  › Type your answer
+
+  ⌃x enter to submit | f6 to decline | esc to cancel`
+
 const CODEX_FORM_UNANSWERED = `  Submit with unanswered questions?
   2 unanswered questions
 
@@ -318,6 +349,151 @@ const AIDER_OUTPUT = 'Add 1.2k tokens of command output to the chat? (Y)es/(N)o 
 const AIDER_NEWS = "Would you like to see what's new in this version? (Y)es/(N)o [Yes]: "
 const AIDER_TYPING = 'Attempt to fix lint errors? (Y)es/(N)o [Yes]: n'
 
+
+// Copilot CLI's folder trust dialog: framed rows, three numbered choices and its key hints at the bottom.
+// The wide rows are cut down to the shape the real capture showed; the narrow rows are wrapped by the tests.
+const COPILOT_TRUST = `│ Do you trust the files in this folder?                                       │
+│                                                                              │
+│ ❯ 1. Yes                                                                     │
+│   2. Yes, and remember this folder for future sessions                       │
+│   3. No (Esc)                                                                │
+│                                                                              │
+│ ↑/↓ to navigate · enter to select · esc to cancel                            │
+╰──────────────────────────────────────────────────────────────────────────────╯`
+
+const COPILOT_CHROME = `Please use /login to sign in to use Copilot
+/tmp/projectRun on: This computer ctrl+e change environment
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab`
+
+// Copilot's wide input frame, from the real in-app capture with the path and width shortened.
+const COPILOT_WIDE_CHROME = `Please use /login to sign in to use Copilot
+/tmp/project Run on: This computer ctrl+e change environment
+╻${'▄'.repeat(99)}
+┃
+╹${'▀'.repeat(99)}
+← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab`
+
+// Copilot 1.0.129's trust question in shorter panes: scrolling is in the keys, and only the first choice may fit.
+const COPILOT_TRUST_SCROLL_WIDE = `[Current] Sessions Issues Pull requests Gists
+ ┃
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ Confirm folder trust                                                         │
+│ ──────────────────────────────────────────────────────────────────────────── │
+│ or run code and shell commands. It will remember your permissions for the    │
+│ rest of this session.                                                        │
+│                                                                              │
+│ Git commands run in this folder may use configuration from the enclosing     │
+│ repository and execute programs configured by that repository.               │
+│                                                                              │
+│ Do you trust the files in this folder?                                       │
+│                                                                              │
+│ ❯ 1. Yes                                                                     │
+│                                                                              │
+│ ↑/↓ to navigate · pgup/pgdn to scroll · enter to select · esc to cancel      │
+╰──────────────────────────────────────────────────────────────────────────────╯`
+
+const COPILOT_TRUST_SCROLL_NARROW = `[Current] Sessions Issues Pull requests Gists
+ ┃
+╭──────────────────────────────────────────────────────────╮
+│ Confirm folder trust                                     │
+│ ──────────────────────────────────────────────────────── │
+│ Do you trust the files in this folder?                   │
+│                                                          │
+│ ❯ 1. Yes                                                 │
+│                                                          │
+│ ↑/↓ to navigate · pgup/pgdn to scroll · enter to select  │
+│ · esc to cancel                                          │
+╰──────────────────────────────────────────────────────────╯`
+
+const COPILOT_TRUST_SCROLL_SHORT = `[Current] Sessions Issues Pull requests Gists
+ ┃
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Confirm folder trust                                                                             │
+│ ──────────────────────────────────────────────────────────────────────────────────────────────── │
+│ ❯ 1. Yes                                                                                         │
+│                                                                                                  │
+│ ↑/↓ to navigate · pgup/pgdn to scroll · enter to select · esc to cancel                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯`
+
+// Copilot 1.0.129's color mode menu draws the key hints below the bottom frame.
+const COPILOT_THEME = `[Current] Sessions Issues Pull requests Gists
+ Defaults for future sessions: unchanged. ┃
+ ┃
+ ● MCP Servers reloaded: 0 servers connected ┃
+ ┃
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ Select a Color Mode                                                          │
+│ Color modes control Copilot's semantic colors.                               │
+│ ──────────────────────────────────────────────────────────────────────────── │
+│   1. Default                                                                 │
+│ ❯ 2. GitHub ✓                                                                │
+│   3. Dim                                                                     │
+│   4. Contrast                                                                │
+│   5. Colorblind                                                              │
+│                                                                              │
+│ GitHub Dark & Light theme                                                    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ ↑/↓ to navigate · enter to select · esc to cancel`
+
+// The permission menu of the real Copilot 1.0.129 capture, with Copilot's approval note on the frame row.
+const COPILOT_PERMISSION_CAPTURED = `╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Probe permission prompt│
+│ ──────────────────────────────────────────────────────────────────────────────────────────────── │
+│ ╭──────────────────────────────────────────────────────────────────────────────────────────────╮ │
+│ │ touch probe-permission.txt│ │
+│ ╰──────────────────────────────────────────────────────────────────────────────────────────────╯ │
+││
+│ Do you want to run this command?│
+││
+│ ❯ 1. Yes│
+│   2. Yes, and don't ask again for \`touch\` in this directory (/tmp/project)│
+│   3. No, and tell Copilot what to do differently (Esc to stop)                                   │
+││
+│ ↑/↓ to navigate · enter to select · esc to cancel                                                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯! Probe permission prompt · awaiting approval`
+
+const hardWrap = (text: string, width: number): string[] => {
+  const rows: string[] = []
+  for (let at = 0; at < text.length; at += width) rows.push(text.slice(at, at + width))
+  return rows
+}
+
+const copilotTrustAt = (width: number): string => {
+  const inner = width - 4
+  const rows = [
+    'Do you trust the files in this folder?',
+    '❯ 1. Yes',
+    '2. Yes, and remember this folder for future sessions',
+    '3. No (Esc)',
+    '↑/↓ to navigate · enter to select · esc to cancel'
+  ].flatMap((row) => hardWrap(row, inner))
+  return `${rows.map((row) => `│ ${row.padEnd(inner)} │`).join('\n')}\n╰${'─'.repeat(width - 2)}╯`
+}
+
+const copilotChromeAt = (width: number): string =>
+  [
+    'Please use /login to sign in to use Copilot',
+    '/tmp/project Run on: This computer ctrl+e change environment',
+    '─'.repeat(width),
+    '❯',
+    '─'.repeat(width),
+    '← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab'
+  ].flatMap((row) => hardWrap(row, width)).join('\n')
+
+const copilotAccountAt = (width: number): string => {
+  const inner = width - 4
+  const rows = [
+    'What account do you want to log into?',
+    '❯ 1. GitHub.com',
+    '2. GitHub Enterprise Cloud with data residency (*.ghe.com)',
+    '↑/↓ to navigate · enter to select'
+  ].flatMap((row) => hardWrap(row, inner))
+  return rows.map((row) => `│ ${row.padEnd(inner)} │`).join('\n')
+}
+
 const SIGNALS: Partial<Record<AgentKind, SignalSource>> = { codex: 'notify' }
 
 function tracker(agent: AgentKind): StatusTracker {
@@ -457,6 +633,16 @@ describe('open dialogs', () => {
   const open: Array<[AgentKind, string, string]> = [
     ['codex', 'a command', CODEX_COMMAND],
     ['codex', 'a command of another thread', CODEX_OTHER_THREAD],
+    ['codex', 'an MCP approval', CODEX_MCP_APPROVAL],
+    ['codex', 'an MCP boolean field', CODEX_MCP_BOOLEAN],
+    ['codex', 'an MCP text field with a key chord', CODEX_MCP_TEXT],
+    ['codex', 'a narrow MCP approval', CODEX_MCP_APPROVAL.replace(' | esc', '\n  esc')],
+    ['codex', 'a narrow MCP boolean field', CODEX_MCP_BOOLEAN.replaceAll(' | ', '\n  ')],
+    ['codex', 'a narrow MCP text field', CODEX_MCP_TEXT.replace(' | f6', '\n  f6')],
+    ['codex', 'several MCP fields', 'enter to submit all | ←/→ to navigate fields | ⌃p / ⌃n change field | esc to cancel'],
+    ['codex', 'an MCP form with an error', CODEX_MCP_TEXT.replace('⌃x enter', 'Answer required fields before submitting. | enter')],
+    ['codex', 'a narrow MCP form with an error', CODEX_MCP_TEXT.replace('⌃x enter', 'Answer required fields before submitting. | enter').replace(' | esc', '\n  esc')],
+    ['codex', 'an answer that ends with a bar', CODEX_FORM_TEXT.replace('Type your answer (optional)', 'ls |')],
     ['codex', 'a question form', CODEX_FORM],
     ['codex', 'a question form in a narrow pane', CODEX_FORM_NARROW],
     ['codex', 'a question form with notes', CODEX_FORM_NOTES],
@@ -485,6 +671,7 @@ describe('open dialogs', () => {
     ['opencode', 'the reason being typed beside the line', `${OPENCODE_REASON_TYPED}\n  ┃`],
     ['opencode', 'a form beside the line', beside(OPENCODE_FORM)],
     ['opencode', 'a form with one field beside the line', beside(OPENCODE_FORM_SINGLE)],
+    ['copilot', 'the folder trust question', COPILOT_TRUST],
     ['grok', 'an edit', GROK_EDIT],
     ['grok', 'an edit in a narrow pane', GROK_EDIT_NARROW],
     ['grok', 'a question', GROK_QUESTION],
@@ -506,9 +693,87 @@ describe('open dialogs', () => {
     if (/press enter to confirm|allow edits/i.test(screen)) return
     for (const end of ['\n> ', '\nAll done.\n> ']) expect(read(agent, screen + end)).not.toBe('waiting')
   })
+
+  it('copilot reads the trust question above either live input frame', () => {
+    expect(read('copilot', `${COPILOT_TRUST}\n${COPILOT_CHROME}`)).toBe('waiting')
+    expect(read('copilot', `${COPILOT_TRUST}\n${COPILOT_WIDE_CHROME}`)).toBe('waiting')
+  })
+
+  it('copilot does not read an answered trust question above the live input rows', () => {
+    expect(read('copilot', `${COPILOT_TRUST}\nAll done.\n${COPILOT_CHROME}`)).not.toBe('waiting')
+    expect(read('copilot', `${COPILOT_TRUST}\nAll done.\n${COPILOT_WIDE_CHROME}`)).not.toBe('waiting')
+  })
+
+  it.each([40, 60, 80, 120])('copilot reads the trust question in a %i column pane', (width) => {
+    expect(read('copilot', `${copilotTrustAt(width)}\n${copilotChromeAt(width)}`)).toBe('waiting')
+  })
+
+  it('copilot keeps a scrolled trust question waiting through the resize sizes', () => {
+    const s = tracker('copilot')
+    s.onInput('do the task\r')
+    for (const screen of [COPILOT_TRUST, COPILOT_TRUST_SCROLL_WIDE, COPILOT_TRUST_SCROLL_NARROW, COPILOT_TRUST_SCROLL_SHORT, COPILOT_TRUST]) {
+      s.onScreen(screen)
+      expect(s.get().state).toBe('waiting')
+    }
+  })
+
+  it('copilot keeps a question waiting when its first choice is scrolled out of view', () => {
+    const s = tracker('copilot')
+    s.onInput('do the task\r')
+    s.onScreen(COPILOT_TRUST_SCROLL_SHORT)
+    const waiting = s.get()
+    s.onScreen(COPILOT_TRUST_SCROLL_SHORT.replace('❯ 1. Yes', '❯ 2. Yes'))
+    expect(s.get()).toEqual(waiting)
+    expect(s.get().state).toBe('waiting')
+  })
+
+  it('copilot reads the color mode menu with its keys below the frame', () => {
+    expect(read('copilot', COPILOT_THEME)).toBe('waiting')
+  })
+
+  it.each([40, 50, 125])('copilot reads the account picker in a %i column pane', (width) => {
+    expect(read('copilot', copilotAccountAt(width))).toBe('waiting')
+  })
+
+  it('keeps the account picker identity when a banner above it changes', () => {
+    const s = tracker('copilot')
+    s.onInput('/login\r')
+    s.onScreen(`first banner\n${copilotAccountAt(50)}`)
+    expect(s.get().state).toBe('waiting')
+    s.onInput('\x1b')
+    expect(s.get().state).toBe('working')
+    s.onScreen(`second banner\n${copilotAccountAt(50)}`)
+    expect(s.get().state).toBe('working')
+  })
+
+  it('copilot reads the captured permission menu with its approval status on or under the frame', () => {
+    expect(read('copilot', COPILOT_PERMISSION_CAPTURED)).toBe('waiting')
+    expect(read('copilot', `${COPILOT_PERMISSION_CAPTURED}\n! Probe permission prompt · awaiting approval`)).toBe('waiting')
+  })
+
+  it('copilot does not read the captured permission menu after it was cancelled', () => {
+    const closed = `${COPILOT_PERMISSION_CAPTURED}\n ● Operation cancelled by user\n${COPILOT_CHROME}`
+    expect(read('copilot', closed)).not.toBe('waiting')
+  })
+
+  it('copilot dialog identity leaves the changing input and status rows out', () => {
+    const s = tracker('copilot')
+    s.onInput('do the task\r')
+    s.onScreen(`${COPILOT_TRUST}\n${COPILOT_CHROME}`)
+    expect(s.get().state).toBe('waiting')
+    expect(s.dialog()).toContain('1. Yes')
+    expect(s.dialog()).not.toContain('open sidebar')
+    expect(s.dialog()).not.toContain('Please use /login')
+  })
 })
 
 describe('answers about dialogs', () => {
+  it('keeps Codex working when the cancel hint appears without a submit hint', () => {
+    expect(read('codex', 'Working (3s • esc to cancel)')).toBe('working')
+    expect(read('codex', 'f6 to decline | esc to cancel')).not.toBe('waiting')
+    expect(read('codex', 'Fill in the form and then\nPress enter to submit')).not.toBe('waiting')
+  })
+
   const closed: Array<[AgentKind, string]> = [
     // The three screens of the last review.
     ['gemini', 'The prompt ended this way:\nApply this change?\n❯ Allow once\nYes, I applied it and verified the result.\n> '],

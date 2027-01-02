@@ -2,10 +2,13 @@
 // by mkdtemp; one symlinked folder proves the comparison is canonical, not string equality.
 
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
-import { canonical, related } from './paths'
+import { afterAll, describe, expect, it, vi } from 'vitest'
+import { canonical, folderIdentity, related } from './paths'
+
+vi.mock('node:fs/promises', { spy: true })
 
 const cleanupDirs: string[] = []
 
@@ -62,5 +65,50 @@ describe('related', () => {
     const link2 = join(root, 'link2')
     symlinkSync(real, link2)
     expect(canonical(join(link2, 'deep', 'folder'))).toBe(join(realpathSync(real), 'deep', 'folder'))
+  })
+})
+
+describe('folderIdentity', () => {
+  it('answers null after a second without starting more work on a stalled drive, then retries once it answers', async () => {
+    const root = temp('rg-paths-slow-')
+    let release!: (path: string) => void
+    const stalled = new Promise<string>((resolve) => { release = resolve })
+    const lookup = vi.mocked(realpath).mockClear().mockImplementationOnce(() => stalled)
+    vi.useFakeTimers()
+    try {
+      const answer = vi.fn()
+      void folderIdentity(root).then(answer)
+      await vi.advanceTimersByTimeAsync(999)
+      expect(answer).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(answer).toHaveBeenCalledWith(null)
+      await expect(folderIdentity(root)).resolves.toBeNull()
+      expect(lookup).toHaveBeenCalledTimes(1)
+      release(root)
+      await vi.waitFor(async () => expect(await folderIdentity(root)).not.toBeNull())
+      expect(lookup).toHaveBeenCalledTimes(2)
+    } finally {
+      release(root)
+      lookup.mockReset()
+      vi.useRealTimers()
+    }
+  })
+
+  it('gives a symlinked folder the identity of the real folder it points at', async () => {
+    const root = temp('rg-paths-id-')
+    const real = join(root, 'real')
+    mkdirSync(real)
+    const link = join(root, 'link')
+    symlinkSync(real, link)
+    const a = await folderIdentity(real)
+    const b = await folderIdentity(link)
+    expect(a).not.toBeNull()
+    expect(b).toEqual(a)
+    expect(b!.path).toBe(realpathSync(real))
+  })
+
+  it('answers null for a missing folder instead of throwing', async () => {
+    const root = temp('rg-paths-id-')
+    await expect(folderIdentity(join(root, 'gone'))).resolves.toBeNull()
   })
 })

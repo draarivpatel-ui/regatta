@@ -24,8 +24,10 @@ project's own checks decide which change to keep. Nothing reaches the user's bra
    worktree at the committed tip, so the lane's own folder stays exactly as committed.
 6. **Decide** with the gates below once every lane has ended.
 7. **Merge** (user clicks): through `mergeIntoCurrentBranch` (see `docs/design/safety.md`). The
-   target branch and HEAD are captured when the user clicks; the merge refuses if they changed, if a
-   merge, rebase, cherry-pick or revert is in progress, or if tracked files have uncommitted changes.
+   first Git command reads the branch. Regatta records its commit and checks both again
+   right before writing. The merge refuses if they changed, if a merge, rebase,
+   cherry-pick or revert is in progress, or if tracked files have uncommitted changes.
+   Regatta can miss a branch switch before Git first reads the branch or during the final check before writing.
    The winner's tested commit (not its branch name) is merged: by a fast-forward when HEAD is still
    `base`, otherwise a merge commit built in a temporary detached worktree and then fast-forwarded
    into. The user's folder only ever sees `git merge --ff-only --no-overwrite-ignore`, so git

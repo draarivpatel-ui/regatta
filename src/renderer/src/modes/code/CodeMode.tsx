@@ -12,6 +12,7 @@ import { Button } from '../../components/ui'
 import { SidePanel } from '../../panels/SidePanel'
 import { MemoryReadout } from '../../components/MemoryReadout'
 import { Pane } from './Pane'
+import { ReturnedPane, ReturnNotice } from './ReturnedPane'
 import { Toolbar } from './Toolbar'
 
 const STRIP_ORDER: SessionState[] = ['waiting', 'working', 'starting', 'quiet', 'idle', 'done', 'failed']
@@ -122,6 +123,8 @@ function EmptyState(): React.JSX.Element {
 export function CodeMode(): React.JSX.Element {
   const order = useSessions((s) => s.order)
   const sessions = useSessions((s) => s.sessions)
+  const returned = useSessions((s) => s.returned)
+  const returnAttempt = useSessions((s) => s.returnAttempt)
   const focusedId = useSessions((s) => s.focusedId)
   const { layoutId, layoutPinned, setLayout, maximizedId, density, sidePanel } = useUi()
   const gridRef = useRef<HTMLDivElement>(null)
@@ -141,8 +144,13 @@ export function CodeMode(): React.JSX.Element {
     return () => ro.disconnect()
   }, [])
 
+  // Says that the panes from last time are in the window. This does not run when showing them went wrong.
+  useEffect(() => {
+    if (returnAttempt > 0) void bridge.invoke('panes:drawn')
+  }, [returnAttempt])
+
   const layout = getLayout(layoutId)
-  const visible = maximizedId && sessions[maximizedId] ? [maximizedId] : order.slice(0, layout.capacity)
+  const visible = maximizedId && (sessions[maximizedId] || returned[maximizedId]) ? [maximizedId] : order.slice(0, layout.capacity)
   const grid = maximizedId ? { cols: 1, rows: 1 } : gridFor(layout, visible.length)
 
   useEffect(() => {
@@ -154,6 +162,7 @@ export function CodeMode(): React.JSX.Element {
     <div className="flex min-w-0 flex-1 flex-col">
       <Toolbar gridSize={gridSize} />
       <StatusStrip />
+      <ReturnNotice />
       <div ref={gridRef} className="relative flex min-h-0 flex-1 gap-2 p-2.5">
         {sidePanel && sidePanel !== 'browser' && <SidePanel panel={sidePanel} />}
         {order.length === 0 ? (
@@ -166,7 +175,13 @@ export function CodeMode(): React.JSX.Element {
             className="grid min-h-0 flex-1 gap-2"
             style={{ gridTemplateColumns: `repeat(${grid.cols}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${grid.rows}, minmax(0, 1fr))` }}
           >
-            {visible.map((id) => sessions[id] && <Pane key={id} session={sessions[id]!} focused={focusedId === id} />)}
+            {visible.map((id) =>
+              sessions[id] ? (
+                <Pane key={id} session={sessions[id]} focused={focusedId === id} />
+              ) : (
+                returned[id] && <ReturnedPane key={id} pane={returned[id]} focused={focusedId === id} />
+              )
+            )}
           </div>
         )}
         {order.length > visible.length && !maximizedId && (

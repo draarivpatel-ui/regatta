@@ -3,12 +3,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Radio, Users } from 'lucide-react'
 import { agentDefinition } from '@shared/agents'
-import type { SessionInfo } from '@shared/types'
+import type { FolderIdentity, SessionInfo } from '@shared/types'
 import { Modal } from '../components/overlay'
 import { AgentBadge, StatusChip } from '../components/marks'
 import { Button, cx } from '../components/ui'
 import { bridge } from '../lib/bridge'
-import { basename } from '../lib/format'
+import { paneFolder } from '../lib/format'
 import { useNow } from '../lib/useNow'
 import { useSessions } from '../store/sessions'
 import { useUi } from '../store/ui'
@@ -23,13 +23,33 @@ export function BroadcastDialog({ onClose }: { onClose: () => void }): React.JSX
   const [sending, setSending] = useState(false)
   const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(new Set())
   const [result, setResult] = useState<{ summary: string; notSent: string } | null>(null)
+  const [folderIds, setFolderIds] = useState<Record<string, FolderIdentity | null>>({})
 
   const targets = useMemo(
     () => liveSessions(order.map((id) => sessions[id]).filter((s): s is SessionInfo => Boolean(s))),
     [order, sessions]
   )
   const checked = targets.filter((s) => !unchecked.has(s.id))
-  const shared = sharedFolders(checked)
+  const projectPaths = targets.map((s) => s.project ?? s.cwd)
+  const folderPathsKey = useMemo(() => JSON.stringify([...new Set(targets.map((s) => s.cwd))].sort()), [targets])
+
+  useEffect(() => {
+    const paths = JSON.parse(folderPathsKey) as string[]
+    if (paths.length === 0) return
+    let current = true
+    bridge.invoke('folders:identities', paths)
+      .then((ids) => {
+        if (current) setFolderIds(ids)
+      })
+      .catch(() => {
+        if (current) setFolderIds({})
+      })
+    return () => {
+      current = false
+    }
+  }, [folderPathsKey])
+
+  const shared = sharedFolders(checked, folderIds)
   const canSend = text.trim().length > 0 && checked.length > 0 && !sending
 
   const send = async (): Promise<void> => {
@@ -154,6 +174,8 @@ export function BroadcastDialog({ onClose }: { onClose: () => void }): React.JSX
         <div className="max-h-[248px] overflow-y-auto rounded-lg border border-line bg-panel/60">
           {targets.map((s) => {
             const on = !unchecked.has(s.id)
+            const project = paneFolder(s, projectPaths)
+            const projectTitle = s.project && s.project !== s.cwd ? `${s.project}\nRuns in ${s.cwd}` : s.cwd
             return (
               <label
                 key={s.id}
@@ -170,12 +192,12 @@ export function BroadcastDialog({ onClose }: { onClose: () => void }): React.JSX
                   checked={on}
                   onChange={() => toggle(s.id)}
                   className="h-3.5 w-3.5 shrink-0 accent-accent"
-                  aria-label={`Send to ${agentDefinition(s.agent).name} in ${basename(s.cwd)}`}
+                  aria-label={`Send to ${agentDefinition(s.agent).name} in ${project}`}
                 />
                 <AgentBadge kind={s.agent} size={18} />
                 <span className="shrink-0 font-mono text-[12.5px] font-medium text-fg">{agentDefinition(s.agent).short}</span>
-                <span className="truncate text-[11px] text-faint" title={s.cwd}>
-                  {basename(s.cwd)}
+                <span className="truncate text-[11px] text-faint" title={projectTitle}>
+                  {project}
                 </span>
                 <span className="ml-auto shrink-0">
                   <StatusChip status={s.status} now={now} />

@@ -77,12 +77,13 @@ function fakeSessions(
       info.limit = null
       emitted.push(null)
     },
-    create: async (opts: { agent: string; cols: number; rows: number; cwd?: string }) => {
+    create: async (opts: { agent: string; cols: number; rows: number; cwd?: string }, project?: string) => {
       const info: SessionInfo = {
         id: 'new01',
         agent: opts.agent as SessionInfo['agent'],
         title: 'codex',
         cwd: opts.cwd ?? '/tmp',
+        project: project ?? opts.cwd ?? '/tmp',
         command: 'codex',
         args: [],
         createdAt: Date.now(),
@@ -225,6 +226,20 @@ describe('RelayService: continue in another agent', () => {
     const s = fakeSessions([session('aaa', LIMIT)])
     const relay = new RelayService({ sessions: s, emitLimit: () => undefined })
     await expect(relay.continueIn('aaa', 'shell')).rejects.toThrow(/not the Terminal/)
+  })
+
+  it('keeps the original project when a pane in its worktree is handed over', async () => {
+    const created: SessionInfo[] = []
+    const from = session('aaa', LIMIT)
+    from.cwd = '/tmp/project-worktree'
+    from.project = '/tmp/project'
+    const s = fakeSessions([from], created)
+    const relay = new RelayService({ sessions: s, emitLimit: () => undefined })
+
+    const info = await relay.continueIn('aaa', 'codex')
+
+    expect(info.cwd).toBe('/tmp/project-worktree')
+    expect(info.project).toBe('/tmp/project')
   })
 
   it('builds the brief, opens a new pane and clears the old limit', async () => {

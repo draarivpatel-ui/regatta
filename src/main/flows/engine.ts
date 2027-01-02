@@ -463,12 +463,12 @@ export class FlowEngine {
     if (!run.worktree || !run.branch) throw new Error('That run was discarded, so there is nothing to merge.')
     if (run.status !== 'done') throw new Error('Only a finished run can be merged.')
     const owned = this.mustOwn(run)
+    const capture = captureTarget(owned.root)
+    void capture.catch(() => undefined) // no unhandled rejection while the lock key is read
     this.begin(runId)
     try {
-      // The branch and commit are recorded now, when the merge is asked for, not when the lock frees up:
-      // a branch the user switches to while this waits must not receive the change.
-      await repoLockKey(owned.root) // fails closed before anything else is looked at
-      const captured = await captureTarget(owned.root)
+      await repoLockKey(owned.root) // fails closed before the recorded target is used
+      const captured = await capture
       return await withRepoLock(owned.root, () => this.mergeNow(run, owned, captured))
     } finally {
       this.busy.delete(runId)

@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto'
 import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { agentOrder as agentRank } from '../shared/agents'
+import { agentOrder as agentRank, canRunTasks } from '../shared/agents'
 import type { BudgetLevel, BudgetPrefs, BudgetState } from '../shared/budgets'
 import type { AgentKind } from '../shared/types'
 import { dayKey, type UsageSummary } from '../shared/usage'
@@ -281,7 +281,7 @@ export class BudgetGuard {
     const entries = Object.entries(this.data.daily) as [AgentKind, number | undefined][]
     const list: BudgetState[] = []
     for (const [agent, budget] of entries) {
-      if (typeof budget !== 'number' || !Number.isFinite(budget) || budget <= 0) continue
+      if (!canRunTasks(agent) || typeof budget !== 'number' || !Number.isFinite(budget) || budget <= 0) continue
       const usedToday = this.usedToday(agent, summary)
       list.push({
         agent,
@@ -314,6 +314,7 @@ export class BudgetGuard {
 
   /** Sets an agent's daily budget, or clears it with null. */
   set(agent: AgentKind, tokens: number | null): BudgetPrefs {
+    if (!canRunTasks(agent)) return this.prefs()
     const prevBudget = this.data.daily[agent]
     if (tokens === null || !Number.isFinite(tokens) || tokens <= 0) {
       delete this.data.daily[agent]
@@ -353,7 +354,7 @@ export class BudgetGuard {
       const done = (async (): Promise<RunResult> => {
         const summary = await this.getUsage(agent === 'codex' || this.data.daily[agent] !== undefined)
         if (agent === 'codex') this.startCodexFloor(summary)
-        const budget = this.data.daily[agent]
+        const budget = canRunTasks(agent) ? this.data.daily[agent] : undefined
         const baseUsed = this.usedToday(agent, summary)
 
         // What could be read is a lower limit: at or past the budget, trying again would not help.

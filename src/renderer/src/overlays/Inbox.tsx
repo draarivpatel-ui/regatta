@@ -7,7 +7,7 @@ import type { SessionInfo, SessionState } from '@shared/types'
 import { useSessions } from '../store/sessions'
 import { useUi } from '../store/ui'
 import { useNow } from '../lib/useNow'
-import { basename } from '../lib/format'
+import { paneFolder } from '../lib/format'
 import { AgentBadge, StatusChip, StatusDot } from '../components/marks'
 import { Button } from '../components/ui'
 import { idleOrDone } from './inbox/idle'
@@ -32,7 +32,7 @@ function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
 }
 
-function InboxRow({ s, now }: { s: SessionInfo; now: number }): React.JSX.Element {
+function InboxRow({ s, now, project, projectTitle }: { s: SessionInfo; now: number; project: string; projectTitle: string }): React.JSX.Element {
   const open = (): void => {
     const ui = useUi.getState()
     ui.setMode('code')
@@ -50,7 +50,7 @@ function InboxRow({ s, now }: { s: SessionInfo; now: number }): React.JSX.Elemen
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="truncate text-[12.5px] font-medium text-fg">{agentDefinition(s.agent).name}</span>
-          <span className="truncate text-[11px] text-faint">{basename(s.cwd)}</span>
+          <span className="truncate text-[11px] text-faint" title={projectTitle}>{project}</span>
           <span className="ml-auto shrink-0">
             <StatusChip status={s.status} now={now} />
           </span>
@@ -73,7 +73,8 @@ export function InboxPanel({ onClose }: { onClose: () => void }): React.JSX.Elem
   const order = useSessions((s) => s.order)
   const byId = useSessions((s) => s.sessions)
   const sessions = order.map((id) => byId[id]).filter((s): s is SessionInfo => Boolean(s))
-  const folders = new Set(sessions.map((s) => s.cwd)).size
+  const projectPaths = sessions.map((s) => s.project ?? s.cwd)
+  const projects = new Set(projectPaths).size
   // A pane with unsent text stays, like in Close idle.
   const finished = sessions.filter((s) => (s.status.state === 'done' || s.status.state === 'failed') && !s.draft && !s.saving)
   const closable = idleOrDone(sessions)
@@ -116,7 +117,7 @@ export function InboxPanel({ onClose }: { onClose: () => void }): React.JSX.Elem
   return (
     <SlideOver
       title="Inbox"
-      subtitle={`${plural(sessions.length, 'session', 'sessions')} across ${plural(folders, 'folder', 'folders')}, most urgent first`}
+      subtitle={`${plural(sessions.length, 'session', 'sessions')} across ${plural(projects, 'project', 'projects')}, most urgent first`}
       onClose={onClose}
       testId="inbox-panel"
       footer={
@@ -141,7 +142,13 @@ export function InboxPanel({ onClose }: { onClose: () => void }): React.JSX.Elem
                   <span className="text-faint">{rows.length}</span>
                 </div>
                 {rows.map((s) => (
-                  <InboxRow key={s.id} s={s} now={now} />
+                  <InboxRow
+                    key={s.id}
+                    s={s}
+                    now={now}
+                    project={paneFolder(s, projectPaths)}
+                    projectTitle={s.project && s.project !== s.cwd ? `${s.project}\nRuns in ${s.cwd}` : s.cwd}
+                  />
                 ))}
               </div>
             )

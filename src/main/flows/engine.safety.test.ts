@@ -482,11 +482,8 @@ describe('a check that changes what it was judging', () => {
 
   it('does not blame a check for files that already show as changed in a fresh checkout', async () => {
     const h = writerHarness()
-    // A filter that does not round trip: whatever git checks out of odd.txt shows as changed at once.
-    sh(['config', 'filter.odd.clean', 'cat; echo cleaned'], h.repo)
-    sh(['config', 'filter.odd.smudge', 'cat'], h.repo)
-    commit(h.repo, { '.gitattributes': 'odd.txt filter=odd\n', 'odd.txt': 'a\n' }, 'add a file with a filter that does not round trip')
-    const fine = await endedRun(h, { steps: [agentStep('s1'), checkStep('s2', 'git status --porcelain --untracked-files=no')] })
+    withOddFile(h)
+    const fine = await endedRun(h, { steps: [agentStep('s1'), checkStep('s2', ODD_STATUS)] })
     expect(fine.steps[1]?.output).toBe(' M odd.txt')
     expect(fine.steps[1]?.status).toBe('done')
     // A real change on top of it is still found.
@@ -501,12 +498,14 @@ describe('a check that changes what it was judging', () => {
     commit(h.repo, { '.gitattributes': 'odd.txt filter=odd\n', 'odd.txt': 'a\n' }, 'add a file with a filter that does not round trip')
   }
   const STATUS = 'git status --porcelain --untracked-files=no'
+  // When the index is newer than the checkout Git can trust its cached stat and skip the filter.
+  const ODD_STATUS = `touch -t 200001010000 odd.txt && ${STATUS}`
   const SENTENCE = 'The check changed tracked files, so its result does not match the committed change.'
 
   it('finds a further edit of a file that already shows as changed in a fresh checkout, though its status label stays the same', async () => {
     const h = writerHarness()
     withOddFile(h)
-    const run = await endedRun(h, { steps: [agentStep('s1'), checkStep('s2', `${STATUS} && echo fix >> odd.txt && ${STATUS}`)] }, 'failed')
+    const run = await endedRun(h, { steps: [agentStep('s1'), checkStep('s2', `${ODD_STATUS} && echo fix >> odd.txt && ${STATUS}`)] }, 'failed')
     // The label was " M odd.txt" before and after, and the check exited 0: only the bytes tell.
     expect(run.steps.map((s) => s.status)).toEqual(['done', 'failed'])
     expect(run.steps[1]?.exitCode).toBe(0)
@@ -521,7 +520,7 @@ describe('a check that changes what it was judging', () => {
     const h = writerHarness()
     withOddFile(h)
     const upper = 'tr a-z A-Z < odd.txt > odd.up && cat odd.up > odd.txt && rm odd.up'
-    const run = await endedRun(h, { steps: [agentStep('s1'), checkStep('s2', `${upper} && ${STATUS}`)] }, 'failed')
+    const run = await endedRun(h, { steps: [agentStep('s1'), checkStep('s2', `${upper} && ${ODD_STATUS}`)] }, 'failed')
     expect(run.steps[1]?.output).toContain(' M odd.txt')
     expect(run.steps[1]?.output).toContain(SENTENCE)
   }, LONG)

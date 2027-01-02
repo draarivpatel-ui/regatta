@@ -29,6 +29,19 @@ export const AGENTS: Record<BuiltInAgentKind, AgentDefinition> = {
     // https://github.com/openai/codex
     install: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh'
   },
+  copilot: {
+    kind: 'copilot',
+    name: 'GitHub Copilot',
+    short: 'copilot',
+    command: 'copilot',
+    args: [],
+    monogram: 'Co',
+    color: '#38bdf8',
+    lightColor: '#075985',
+    signals: 'hooks',
+    // https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli
+    install: 'npm install -g @github/copilot'
+  },
   gemini: {
     kind: 'gemini',
     name: 'Gemini CLI',
@@ -207,9 +220,20 @@ export function customAgentDefinition(config: CustomAgentConfig): AgentDefinitio
   }
 }
 
+const TASK_AGENT_KINDS = new Set<BuiltInAgentKind>(['claude', 'codex', 'gemini', 'grok', 'opencode', 'fake'])
+
+/**
+ * Whether Regatta can run this agent without a pane and measure the tokens of that run.
+ * Tasks, heats, flows, night watch and budgets all use this one answer.
+ */
+export function canRunTasks(kind: AgentKind): boolean {
+  return isBuiltInAgentKind(kind) && TASK_AGENT_KINDS.has(kind)
+}
+
 export const AGENT_ORDER: AgentKind[] = [
   'claude',
   'codex',
+  'copilot',
   'gemini',
   'grok',
   'cursor',

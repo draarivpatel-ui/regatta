@@ -32,7 +32,8 @@ those engines are built and reviewed against, the bar they must meet, and the me
   measurement and commits leave it out, and it moves to the trash with its worktree.
 - Sub-second interleavings between one of Regatta's checks and the git or file operation that
   immediately follows it, where git itself offers no atomic form. Every such check is repeated
-  right before the operation.
+  right before the operation. For a merge target this means a branch switch during the
+  last check can still win; the check and the write are not one atomic step.
 
 ## The bar
 
@@ -48,9 +49,9 @@ what the user chose after being shown it; that is the user's own action, like em
 1. **Merging into the user's branch** (`mergeIntoCurrentBranch` in `src/main/heats/git-ops.ts`,
    used by heats, hand-offs, night watch and flows):
    - Preconditions, rechecked right before writing: the project has a branch checked out (not
-     detached), it is the branch and commit captured when the merge was requested, no merge,
-     rebase, cherry-pick or revert is in progress, and tracked files have no uncommitted changes
-     (an error checking any of these refuses).
+     detached), it is the branch and commit recorded first thing when the merge is requested,
+     before any lock or wind-down wait, no merge, rebase, cherry-pick or revert is in
+     progress, and tracked files have no uncommitted changes (an error checking any of these refuses).
    - When the branch is still at the tested commit's base: `git merge --ff-only
      --no-overwrite-ignore <tested sha>`.
    - Otherwise build the merge commit away from the user's folder: a temporary detached worktree at
@@ -88,10 +89,12 @@ what the user chose after being shown it; that is the user's own action, like em
      merge, rebase, cherry-pick, revert or bisect counts as unsaved, and a folder git cannot open makes the lane
      unknown. The index is read one entry at a time, so the listing of a very
      large project does not fill a fixed output buffer. An ignored real folder named node_modules at any depth
-     counts as derived dependency content only when git tracks nothing in it, it is not a link, and neither the folder
-     itself nor a package directly in it (or in one of its @scope folders) is a git repository. A repository deeper
-     inside, or a file written there by hand, is not noticed. Other ignored
-     files keep their own state and up to two names are shown. The ignored scan stops as soon as two such names
+     counts as derived dependency content only when git tracks nothing in it, it is not a link, and no git repository
+     is found in its package layout. Regatta looks in the folder itself, in packages directly in it, in @scope and
+     .pnpm containers (including scoped packages), and through each package's own nested node_modules up to four nested
+     levels. A fifth level makes the lane unknown. Regatta checks a linked package for a .git entry but does not walk
+     its dependencies. A file written by hand among installed files is not detected by this check.
+     Other ignored files keep their own state and up to two names are shown. The ignored scan stops as soon as two such names
      are known; if it cannot finish inside its two-second budget, the state is unknown, never merged. If git
      cannot answer, the state is unknown, the row counts as in use and says that Scan again can try once more. A lane
      with unsaved or unpublished work or ignored files is never chosen by the age control. That control only
@@ -274,8 +277,10 @@ what the user chose after being shown it; that is the user's own action, like em
    remote, stays too. That is only what this repository knows: a push under another name, or from a shallow or single
    branch clone, may leave no trace. Every git command during preservation and branch deletion (`rev-parse`, `symbolic-ref`,
    `cat-file`, `hash-object`, `commit-tree`, and `update-ref` for both the keep ref and the branch delete)
-   runs with `-c core.hooksPath=<an empty folder Regatta owns>` (refusing if that folder is not empty), so
-   user hooks (`reference-transaction` and all others) never run during preservation or removal. A branch
+   runs with `-c core.hooksPath` pointed at the null device, so user hooks (`reference-transaction` and all others)
+   never run during preservation or removal and git-lfs has no hooks folder to fill. The folder older versions used
+   is still checked first: `.DS_Store` and the four known git-lfs hook files are accepted, anything else refuses git.
+   A branch
    that moved is kept. Deleting a branch drops its reflog, so before it goes
    everything it could be the last holder of is kept with `keepCommits`: one commit with an empty tree
    (Regatta's identity, hooks and signing off) whose parents are the tip and the old and new id of every
@@ -321,8 +326,8 @@ what the user chose after being shown it; that is the user's own action, like em
 8. **Regatta's own automatic git calls run sandboxed** (`sandboxGitArgs` and the runner in `git-ops.ts`, and
    Storage's metadata reads in `storage.ts`): preservation (`keepWorktreeHistory`, `keepCommits`), branch
    deletion, `commitAll`, measurement (`diffFrom`, `diffBetween` and the live diff samplers), `git worktree
-   repair`, and emptying the trash. Each runs with `-c core.hooksPath=<an empty folder Regatta owns>`
-   (refusing if that folder is not empty), `-c core.fsmonitor=false -c maintenance.auto=false -c gc.auto=0
+   repair`, and emptying the trash. Each runs with `-c core.hooksPath` pointed at the null device, with the same
+   check of the folder older versions used, `-c core.fsmonitor=false -c maintenance.auto=false -c gc.auto=0
    -c commit.gpgsign=false -c tag.gpgSign=false`, `-c core.trustctime=true -c core.checkStat=default -c
    core.ignoreStat=false`, `--no-ext-diff --no-textconv` on `git diff`, and for every configured filter driver
    (`^filter\..*\.(clean|smudge|process)$`) and config hook (`^hook\..*\.(command|event)$`), `-c
