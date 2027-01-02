@@ -121,6 +121,18 @@ export function GeneralSection({ prefs, onPatch }: SectionProps): React.JSX.Elem
       </div>
       <div className="mt-5 flex items-center gap-3">
         <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-medium">Bring my panes back when Regatta opens</p>
+        </div>
+        <Toggle
+          checked={prefs?.returnPanes === true}
+          onChange={(next) => onPatch({ returnPanes: next })}
+          testId="pref-return-panes"
+          label="Bring my panes back when Regatta opens"
+          disabled={prefs === null}
+        />
+      </div>
+      <div className="mt-5 flex items-center gap-3">
+        <div className="min-w-0 flex-1">
           <p className="text-[13px] font-medium">Welcome</p>
           <p className="mt-0.5 text-[12px] leading-relaxed text-muted">The three step introduction from the first run.</p>
         </div>

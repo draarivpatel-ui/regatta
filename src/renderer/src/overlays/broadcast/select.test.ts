@@ -53,6 +53,24 @@ describe('sharedFolders', () => {
     expect(sharedFolders([session({ id: 'solo' })])).toEqual([])
   })
 
+  it('groups a symlinked folder with the real folder it points at', () => {
+    const all = [session({ id: 'real', cwd: '/work/source' }), session({ id: 'link', cwd: '/work/link' })]
+    const ids = {
+      '/work/source': { key: '1:2:/work/source', path: '/work/source' },
+      '/work/link': { key: '1:2:/work/source', path: '/work/source' }
+    }
+    const folders = sharedFolders(all, ids)
+    expect(folders).toHaveLength(1)
+    expect(folders[0]!.cwd).toBe('/work/source')
+    expect(folders[0]!.sessions.map((s) => s.id)).toEqual(['real', 'link'])
+  })
+
+  it('falls back to the exact path for a folder whose identity could not be answered', () => {
+    const all = [session({ id: 'one', cwd: '/work/gone' }), session({ id: 'two', cwd: '/work/gone' })]
+    expect(() => sharedFolders(all, { '/work/gone': null })).not.toThrow()
+    expect(sharedFolders(all, { '/work/gone': null })).toHaveLength(1)
+  })
+
   it('reports the busiest folder first', () => {
     const all = [
       session({ id: 'x1', cwd: '/work/x' }),

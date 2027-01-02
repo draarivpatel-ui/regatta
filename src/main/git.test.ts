@@ -1,11 +1,11 @@
 // Worktree helpers against real git repositories in temp folders.
 
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createWorktree, gitStatus, parsePorcelain, worktreesDir } from './git'
+import { createWorktree, gitStatus, parsePorcelain, projectOf, repositoryIdentity, worktreesDir } from './git'
 import { emptyConfirmedTrash as emptyTrash } from '../../test/confirm-trash'
 import { listTrash } from './heats/git-ops'
 
@@ -320,5 +320,88 @@ describe('gitStatus runs no user programs', () => {
     // Positive control: plain git status enters the submodule and runs its filter.
     sh(['status', '--porcelain=v1'], repo)
     expect(existsSync(marker)).toBe(true)
+  }, 30000)
+})
+
+
+describe('repositoryIdentity', () => {
+  it('uses the place, inode and birth time of the common git folder, never its changing device number', async () => {
+    const repo = makeRepo()
+    const identity = await repositoryIdentity(repo)
+    expect(identity).not.toBeNull()
+    const parts = JSON.parse(identity!) as string[]
+    expect(parts).toHaveLength(3)
+    expect(parts[0]).toBe(realpathSync(sh(['rev-parse', '--path-format=absolute', '--git-common-dir'], repo).trim()))
+  }, 30000)
+})
+
+describe('projectOf', () => {
+  it('counts another name of the open project, a folder in it and its worktrees as that project', async () => {
+    const open = makeRepo()
+    mkdirSync(join(open, 'web'))
+    const link = join(temp('regatta-link-'), 'link')
+    symlinkSync(open, link)
+    const tree = await createWorktree(open, 'pane')
+    for (const folder of [open, link, join(open, 'web'), tree.path]) expect(await projectOf(folder, open)).toBe(open)
+  }, 30000)
+
+  it('keeps a repository inside it, a folder beside it and one without git as projects of their own', async () => {
+    const open = makeRepo()
+    for (const name of ['api', 'web']) mkdirSync(join(open, name))
+    const inner = join(open, 'inner')
+    sh(['init', '-q', inner], open)
+    const plain = temp('regatta-plain-')
+    expect(await projectOf(inner, open)).toBe(inner)
+    expect(await projectOf(join(open, 'api'), join(open, 'web'))).toBe(join(open, 'api'))
+    expect(await projectOf(plain, open)).toBe(plain)
+    expect(await projectOf(open, join(plain, 'gone'))).toBe(open)
+  }, 30000)
+
+  it('tells sibling folders of one repository apart in a linked checkout', async () => {
+    const main = realpathSync(makeRepo())
+    for (const name of ['web', 'api']) mkdirSync(join(main, name))
+    const copy = (await createWorktree(main, 'copy')).path
+    for (const name of ['web/src', 'api', 'new']) mkdirSync(join(copy, name), { recursive: true })
+    const [web, api] = [join(main, 'web'), join(main, 'api')]
+    // The open folder and what is in it, as in the main checkout.
+    for (const folder of ['web', 'web/src']) expect(await projectOf(join(copy, folder), web)).toBe(web)
+    for (const open of [web, join(copy, 'web'), makeRepo(), null]) expect(await projectOf(join(copy, 'api'), open)).toBe(api)
+    expect(await projectOf(web, join(copy, 'web'))).toBe(join(copy, 'web'))
+    expect(await projectOf(api, join(copy, 'web'))).toBe(api)
+    expect(await projectOf(copy, web)).toBe(main)
+    expect(await projectOf(join(copy, 'new'), web)).toBe(join(copy, 'new'))
+    // With the whole repository open, a folder in any checkout of it is part of it.
+    expect(await projectOf(join(copy, 'api'), main)).toBe(main)
+  }, 30000)
+
+  it('keeps a submodule a project of its own, never a folder inside .git', async () => {
+    const app = makeRepo()
+    sh([...IDENTITY, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', makeRepo(), 'vendor/lib'], app)
+    const lib = join(app, 'vendor', 'lib')
+    for (const open of [makeRepo(), app, null]) expect(await projectOf(lib, open)).toBe(lib)
+  }, 30000)
+
+  it('keeps a checkout whose git folder is elsewhere a project of its own', async () => {
+    const base = temp('regatta-apart-')
+    const apart = join(base, 'apart')
+    sh(['init', '-q', '--separate-git-dir', join(base, 'store'), apart], base)
+    expect(await projectOf(apart, makeRepo())).toBe(apart)
+  }, 30000)
+
+  it('never takes a bare repository for the project of its worktrees', async () => {
+    const base = temp('regatta-bare-')
+    const bare = join(base, 'bare.git')
+    sh(['clone', '-q', '--bare', makeRepo(), bare], base)
+    for (const name of ['one', 'two']) sh(['worktree', 'add', '-q', '-b', name, join(base, name)], bare)
+    expect(await projectOf(join(base, 'one'), makeRepo())).toBe(join(base, 'one'))
+    // With one of them open the other still counts to it.
+    expect(await projectOf(join(base, 'two'), join(base, 'one'))).toBe(join(base, 'one'))
+  }, 30000)
+
+  it('still counts a worktree of a project that is not open to its main checkout', async () => {
+    const open = makeRepo()
+    const other = realpathSync(makeRepo())
+    const tree = await createWorktree(other, 'pane')
+    expect(await projectOf(tree.path, open)).toBe(other)
   }, 30000)
 })

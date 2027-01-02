@@ -1,7 +1,7 @@
 // Account picker in the pane header for Claude Code and Codex panes.
 
 import { useState } from 'react'
-import { ChevronDown, Check } from 'lucide-react'
+import { ChevronDown, Check, UserRound } from 'lucide-react'
 import type { SessionInfo } from '@shared/types'
 import { useAccounts } from '../../store/accounts'
 import { bridge } from '../../lib/bridge'
@@ -9,9 +9,13 @@ import { Popover, MenuItem, cx } from '../../components/ui'
 
 interface AccountPickerProps {
   session: SessionInfo
+  /** In a narrow pane only its icon, so that the name of the project has room. */
+  compact?: boolean
+  /** As a line of the menu of a pane that has no room for the button. */
+  inMenu?: boolean
 }
 
-export function AccountPicker({ session }: AccountPickerProps): React.JSX.Element | null {
+export function AccountPicker({ session, compact, inMenu }: AccountPickerProps): React.JSX.Element | null {
   if (session.agent !== 'claude' && session.agent !== 'codex') return null
 
   const { accounts } = useAccounts()
@@ -50,7 +54,9 @@ export function AccountPicker({ session }: AccountPickerProps): React.JSX.Elemen
     <Popover
       align="end"
       width={200}
-      button={({ toggle, open }: { toggle: () => void; open: boolean }) => (
+      button={({ toggle, open }: { toggle: () => void; open: boolean }) => inMenu ? (
+        <MenuItem icon={<UserRound size={14} />} label="Switch sign-in" onClick={toggle} testId="pane-actions-account" />
+      ) : (
         <button
           type="button"
           onClick={toggle}
@@ -61,9 +67,11 @@ export function AccountPicker({ session }: AccountPickerProps): React.JSX.Elemen
             confirming && 'opacity-50',
             open && 'bg-hover'
           )}
-          title="Switch account"
+          title={compact ? `Switch account (${currentAccount?.name ?? 'Account'})` : 'Switch account'}
+          aria-label={compact ? `Switch account (${currentAccount?.name ?? 'Account'})` : undefined}
         >
-          <span className="truncate max-w-[120px]">{currentAccount?.name ?? 'Account'}</span>
+          {compact && <UserRound size={12} className="@[34rem]:hidden" />}
+          <span className={cx('truncate max-w-[120px]', compact && 'hidden @[34rem]:inline')}>{currentAccount?.name ?? 'Account'}</span>
           <ChevronDown size={11} className={open ? 'rotate-180' : ''} />
         </button>
       )}

@@ -31,11 +31,13 @@ function makeSession(overrides: Partial<SessionInfo> = {}): SessionInfo {
 
 function makeDeps(
   session: SessionInfo,
-  opts: { notifications?: boolean; windowFocused?: boolean; now?: () => number } = {}
+  opts: { notifications?: boolean; windowFocused?: boolean; now?: () => number; sessions?: SessionInfo[]; openProject?: string | null } = {}
 ) {
   return {
     prefs: () => ({ notifications: opts.notifications ?? true }),
     session: (id: string) => (id === session.id ? session : undefined),
+    sessions: () => opts.sessions ?? [session],
+    openProject: () => opts.openProject ?? null,
     windowFocused: () => opts.windowFocused ?? false,
     focusSession: vi.fn(),
     now: opts.now ?? Date.now
@@ -58,6 +60,63 @@ describe('Notifier', () => {
       expect.objectContaining({
         title: 'Claude Code needs you',
         body: 'needs approval'
+      })
+    )
+  })
+
+
+  it('names the project when several are open', () => {
+    const c = clock()
+    const session = makeSession({ cwd: '/trees/agent-one', project: '/code/outer' })
+    const other = makeSession({ id: 's2', cwd: '/code/inner', project: '/code/inner' })
+    const deps = makeDeps(session, { now: c.now, sessions: [session, other] })
+    const factory = vi.fn((opts) => ({ show: vi.fn(), onclick: opts.onClick }))
+    const notifier = new Notifier(deps, factory)
+
+    notifier.onStatus('s1', { state: 'waiting', since: c.now(), reason: 'needs approval', source: 'hook' }, null)
+
+    expect(factory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Claude Code needs you in outer · agent-one',
+        body: 'needs approval'
+      })
+    )
+  })
+
+
+  it('counts the open project even when the only pane belongs to another project', () => {
+    const c = clock()
+    const session = makeSession({ cwd: '/code/inner', project: '/code/inner' })
+    const deps = makeDeps(session, { now: c.now, sessions: [session], openProject: '/code/outer' })
+    const factory = vi.fn((opts) => ({ show: vi.fn(), onclick: opts.onClick }))
+    const notifier = new Notifier(deps, factory)
+
+    notifier.onStatus('s1', { state: 'waiting', since: c.now(), reason: 'needs approval', source: 'hook' }, null)
+
+    expect(factory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Claude Code needs you in inner',
+        body: 'needs approval'
+      })
+    )
+  })
+
+  it('uses the project rather than its worktree in the ready body when several are open', () => {
+    const c = clock()
+    const session = makeSession({ cwd: '/trees/agent-one', project: '/code/outer' })
+    const other = makeSession({ id: 's2', cwd: '/code/inner', project: '/code/inner' })
+    const deps = makeDeps(session, { now: c.now, sessions: [session, other] })
+    const factory = vi.fn((opts) => ({ show: vi.fn(), onclick: opts.onClick }))
+    const notifier = new Notifier(deps, factory)
+
+    notifier.onStatus('s1', { state: 'working', since: c.now(), reason: 'working', source: 'output' }, null)
+    c.advance(25_000)
+    notifier.onStatus('s1', { state: 'idle', since: c.now(), reason: 'turn finished', source: 'hook' }, { state: 'working', since: c.now() - 25_000, reason: 'working', source: 'output' })
+
+    expect(factory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Claude Code is ready in outer · agent-one',
+        body: 'Finished its turn in outer · agent-one.'
       })
     )
   })

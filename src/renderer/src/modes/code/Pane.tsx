@@ -6,7 +6,7 @@ import type { SessionInfo } from '@shared/types'
 import { useSessions } from '../../store/sessions'
 import { useUi } from '../../store/ui'
 import { useNow } from '../../lib/useNow'
-import { basename } from '../../lib/format'
+import { basename, projectLabel } from '../../lib/format'
 import { AgentBadge, StatusChip } from '../../components/marks'
 import { Button, IconButton, MenuDivider, MenuItem, Popover, cx } from '../../components/ui'
 import { bridge } from '../../lib/bridge'
@@ -20,6 +20,9 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
   const body = useRef<HTMLDivElement>(null)
   const now = useNow()
   const { focus, removeSession, restartSession } = useSessions()
+  const severalProjects = useSessions((s) => new Set(Object.values(s.sessions).map((session) => session.project ?? session.cwd)).size > 1)
+  const projectPath = session.project ?? session.cwd
+  const projectName = useSessions((s) => projectLabel(projectPath, Object.values(s.sessions).map((other) => other.project ?? other.cwd)))
   const { maximizedId, toggleMaximize } = useUi()
   const [budgetStates, setBudgetStates] = useState<BudgetState[]>([])
   const { id, status } = session
@@ -83,8 +86,18 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
         )}
       >
         <AgentBadge kind={session.agent} size={18} />
-        <span className="shrink-0 whitespace-nowrap font-mono text-[12.5px] font-medium text-fg">{session.title}</span>
-        <StatusChip status={status} now={now} />
+        <span
+          data-testid="pane-title"
+          className={cx(
+            'whitespace-nowrap font-mono text-[12.5px] font-medium text-fg',
+            severalProjects ? 'hidden min-w-0 shrink-[4] truncate @[22rem]:inline' : 'shrink-0',
+            // The short name of an agent leaves room for the project here. A longer title or a budget warning does not.
+            severalProjects && !overBudget && session.title === agentDefinition(session.agent).short && '@[26rem]:shrink-0'
+          )}
+        >
+          {session.title}
+        </span>
+        <StatusChip status={status} now={now} elapsedClassName={severalProjects ? 'hidden @[30rem]:inline' : undefined} />
         {overBudget && (
           <span
             data-testid={`pane-budget-${id}`}
@@ -93,15 +106,30 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
             Over budget
           </span>
         )}
-        {(session.agent === 'claude' || session.agent === 'codex') && <AccountPicker session={session} />}
+        {(session.agent === 'claude' || session.agent === 'codex') && (
+          // In a very narrow pane the project comes first, and the sign-in is in the menu of the pane.
+          <div className={severalProjects ? 'hidden @[22rem]:block' : 'contents'}>
+            <AccountPicker session={session} compact={severalProjects} />
+          </div>
+        )}
         {session.signals === 'output' && session.agent !== 'shell' && (
           <span className="hidden shrink-0 whitespace-nowrap text-[10.5px] text-faint @[40rem]:inline" title="This agent offers no status events, so Regatta reads its screen.">
             basic signals
           </span>
         )}
-        <span className="ml-1 hidden min-w-0 truncate text-[11px] text-faint @[30rem]:inline" title={session.cwd}>
-          {basename(session.cwd)}
-        </span>
+        {severalProjects ? (
+          <span
+            data-testid="pane-project"
+            className="min-w-0 max-w-[11rem] truncate text-[11px] text-faint @[22rem]:ml-1"
+            title={session.project && session.project !== session.cwd ? `${session.project}\nRuns in ${session.cwd}` : session.cwd}
+          >
+            {projectName}
+          </span>
+        ) : (
+          <span className="ml-1 hidden min-w-0 truncate text-[11px] text-faint @[30rem]:inline" title={session.cwd}>
+            {basename(session.cwd)}
+          </span>
+        )}
         <div className="ml-auto flex shrink-0 items-center gap-0.5 opacity-70 transition-opacity group-hover:opacity-100">
           <Popover
             align="end"
@@ -149,6 +177,11 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
                     void restartSession(id)
                   }}
                 />
+                {severalProjects && (
+                  <div className="@[22rem]:hidden">
+                    <AccountPicker session={session} inMenu />
+                  </div>
+                )}
                 {!ended && (
                   <MenuItem
                     icon={<Square size={13} />}

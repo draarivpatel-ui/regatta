@@ -148,7 +148,9 @@ export function MenuItem({
   hint,
   onClick,
   disabled,
-  danger
+  danger,
+  testId,
+  pressed
 }: {
   icon?: ReactNode
   label: ReactNode
@@ -156,10 +158,14 @@ export function MenuItem({
   onClick?: () => void
   disabled?: boolean
   danger?: boolean
+  testId?: string
+  pressed?: boolean
 }): React.JSX.Element {
   return (
     <button
       type="button"
+      data-testid={testId}
+      aria-pressed={pressed}
       disabled={disabled}
       onClick={onClick}
       className={cx(

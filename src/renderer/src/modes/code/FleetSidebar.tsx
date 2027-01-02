@@ -1,13 +1,14 @@
 import { Globe, Ship } from 'lucide-react'
-import type { SessionInfo, SessionState } from '@shared/types'
+import type { ReturnedPane, SessionInfo, SessionState } from '@shared/types'
 import { useSessions } from '../../store/sessions'
 import { useUi } from '../../store/ui'
 import { useNow } from '../../lib/useNow'
-import { STATE_COLOR, ago, basename } from '../../lib/format'
+import { STATE_COLOR, ago, paneFolder, projectLabel } from '../../lib/format'
 import { AgentBadge, StatusDot } from '../../components/marks'
 import { IconButton, cx } from '../../components/ui'
 import { agentDefinition } from '@shared/agents'
 import { PreviewPanel } from '../../panels/PreviewPanel'
+import { openPaths, runningText } from './returned'
 
 const GROUPS: { title: string; states: SessionState[]; empty?: string }[] = [
   { title: 'Waiting on you', states: ['waiting'] },
@@ -17,11 +18,10 @@ const GROUPS: { title: string; states: SessionState[]; empty?: string }[] = [
   { title: 'Finished', states: ['done', 'failed'] }
 ]
 
-function FleetRow({ s, now }: { s: SessionInfo; now: number }): React.JSX.Element {
+function FleetRow({ s, now, project, projectTitle }: { s: SessionInfo; now: number; project: string; projectTitle: string }): React.JSX.Element {
   const focus = useSessions((st) => st.focus)
   const focused = useSessions((st) => st.focusedId === s.id)
   const name = agentDefinition(s.agent).name
-  const cwd = basename(s.cwd)
   return (
     <button
       type="button"
@@ -41,7 +41,29 @@ function FleetRow({ s, now }: { s: SessionInfo; now: number }): React.JSX.Elemen
         <span className="mt-0.5 block truncate text-[11.5px]" style={{ color: STATE_COLOR[s.status.state] }} title={s.status.reason}>
           {s.status.reason}
         </span>
-        <span className="block truncate text-[11px] text-faint" title={cwd}>{cwd}</span>
+        <span className="block truncate text-[11px] text-faint" title={projectTitle}>{project}</span>
+      </span>
+    </button>
+  )
+}
+
+/** A pane from before a restart. Nothing runs in it, so it is grey and has no state. */
+function ReturnedRow({ pane }: { pane: ReturnedPane }): React.JSX.Element {
+  const focus = useSessions((st) => st.focus)
+  const focused = useSessions((st) => st.focusedId === pane.id)
+  const folder = useSessions((st) => paneFolder(pane, openPaths(st)))
+  return (
+    <button
+      type="button"
+      data-testid="fleet-returned-row"
+      onClick={() => focus(pane.id)}
+      className={cx('flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-faint transition-colors hover:bg-hover', focused && 'bg-hover')}
+    >
+      <AgentBadge kind={pane.agent} size={20} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[12.5px] font-medium text-muted">{agentDefinition(pane.agent).name}</span>
+        <span className="mt-0.5 block truncate text-[11.5px]">From last time</span>
+        <span className="block truncate text-[11px]" title={pane.cwd}>{folder}</span>
       </span>
     </button>
   )
@@ -52,10 +74,18 @@ export function FleetSidebar(): React.JSX.Element {
   const order = useSessions((s) => s.order)
   const byId = useSessions((s) => s.sessions)
   const sessions = order.map((id) => byId[id]).filter((s): s is SessionInfo => Boolean(s))
+  const returnedById = useSessions((s) => s.returned)
+  const returned = order.map((id) => returnedById[id]).filter((p): p is ReturnedPane => Boolean(p))
   const workspace = useSessions((s) => s.workspace)
   const { sidebarTab, setSidebarTab, setSidebarOpen, sidebarOpen } = useUi()
-  const projects = new Set(sessions.map((s) => s.cwd)).size
-  const agentsIn = `${sessions.length === 1 ? '1 agent' : `${sessions.length} agents`} in ${projects <= 1 ? (workspace?.name ?? '1 folder') : `${projects} folders`}`
+  const projectPaths = sessions.map((s) => s.project ?? s.cwd)
+  const projects = new Set(projectPaths).size
+  let projectScope = workspace?.name ?? '1 project'
+  if (projects === 1 && projectPaths[0]) projectScope = projectLabel(projectPaths[0], projectPaths)
+  else if (projects > 1) projectScope = `${projects} projects`
+  const count = sessions.length === 1 ? '1 agent' : `${sessions.length} agents`
+  // Panes from last time stand below it too, and they can be in other folders.
+  const agentsIn = returned.length > 0 ? runningText(sessions) : `${count} in ${projectScope}`
 
   return (
     <aside className={cx('flex w-[300px] min-w-0 shrink flex-col overflow-hidden border-l border-line bg-chrome', !sidebarOpen && 'hidden')} data-testid="fleet-sidebar">
@@ -93,7 +123,7 @@ export function FleetSidebar(): React.JSX.Element {
               {agentsIn}
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5">
-              {sessions.length === 0 && (
+              {sessions.length === 0 && returned.length === 0 && (
                 <p className="px-2 py-6 text-center text-[12px] text-faint" data-testid="fleet-empty">No agents yet. Start one from New pane.</p>
               )}
               {GROUPS.map((g) => {
@@ -107,11 +137,20 @@ export function FleetSidebar(): React.JSX.Element {
                       <span className="text-faint">{rows.length}</span>
                     </div>
                     {rows.map((s) => (
-                      <FleetRow key={s.id} s={s} now={now} />
+                      <FleetRow
+                        key={s.id}
+                        s={s}
+                        now={now}
+                        project={paneFolder(s, projectPaths)}
+                        projectTitle={s.project && s.project !== s.cwd ? `${s.project}\nRuns in ${s.cwd}` : s.cwd}
+                      />
                     ))}
                   </div>
                 )
               })}
+              {returned.map((pane) => (
+                <ReturnedRow key={pane.id} pane={pane} />
+              ))}
             </div>
           </div>
           <p className="px-4 py-3 text-[11px] leading-relaxed text-faint">
