@@ -1,7 +1,7 @@
 // Settings > Usage > Daily budgets: a token budget per agent.
 
 import { useEffect, useMemo, useState } from 'react'
-import { agentDefinition, agentOrder, isCustomAgentKind } from '@shared/agents'
+import { agentDefinition, agentOrder, canRunTasks, isCustomAgentKind } from '@shared/agents'
 import type { BudgetLevel, BudgetPrefs, BudgetState } from '@shared/budgets'
 import type { AgentKind, DetectedAgent } from '@shared/types'
 import type { AgentUsage, UsageSummary } from '@shared/usage'
@@ -73,7 +73,7 @@ export function BudgetsPanel({ summary }: { summary?: UsageSummary | null }): Re
     const seen = new Set<AgentKind>()
 
     for (const agent of agents) {
-      if (agent.kind === 'shell' || isCustomAgentKind(agent.kind) || seen.has(agent.kind)) continue
+      if (!canRunTasks(agent.kind) || isCustomAgentKind(agent.kind) || seen.has(agent.kind)) continue
       const usage = byKind.get(agent.kind) ?? null
       const st = stateByKind.get(agent.kind) ?? null
       if (!agent.installed && !usage && !st) continue
@@ -83,7 +83,7 @@ export function BudgetsPanel({ summary }: { summary?: UsageSummary | null }): Re
     }
 
     for (const [kind, usage] of byKind) {
-      if (kind === 'shell' || isCustomAgentKind(kind) || seen.has(kind)) continue
+      if (!canRunTasks(kind) || isCustomAgentKind(kind) || seen.has(kind)) continue
       seen.add(kind)
       const st = stateByKind.get(kind) ?? null
       list.push({
