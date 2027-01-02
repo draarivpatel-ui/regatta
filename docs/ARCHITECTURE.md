@@ -43,7 +43,14 @@ const off = bridge.on('session:status', ({ id, status }) => { ... })
   eight silent seconds, with no sign of work anywhere on the screen. OpenCode's `esc interrupt` counts as work.
 - Claude Code reports events through hooks injected with `--settings`; Codex through `notify`. `Interrupt` and
   `StopFailure` are only asked for when the installed version has them, since an older one warns about the name.
-  Both post to the local `HookServer` (`src/main/hooks.ts`). Other agents are read from their screen.
+  GitHub Copilot gets a temporary per-pane plugin through `--plugin-dir`; it only reports the session facts its
+  screen cannot show (the chat id and the end of a session), with a one-second timeout, and nothing is written in
+  the person's Copilot settings. Its working, waiting and ready states are read from the screen alone. All post to
+  the local `HookServer` (`src/main/hooks.ts`). `COPILOT_HOOK_ALLOW_LOCALHOST=1` is limited to that pane process,
+  but the person's hooks and repository hooks in that Copilot session can also reach localhost while it is present,
+  and child processes inherit the same allowance.
+  Copilot is checked without a GitHub sign-in; signed-in GitHub-hosted turns, account state and usage are not covered.
+  Other agents are read from their screen.
 
 ## Renderer layout
 

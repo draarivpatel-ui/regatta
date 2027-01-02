@@ -29,6 +29,19 @@ export const AGENTS: Record<BuiltInAgentKind, AgentDefinition> = {
     // https://github.com/openai/codex
     install: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh'
   },
+  copilot: {
+    kind: 'copilot',
+    name: 'GitHub Copilot',
+    short: 'copilot',
+    command: 'copilot',
+    args: [],
+    monogram: 'Co',
+    color: '#38bdf8',
+    lightColor: '#075985',
+    signals: 'hooks',
+    // https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli
+    install: 'npm install -g @github/copilot'
+  },
   gemini: {
     kind: 'gemini',
     name: 'Gemini CLI',
@@ -145,6 +158,13 @@ export const AGENTS: Record<BuiltInAgentKind, AgentDefinition> = {
   }
 }
 
+/** Agents Regatta knows how to run without their interactive terminal. Keep in step with heats/runner.ts. */
+export const HEADLESS_AGENT_KINDS: readonly BuiltInAgentKind[] = ['claude', 'codex', 'gemini', 'grok', 'opencode', 'fake']
+
+export function canRunHeadless(kind: AgentKind): boolean {
+  return (HEADLESS_AGENT_KINDS as readonly string[]).includes(kind)
+}
+
 /** Is this the identity of an agent somebody added in Settings? */
 export function isCustomAgentKind(kind: string): kind is CustomAgentKind {
   return /^custom:[a-z0-9][a-z0-9-]{0,39}$/.test(kind)
@@ -210,6 +230,7 @@ export function customAgentDefinition(config: CustomAgentConfig): AgentDefinitio
 export const AGENT_ORDER: AgentKind[] = [
   'claude',
   'codex',
+  'copilot',
   'gemini',
   'grok',
   'cursor',

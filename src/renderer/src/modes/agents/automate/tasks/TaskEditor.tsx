@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
-import { agentDefinition, isCustomAgentKind } from '@shared/agents'
+import { agentDefinition, canRunHeadless, isCustomAgentKind } from '@shared/agents'
 import type { CheckSpec } from '@shared/heats'
 import type { Teammate } from '@shared/chat'
 import type { AgentKind, DetectedAgent } from '@shared/types'
@@ -32,7 +32,7 @@ interface TaskDraft {
 }
 
 function draftOf(task: Task | null, agents: DetectedAgent[], teammates: Teammate[]): TaskDraft {
-  const installed = agents.filter((agent) => agent.installed && !isCustomAgentKind(agent.kind)).map((agent) => agent.kind)
+  const installed = agents.filter((agent) => agent.installed && !isCustomAgentKind(agent.kind) && canRunHeadless(agent.kind)).map((agent) => agent.kind)
   if (task) {
     return {
       title: task.title,
@@ -76,7 +76,7 @@ export function TaskEditor({ task, agents, teammates, saving, serverError, onSav
     setLocalError(null)
   }
 
-  const installed = agents.filter((agent) => agent.installed && !isCustomAgentKind(agent.kind))
+  const installed = agents.filter((agent) => agent.installed && !isCustomAgentKind(agent.kind) && canRunHeadless(agent.kind))
   const lead = draft.kind === 'agent' ? draft.agent : (teammates.find((mate) => mate.id === draft.teammateId)?.agent ?? null)
   const backupChoices = installed.filter((agent) => agent.kind !== lead).map((agent) => agent.kind)
   const agentChoices = installed.length > 0

@@ -5,6 +5,7 @@ import type { LayoutId } from './layouts'
 export type BuiltInAgentKind =
   | 'claude'
   | 'codex'
+  | 'copilot'
   | 'gemini'
   | 'grok'
   | 'cursor'

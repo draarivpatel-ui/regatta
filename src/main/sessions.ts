@@ -10,6 +10,7 @@ import { Terminal as HeadlessTerminal } from '@xterm/headless'
 import { isCustomAgentKind } from '../shared/agents'
 import type { EventChannels } from '../shared/ipc'
 import type { AgentKind, CreateSessionOptions, DetectedAgent, ForegroundProgram, LaunchSetOptions, LimitInfo, PaneNotice, SessionInfo, SessionState, SessionStatus, WorktreeInfo } from '../shared/types'
+import { copilotVersionProblem } from './agents'
 import type { HookServer } from './hooks'
 import { CHOOSE_ARGS, isChatId, resumeArgs, type PaneList } from './saved-panes'
 import { runShell, tail } from './heats/checks'
@@ -221,6 +222,8 @@ interface Session {
   epoch: number
   /** The limit message the user acted on, so it must not come back while it stays on screen. */
   limitHandled: LimitInfo | null
+  /** The temporary hook plugin of a Copilot pane. */
+  copilotPlugin: { cleanup: () => void } | null
   preparation:
     | (PanePreparation & {
         abort: AbortController
@@ -279,7 +282,7 @@ export interface SessionDeps {
     envFor: (agent: AgentKind, account: string | null) => Record<string, string>
   }
   /** The list of panes that can come back after a restart. */
-  panes?: Pick<PaneList, 'opened' | 'prepared' | 'submitted' | 'typed' | 'learned' | 'notified' | 'closed'>
+  panes?: Pick<PaneList, 'opened' | 'prepared' | 'submitted' | 'typed' | 'learned' | 'notified' | 'cleared' | 'closed'>
   /**
    * Told when an agent starts and stops a step, for checkpoints. `start` resolves once the opening
    * snapshot exists; submitted input is held back until then.
@@ -441,6 +444,7 @@ export class SessionManager {
       late: null,
       epoch: 0,
       limitHandled: null,
+      copilotPlugin: null,
       preparation: preparation && { ...preparation, abort: new AbortController(), stopRequested: false, ended: Promise.resolve() }
     }
     if (session.preparation && !session.preparation.done) {
@@ -450,18 +454,22 @@ export class SessionManager {
       session.preparation.ended = this.prepareAndLaunch(session, agent)
       return info
     }
-    try {
-      // Not in the options of the pane: a restart or another sign-in opens a new chat.
-      this.launch(session, agent, returning && returned?.choose ? CHOOSE_ARGS : chat ? resumeArgs(agent.kind, chat) : [])
-    } catch (err) {
-      session.pty?.kill()
-      session.screen.dispose()
-      throw err
+    const copilotProblem = agent.kind === 'copilot' ? copilotVersionProblem(agent.version) : null
+    if (!copilotProblem) {
+      try {
+        // Not in the options of the pane: a restart or another sign-in opens a new chat.
+        this.launch(session, agent, returning && returned?.choose ? CHOOSE_ARGS : chat ? resumeArgs(agent.kind, chat) : [])
+      } catch (err) {
+        session.pty?.kill()
+        session.screen.dispose()
+        throw err
+      }
     }
     this.sessions.set(id, session)
     this.deps.panes?.opened(info, true, chat, returning && returned?.choose === true, info.project !== info.cwd ? info.project : preparation?.root)
     this.deps.emit('session:created', info)
-    if (info.agent !== 'shell') this.deps.steps?.prepare?.(info.id, info.cwd)
+    if (copilotProblem) this.failBeforeAgent(session, 1, copilotProblem)
+    else if (info.agent !== 'shell') this.deps.steps?.prepare?.(info.id, info.cwd)
     return info
   }
 
@@ -527,6 +535,11 @@ export class SessionManager {
       this.deps.panes?.prepared(session.info.id)
       // The agent starts only now: how long the setup took says nothing about it.
       session.tracker = new StatusTracker(agent.kind, agent.signals, { quietAfterMs: this.deps.quietAfterSec() * 1000 })
+      const copilotProblem = agent.kind === 'copilot' ? copilotVersionProblem(agent.version) : null
+      if (copilotProblem) {
+        this.failBeforeAgent(session, 1, copilotProblem)
+        return
+      }
       try {
         this.launch(session, agent)
       } catch (err) {
@@ -580,6 +593,11 @@ export class SessionManager {
     const args = [...agent.args, ...resume, ...(opts.args ?? [])]
     if (agent.kind === 'shell') args.push('-l')
     if (agent.signals === 'hooks' && agent.kind === 'claude') args.push('--settings', this.deps.hooks.claudeSettings(info.id, agent.version))
+    if (agent.signals === 'hooks' && agent.kind === 'copilot') {
+      const plugin = this.deps.hooks.copilotPlugin(info.id)
+      session.copilotPlugin = plugin
+      args.push('--plugin-dir', plugin.dir)
+    }
     if (agent.signals === 'notify' && agent.kind === 'codex') args.push(...this.deps.hooks.codexArgs(info.id))
     // Last: Claude's --mcp-config takes several values, so nothing positional may follow it.
     args.push(...(this.deps.extraArgs?.(agent.kind) ?? []))
@@ -591,9 +609,17 @@ export class SessionManager {
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',
       TERM_PROGRAM: 'Regatta',
-      REGATTA_SESSION_ID: info.id
+      REGATTA_SESSION_ID: info.id,
+      ...(agent.kind === 'copilot' ? { COPILOT_HOOK_ALLOW_LOCALHOST: '1' } : {})
     }
-    const pty = spawn(agent.path!, args, { name: 'xterm-256color', cols: opts.cols, rows: opts.rows, cwd: info.cwd, env })
+    let pty: IPty
+    try {
+      pty = spawn(agent.path!, args, { name: 'xterm-256color', cols: opts.cols, rows: opts.rows, cwd: info.cwd, env })
+    } catch (err) {
+      session.copilotPlugin?.cleanup()
+      session.copilotPlugin = null
+      throw err
+    }
     session.pty = pty
     info.pid = pty.pid
 
@@ -1135,6 +1161,8 @@ export class SessionManager {
     if (s.echoTimer) clearTimeout(s.echoTimer)
     if (s.screenTimer) clearTimeout(s.screenTimer)
     s.screen.dispose()
+    s.copilotPlugin?.cleanup()
+    s.copilotPlugin = null
     this.sessions.delete(id)
     this.deps.panes?.closed(id)
     this.deps.emit('session:removed', { id })
@@ -1233,10 +1261,13 @@ export class SessionManager {
     if (!panes || fields['agent_id']) return
     if (agent === 'codex' && event === 'notify' && isChatId(fields['thread-id'])) panes.notified(id, fields['thread-id'])
     const chat = fields['session_id']
-    if (agent !== 'claude' || !isChatId(chat)) return
+    if ((agent !== 'claude' && agent !== 'copilot') || !isChatId(chat)) return
     // An empty chat cannot be opened again, so a new one counts from its first prompt.
     if (event === 'UserPromptSubmit') panes.learned(id, chat)
-    else if (event === 'SessionStart') panes.learned(id, chat, !['resume', 'compact', 'fork'].includes(String(fields['source'])))
+    else if (event === 'SessionStart') {
+      if (agent === 'copilot') panes.learned(id, chat, fields['source'] !== 'resume')
+      else panes.learned(id, chat, !['resume', 'compact', 'fork'].includes(String(fields['source'])))
+    }
   }
 
   onHook(id: string, event: string, payload: unknown): Promise<void> | void {
@@ -1268,6 +1299,16 @@ export class SessionManager {
     if (s.hookCapable) {
       s.hookSeen = true
       this.answered(s)
+    }
+    if (s.info.agent === 'copilot' && event === 'SessionEnd') {
+      // /clear ends the old chat while the CLI keeps running. A quit ends it just before the process exits;
+      // give that process a moment to be gone before deciding that the pane now has an empty chat.
+      const timer = setTimeout(() => {
+        if (this.sessions.get(id) !== s || s.pty === null) return
+        const quitting = /copilot --resume=|ctrl\+c again to exit/i.test(readScreen(s).screen)
+        if (!quitting) this.deps.panes?.cleared(id)
+      }, 750)
+      timer.unref()
     }
     this.applyStatus(s, s.tracker.onHook(event, payload))
     if (!this.usesHooks(s) || !this.deps.steps || s.info.agent === 'shell') return
