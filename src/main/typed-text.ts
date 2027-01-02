@@ -57,6 +57,8 @@ export function editsLine(data: string): boolean {
 export interface TypedKeys {
   /** Whole Escape keypresses found in the input, not escape sequences or Alt keys. */
   escapes: number
+  /** When each of those keypresses arrived, in the same order. */
+  escapeAts?: number[]
 }
 
 /** Removes key sequences, including split ones. CR means submit, LF is a line inside a paste. */
@@ -65,7 +67,10 @@ export function typedText(held: HeldKey, data: string, now: number, keys?: Typed
   let input = data
   if (held.text && now - held.at <= SPLIT_MS) input = held.text + data
   else {
-    if (keys && held.text === '\x1b') keys.escapes++
+    if (keys && held.text === '\x1b') {
+      keys.escapes++
+      keys.escapeAts?.push(held.at)
+    }
     out = held.text.slice(1)
   }
   held.text = ''
@@ -112,7 +117,10 @@ export function typedText(held: HeldKey, data: string, now: number, keys?: Typed
     const afterEscape = input.charCodeAt(i + 1)
     if (i + 2 === input.length && afterEscape >= 0x20 && afterEscape < 0x7f) break
     i++ // The Escape key itself. The text after it counts.
-    if (keys) keys.escapes++
+    if (keys) {
+      keys.escapes++
+      keys.escapeAts?.push(now)
+    }
   }
   if (held.pasting) held.at = now
   return out

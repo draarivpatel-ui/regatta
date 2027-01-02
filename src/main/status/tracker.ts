@@ -198,7 +198,7 @@ export class StatusTracker {
     if (this.agent === 'copilot') {
       if (copilotWorking(rows)) {
         this.lastOutputAt = this.now()
-        return this.set('working', 'busy (shows ctrl+c interrupt)', 'output')
+        return this.set('working', 'busy (shows a working footer)', 'output')
       }
       this.boxOpen = inputBoxOpen('copilot', rows)
       if (this.status.state === 'waiting' && this.status.source === 'output') return this.set('working', 'answered', 'output')

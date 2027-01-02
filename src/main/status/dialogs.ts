@@ -90,14 +90,28 @@ function copilotKeys(rows: string[]): { start: number; end: number } | null {
   return copilotJoinedKeys(rows, COPILOT_KEYS_COMPACT)
 }
 
+/** The first row of a wrapped Copilot question before `end`, or null. Output above it is no part of it. */
+function copilotQuestionStart(rows: string[], end: number, compact: string): number | null {
+  for (let start = 0; start < end; start++) {
+    let text = ''
+    for (let row = start; row < end && row - start < 3; row++) {
+      text += copilotCompact(rows[row]!).toLowerCase()
+      if (text === compact) return start
+      if (text.length >= compact.length) break
+    }
+  }
+  return null
+}
+
 /** Copilot's sign-in picker has no cancel hint. Its rows can wrap in a narrow pane, so join them before matching. */
 function copilotAccountPicker(rows: string[]): { rows: string[] } | null {
   const keys = copilotJoinedKeys(rows, '↑/↓tonavigate·entertoselect')
   if (!keys || keys.end !== rows.length - 1) return null
-  const before = rows.slice(0, keys.start).map(copilotCompact).join('').toLowerCase()
-  if (!before.includes('whataccountdoyouwanttologinto?')) return null
+  const question = copilotQuestionStart(rows, keys.start, 'whataccountdoyouwanttologinto?')
+  if (question === null) return null
+  const before = rows.slice(question, keys.start).map(copilotCompact).join('').toLowerCase()
   if (!before.includes('1.github.com') || !before.includes('2.githubenterprisecloud')) return null
-  return { rows: rows.slice(0, keys.end + 1) }
+  return { rows: rows.slice(question, keys.end + 1) }
 }
 
 /**

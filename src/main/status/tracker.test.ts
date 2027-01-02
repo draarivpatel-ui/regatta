@@ -202,11 +202,11 @@ describe('StatusTracker: GitHub Copilot with hooks', () => {
     s.onOutput('background answer\r\n')
     expect(s.get().state).toBe('idle')
     s.onScreen(`background answer\n${input.replace(/←.*/, '◉ Working ctrl+c interrupt')}`)
-    expect(s.get()).toMatchObject({ state: 'working', reason: 'busy (shows ctrl+c interrupt)' })
+    expect(s.get()).toMatchObject({ state: 'working', reason: 'busy (shows a working footer)' })
     c.advance(7000)
     s.onOutput('still going\r\n')
     s.onScreen(`background answer\nstill going\n${wideInput.replace(/←.*/, '● Working · 139 B ctrl+c interrupt')}`)
-    expect(s.get()).toMatchObject({ state: 'working', reason: 'busy (shows ctrl+c interrupt)' })
+    expect(s.get()).toMatchObject({ state: 'working', reason: 'busy (shows a working footer)' })
     c.advance(7000)
     expect(s.tick()).toBeNull()
     expect(s.get().state).toBe('working')
@@ -223,7 +223,7 @@ describe('StatusTracker: GitHub Copilot with hooks', () => {
     c.advance(8000)
     expect(s.tick()).toMatchObject({ state: 'idle' })
     s.onScreen(input.replace(/←.*/, footer))
-    expect(s.get().state).toBe('working')
+    expect(s.get()).toMatchObject({ state: 'working', reason: 'busy (shows a working footer)' })
   })
 
   it.each([

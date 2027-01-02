@@ -650,6 +650,17 @@ describe('open dialogs', () => {
     expect(read('copilot', copilotAccountAt(width))).toBe('waiting')
   })
 
+  it('keeps the account picker identity when a banner above it changes', () => {
+    const s = tracker('copilot')
+    s.onInput('/login\r')
+    s.onScreen(`first banner\n${copilotAccountAt(50)}`)
+    expect(s.get().state).toBe('waiting')
+    s.onInput('\x1b')
+    expect(s.get().state).toBe('working')
+    s.onScreen(`second banner\n${copilotAccountAt(50)}`)
+    expect(s.get().state).toBe('working')
+  })
+
   it('copilot reads the captured permission menu with its approval status on or under the frame', () => {
     expect(read('copilot', COPILOT_PERMISSION_CAPTURED)).toBe('waiting')
     expect(read('copilot', `${COPILOT_PERMISSION_CAPTURED}\n! Probe permission prompt · awaiting approval`)).toBe('waiting')
