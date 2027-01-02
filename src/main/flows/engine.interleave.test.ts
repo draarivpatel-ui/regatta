@@ -28,6 +28,11 @@ const hooks = vi.hoisted(() => ({
   detachedAdds: [] as string[],
   /** How many times the repository lock looked up which repository a folder belongs to. */
   commonDirCalls: 0,
+  /** Counts target captures started and finished after a test arms them. */
+  captureStarted: 0,
+  captureFinished: 0,
+  /** Holds up one repository identity lookup, as a slow disk can. */
+  beforeCommonDir: null as null | (() => void | Promise<void>),
   /** How long the fake agent works before it writes its files and ends (0: at once). */
   agentDelayMs: 0
 }))
@@ -42,7 +47,9 @@ vi.mock('../heats/git-ops', async (importOriginal) => {
       return result
     },
     captureTarget: async (...args: Parameters<typeof actual.captureTarget>) => {
+      hooks.captureStarted += 1
       const captured = await actual.captureTarget(...args)
+      hooks.captureFinished += 1
       hooks.afterCapture?.()
       return captured
     },
@@ -57,6 +64,11 @@ vi.mock('../heats/git-ops', async (importOriginal) => {
       return result
     },
     gitCommonDir: async (...args: Parameters<typeof actual.gitCommonDir>) => {
+      const before = hooks.beforeCommonDir
+      if (before) {
+        hooks.beforeCommonDir = null
+        await before()
+      }
       const result = await actual.gitCommonDir(...args)
       hooks.commonDirCalls += 1
       return result
@@ -100,6 +112,9 @@ beforeEach(() => {
   hooks.afterGit = null
   hooks.detachedAdds.length = 0
   hooks.commonDirCalls = 0
+  hooks.captureStarted = 0
+  hooks.captureFinished = 0
+  hooks.beforeCommonDir = null
   hooks.agentDelayMs = 0
 })
 afterAll(() => {
@@ -261,6 +276,29 @@ describe('the folder changes after the merge was asked for', () => {
     kept(made)
     sh(['checkout', '-q', 'main'], repo)
     hooks.afterCapture = null
+    expect((await engine.merge(run.id)).merged).toBe(true)
+  }, LONG)
+
+  it('a branch switched while the repository identity is slow receives nothing, and a new click works', async () => {
+    const made = await doneRun()
+    const { engine, repo, run } = made
+    let releaseKey!: () => void
+    hooks.beforeCommonDir = () => new Promise<void>((resolve) => {
+      releaseKey = resolve
+    })
+    hooks.captureStarted = 0
+    hooks.captureFinished = 0
+    const merging = engine.merge(run.id)
+    const begun = Date.now()
+    while (hooks.captureFinished === 0 && Date.now() - begun < 15000) await sleep(10)
+    const capturedBeforeSwitch = hooks.captureFinished > 0
+    sh(['checkout', '-q', '-b', 'feature'], repo)
+    releaseKey()
+    await expect(merging).rejects.toThrow(/feature now, not main/)
+    expect(capturedBeforeSwitch).toBe(true)
+    expect(existsSync(join(repo, 'DONE.txt'))).toBe(false)
+    kept(made)
+    sh(['checkout', '-q', 'main'], repo)
     expect((await engine.merge(run.id)).merged).toBe(true)
   }, LONG)
 

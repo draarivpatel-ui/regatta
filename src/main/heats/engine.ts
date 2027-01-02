@@ -377,12 +377,12 @@ export class HeatEngine {
     const lane = heat.lanes.find((l) => l.id === laneId)
     if (!lane || !lane.branch) throw new Error('That lane has no branch to merge.')
 
+    const capture = captureTarget(heat.root)
+    void capture.catch(() => undefined) // no unhandled rejection while the lock key is read
     runtime.merging = true
     try {
-      // The branch and commit are recorded now, when the merge is asked for, not when the lock frees up:
-      // a branch the user switches to while this waits must not receive the change.
-      await repoLockKey(heat.root) // fails closed before anything else is looked at
-      const captured = await captureTarget(heat.root)
+      await repoLockKey(heat.root) // fails closed before the recorded target is used
+      const captured = await capture
       return await withRepoLock(heat.root, () => {
         // Waiting behind the lock can outlast the quit; a merge that was only queued must not run after it.
         if (this.quitting) throw new Error('Regatta is quitting, so nothing was merged.')

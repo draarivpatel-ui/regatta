@@ -32,7 +32,8 @@ those engines are built and reviewed against, the bar they must meet, and the me
   measurement and commits leave it out, and it moves to the trash with its worktree.
 - Sub-second interleavings between one of Regatta's checks and the git or file operation that
   immediately follows it, where git itself offers no atomic form. Every such check is repeated
-  right before the operation.
+  right before the operation. For a merge target this means a branch switch during the
+  last check can still win; the check and the write are not one atomic step.
 
 ## The bar
 
@@ -48,9 +49,9 @@ what the user chose after being shown it; that is the user's own action, like em
 1. **Merging into the user's branch** (`mergeIntoCurrentBranch` in `src/main/heats/git-ops.ts`,
    used by heats, hand-offs, night watch and flows):
    - Preconditions, rechecked right before writing: the project has a branch checked out (not
-     detached), it is the branch and commit captured when the merge was requested, no merge,
-     rebase, cherry-pick or revert is in progress, and tracked files have no uncommitted changes
-     (an error checking any of these refuses).
+     detached), it is the branch and commit recorded first thing when the merge is requested,
+     before any lock or wind-down wait, no merge, rebase, cherry-pick or revert is in
+     progress, and tracked files have no uncommitted changes (an error checking any of these refuses).
    - When the branch is still at the tested commit's base: `git merge --ff-only
      --no-overwrite-ignore <tested sha>`.
    - Otherwise build the merge commit away from the user's folder: a temporary detached worktree at

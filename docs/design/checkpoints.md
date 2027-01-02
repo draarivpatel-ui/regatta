@@ -122,8 +122,10 @@ record says.
 can make `git add -A` fail. Regatta tries to exclude these and files over 50 MB before staging.
 Names with newlines cannot go in the temporary ignore file and bypass the size and access checks.
 Rollback leaves excluded files alone.
-An ignored file can still be recorded when the shadow repository already tracks it, or when only the
-project's `.git/info/exclude` ignores it (that file is not read).
+An ignored file can still be recorded when the shadow repository already tracks it, for example when the
+ignore rule was added after an earlier snapshot, or when only the project's `.git/info/exclude` ignores it
+(that file is not read). Rolling back a step can restore such a recorded version even though git ignores the
+file now.
 
 **What a step says about them.** `skipped` names what was left out, `changed` marks what the step made, changed or
 removed, and `skippedChanged` counts those, also past the hundred names that are kept. Changed means that device, inode,
@@ -180,8 +182,10 @@ file is missing or changed.
 A turn in which only such files changed is recorded as not protected so the loss is visible. These informational records
 have their own limit of 5 and count neither toward the 200 steps nor toward the 20 failed and unprotected records. The
 notice still has narrow coverage: names outside the list, wholly ignored folders, repositories inside the folder, files the
-shadow repository already tracks, and files ignored only through `.git/info/exclude` are not covered. A change that leaves
-the compared metadata the same is invisible too. Nothing here means that an ignored file is never recorded in those cases.
+shadow repository already tracks (including because a rule was added later), and files ignored only through `.git/info/exclude`
+are not covered. A change that leaves the compared metadata the same is invisible too. Nothing here means that an ignored file
+is never recorded in those cases, and an old record can still be restored when the shadow repository tracked the file or
+the rule is only in `.git/info/exclude`.
 
 **Before the first step.** When a pane with an agent opens in a folder that has no record yet, `prepare` stores its files
 in the background, one folder at a time. It makes no step and no ref: the first step still takes its own snapshot of what
