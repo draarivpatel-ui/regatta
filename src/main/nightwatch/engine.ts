@@ -860,15 +860,14 @@ export class NightWatch {
     if (!run.branch) throw new Error('That run has no branch to merge.')
     if (runtime.busy.has(run.id)) throw new Error('A merge or discard is already running for this run.')
 
+    const capture = captureTarget(night.root)
+    void capture.catch(() => undefined) // no unhandled rejection while the lock key is read
     runtime.busy.add(run.id)
     try {
       let captured: CapturedTarget
       try {
-        // The branch and commit are recorded now, when the merge is asked for, before anything waits: not
-        // for the night to wind down (a minute at most) and not for the repository lock. A branch the user
-        // switches to while this waits must not receive the change; mergeIntoCurrentBranch looks again.
-        await repoLockKey(night.root) // fails closed before anything else is looked at
-        captured = await captureTarget(night.root)
+        await repoLockKey(night.root) // fails closed before the recorded target is used
+        captured = await capture
       } catch (err) {
         this.refuse(runtime, run, messageOf(err))
         throw err
