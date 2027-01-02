@@ -114,7 +114,8 @@ function deps(partial: Partial<StorageDeps> & Pick<StorageDeps, 'worktreesDir'>)
     worktreesDir: partial.worktreesDir,
     checkpointsDir: partial.checkpointsDir ?? temp('regatta-storage-cp-'),
     accountsDir: partial.accountsDir ?? temp('regatta-storage-accounts-'),
-    inUse: partial.inUse ?? (() => [])
+    inUse: partial.inUse ?? (() => []),
+    inUseOriginal: partial.inUseOriginal ?? (() => [])
   }
 }
 
@@ -1348,6 +1349,41 @@ describe('removeWorktrees', () => {
     expect(result.report.trash.map((t) => basename(t.trashPath)).sort()).toEqual(['busy', 'late'])
   }, 60000)
 
+  it('does not empty a trashed worktree whose original path a waiting pane still uses', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-trash-waiting-pane-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'waited')
+    const freeDeps = deps({ worktreesDir })
+    const moved = await removeWorktrees(freeDeps, [lane])
+    const entry = moved.trash[0]!
+    const linkedProject = join(temp('regatta-waiting-link-'), 'proj')
+    symlinkSync(join(worktreesDir, 'proj'), linkedProject)
+    const waiting = join(linkedProject, 'waited', 'app')
+    const d = deps({ worktreesDir, inUse: () => [waiting], inUseOriginal: () => [waiting] })
+    const shown = await scanStorage(d)
+    expect(shown.trash[0]?.inUse).toContain('a pane or run')
+    const result = await emptyStorageTrash(d, {}, [entry])
+    expect(result.outcomes.filter((o) => o.status === 'deleted')).toEqual([])
+    expect(result.outcomes[0]?.reason).toContain('a pane or run')
+    expect(existsSync(entry.trashPath)).toBe(true)
+  }, 60000)
+
+  it('does not keep a trashed worktree only because an open pane still uses its original path', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-trash-open-pane-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'open')
+    const freeDeps = deps({ worktreesDir })
+    const moved = await removeWorktrees(freeDeps, [lane])
+    const entry = moved.trash[0]!
+    const openPane = join(lane, 'app')
+    const d = deps({ worktreesDir, inUse: () => [openPane], inUseOriginal: () => [] })
+    const shown = await scanStorage(d)
+    expect(shown.trash[0]?.inUse ?? []).not.toContain('a pane or run')
+    const result = await emptyStorageTrash(d, {}, [entry])
+    expect(result.outcomes[0]?.status).toBe('deleted')
+    expect(existsSync(entry.trashPath)).toBe(false)
+  }, 60000)
+
   it('keeps the trash without a confirmation or after replacement at the same path', async () => {
     const worktreesDir = temp('regatta-confirm-id-')
     const d = deps({ worktreesDir })
@@ -2204,4 +2240,51 @@ describe('Storage never runs user hooks or filters during scanStorage, removeWor
       }
     }
   }, 60000)
+})
+
+describe('round four recovery and trash', () => {
+  it.each([false, true])('keeps the usable worktree while recovery offers or restores it, damaged sibling %s', async (damaged) => {
+    const { PaneList, savedFolders, PANES_FILE } = await import('./saved-panes')
+    const { PaneReturn } = await import('./pane-return')
+    const { originalPaneFoldersInUse, storageInUse } = await import('./storage-in-use')
+    const worktreesDir = temp('regatta-ret14-worktrees-')
+    const repo = makeRepo()
+    const lane = addWorktree(repo, worktreesDir, 'shop', 'old')
+    const dataDir = temp('regatta-ret14-pane-data-')
+    const d = deps({ worktreesDir, dataDir })
+    writeFileSync(join(lane, 'draft.txt'), 'uncommitted')
+    const moved = await removeWorktrees(d, [lane])
+    const entry = moved.trash[0]!
+    expect(readFileSync(join(entry.trashPath, 'draft.txt'), 'utf8')).toBe('uncommitted')
+    const good = { cwd: lane, worktree: lane, agent: 'shell', setupDone: true, branch: 'regatta/old', chat: null, account: null, unsure: false, begun: false, lastUsed: 1 }
+    writeFileSync(join(dataDir, PANES_FILE), JSON.stringify({ version: 1, panes: damaged ? [good, null] : [good] }), { mode: 0o600 })
+    writeFileSync(join(dataDir, 'regatta-panes-start.json'), JSON.stringify({ starts: 2, windows: 0, aside: [] }), { mode: 0o600 })
+    const list = new PaneList({ dir: dataDir, codexHome: () => dataDir })
+    const back = new PaneReturn({ dir: dataDir, list, locked: () => true, agents: () => [], hasAccount: () => true, create: async () => { throw new Error('unexpected') }, emit: () => {} })
+    back.open()
+    try {
+      expect(back.state().notice?.again).toBe(true)
+      d.inUse = () => storageInUse({ openPanes: [], savedPaneFolders: savedFolders(dataDir), waitingPanes: list.list(), engines: [] })
+      d.inUseOriginal = () => originalPaneFoldersInUse({ savedPaneFolders: savedFolders(dataDir), waitingPanes: list.list() })
+      const shown = await scanStorage(d)
+      const result = await emptyStorageTrash(d, {}, [entry])
+      if (damaged) {
+        back.tryAgain()
+        expect(back.state().panes.map((pane) => pane.cwd)).toEqual([lane])
+        const waiting = back.state().panes[0]!
+        const stillWaiting = await emptyStorageTrash(d, {}, [entry])
+        expect(stillWaiting.outcomes[0]?.status).toBe('skipped')
+        expect(back.close(waiting.id)).toBe(true)
+      }
+      expect(shown.trash[0]?.inUse).toEqual(['a pane or run'])
+      expect(result.outcomes[0]?.status).toBe('skipped')
+      expect(existsSync(join(entry.trashPath, 'draft.txt'))).toBe(true)
+      back.dismiss()
+      await new Promise((resolve) => setTimeout(resolve, 650))
+      const released = await emptyStorageTrash(d, {}, [entry])
+      expect(released.outcomes[0]?.status).toBe('deleted')
+    } finally {
+      back.finish()
+    }
+  }, 30000)
 })

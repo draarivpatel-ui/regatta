@@ -1,5 +1,7 @@
 // Types shared by the main process, the preload bridge and the renderer.
 
+import type { LayoutId } from './layouts'
+
 export type BuiltInAgentKind =
   | 'claude'
   | 'codex'
@@ -308,11 +310,56 @@ export interface Prefs {
   welcomeSeen: boolean
   /** One shell command per project folder, run in isolated panes before the agent starts. */
   projectSetupCommands?: Record<string, string>
+  /** Saves the open panes and shows them again when Regatta opens. Absent means off. */
+  returnPanes?: boolean
 }
 
 export interface MemorySample {
   id: string
   rssBytes: number
+}
+
+/** What can be done with a pane from before a restart. `chat` goes on with its chat, the last three wait for something. */
+export type ReturnedKind =
+  | 'chat'
+  | 'new' // the agent did not tell us which chat it was
+  | 'unused' // nothing was ever sent to the agent
+  | 'unsure' // the person may have left the chat, so they pick it in Codex
+  | 'unnamed' // Codex had not said yet which chat it was, so they pick it too
+  | 'open' // another pane has this chat open
+  | 'other-project' // the folder is not certainly in the project the chat was saved with
+  | 'terminal'
+  | 'sign-in' // the sign-in of the chat was removed
+  | 'setup' // the folder of an isolated pane was not finished
+  | 'no-folder'
+  | 'no-project' // the folder is there, but its worktree is no longer connected to its project
+  | 'unlooked' // the disk of the folder gave no answer
+  | 'no-agent' // removed from Settings
+  | 'not-installed'
+
+/** A pane from before a restart that nobody pressed yet. It is no session: nothing runs in it. */
+export interface ReturnedPane {
+  id: string
+  agent: AgentKind
+  cwd: string
+  /** Epoch ms, or null when it is not known. */
+  lastUsed: number | null
+  kind: ReturnedKind
+  /** Why it could not be started. */
+  error: string | null
+  /** The sign-in saved for it is gone, also when another state decides what the button does. */
+  signInMissing?: boolean
+}
+
+export interface ReturnedPanes {
+  panes: ReturnedPane[]
+  /** The ids of all panes in the order of the grid, those that run too. */
+  order: string[]
+  layout: { id: LayoutId; pinned: boolean } | null
+  /** Why panes did not come back. `again`: the person can ask for them once more. `older`: closing the note removes older saves. */
+  notice: { text: string; again: boolean; older: boolean } | null
+  /** Goes up each time panes are brought back, and the window answers once it has shown them. */
+  attempt: number
 }
 
 export interface WorkspaceInfo {

@@ -10,6 +10,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type { EmptyTrashResult, TrashSelection, WorktreeSelection, LeftoverWorktree, LeftoverWorktreeState, LicenseNotice, StorageItem, StorageMeasurement, StorageReport } from '../shared/types'
 import { COULD_NOT_CHECK, TRASH_DIR_NAME, TRASH_LOCK_REASON, countCommitsOnlyOnBranch, emptyTrash, inUseInside, listTrash, mapLimit, operationInProgress, sandboxGitArgs, stripGitNewline, trashOwnedWorktree, worktreeIdentity } from './heats/git-ops'
 import { withRepoLock } from './heats/repo-lock'
+import { diskLooks } from './disk-looks'
 import { withoutRepoRouting } from './env'
 
 export interface StorageDeps {
@@ -21,8 +22,10 @@ export interface StorageDeps {
   checkpointsDir: string
   /** Saved sign-ins (shown with their size, never removable here). */
   accountsDir: string
-  /** Worktree folders an open pane, heat, night run or flow run still uses. */
+  /** Worktree folders an open or waiting pane, a saved pane, heat, night run or flow run still uses. */
   inUse: () => string[]
+  /** Worktree folders waiting and saved panes still use. Only these protect the original path of a trashed worktree. */
+  inUseOriginal: () => string[]
 }
 
 /** Git never needs longer than this here; anything slower is a hang, not a slow disk. */
@@ -249,10 +252,18 @@ async function measureItems(deps: StorageDeps, deferred: boolean): Promise<Stora
 
 async function safeRealpath(path: string): Promise<string | null> {
   try {
-    return await realpath(path)
+    // Only a disk that can be gone gets a time limit. The one of the Mac may be slow, but it answers.
+    return await (path.startsWith('/Volumes/') ? diskLooks.ask(path, () => realpath(path)) : realpath(path))
   } catch {
     return null
   }
+}
+
+/** Where a path in use leads. One that is gone or gives no answer is still in use, so its nearest folder that is there says where. */
+async function realOrNearest(path: string): Promise<string> {
+  const real = await safeRealpath(path)
+  if (real !== null || dirname(path) === path) return real ?? path
+  return join(await realOrNearest(dirname(path)), basename(path))
 }
 
 /** True when `child` sits strictly inside `parent` (both already resolved with realpath). */
@@ -786,6 +797,32 @@ async function leftoverState(real: string, repo: string, branch: string | null):
 
 // What is in use.
 
+/** Whether one of `paths` is `base` or sits inside it, after links and missing inner folders are resolved. */
+async function usesBase(paths: readonly string[], base: string): Promise<boolean> {
+  if (!isAbsolute(base)) return false
+  const realBase = await realOrNearest(base)
+  for (const path of paths) {
+    if (!isAbsolute(path)) continue
+    const real = await realOrNearest(path)
+    if (real === realBase || inside(realBase, real)) return true
+  }
+  return false
+}
+
+/** The trashed folder is compared with everything in use, its original path only with what waiting and saved panes use. */
+async function entryUse(deps: StorageDeps, trashPath: string, originalPath: string): Promise<string[]> {
+  let paths: string[]
+  let originalPaths: string[]
+  try {
+    paths = deps.inUse()
+    originalPaths = deps.inUseOriginal()
+  } catch {
+    return ['a pane or run']
+  }
+  if ((await usesBase(paths, trashPath)) || (await usesBase(originalPaths, originalPath))) return ['a pane or run']
+  return []
+}
+
 /** Real paths of everything an open pane, heat, night run or flow run uses. Null when that cannot be told. */
 async function realPathsInUse(deps: StorageDeps): Promise<Set<string> | null> {
   let paths: string[]
@@ -796,8 +833,7 @@ async function realPathsInUse(deps: StorageDeps): Promise<Set<string> | null> {
   }
   const out = new Set<string>()
   for (const path of paths) {
-    const real = await safeRealpath(path)
-    if (real) out.add(real)
+    out.add(await realOrNearest(path))
   }
   return out
 }
@@ -964,11 +1000,17 @@ async function report(deps: StorageDeps, kept: Map<string, string>, emptyErrors:
   const deferred = options.background === true
   const itemsThere: string[] = []
   for (const def of ITEM_DEFS) if (await pathExists(def.at(deps))) itemsThere.push(def.at(deps))
-  const [items, leftovers, trash] = await Promise.all([
+  const [items, leftovers, listedTrash] = await Promise.all([
     measureItems(deps, deferred),
     findLeftovers(deps, kept, deferred),
     listTrash(deps.worktreesDir, emptyErrors)
   ])
+  const trash = await Promise.all(
+    listedTrash.map(async (entry) => {
+      const extra = await entryUse(deps, entry.trashPath, entry.originalPath)
+      return extra.length > 0 ? { ...entry, inUse: [...new Set([...entry.inUse, ...extra])] } : entry
+    })
+  )
   const scanId = ++scanSequence
   const next = { scanId, items, leftovers, trash, scannedAt: Date.now() }
   listedStates = Object.fromEntries(leftovers.map(({ path, state, repo, identity }) => [path, { state, repo, identity }]))
@@ -1092,7 +1134,7 @@ export async function removeWorktrees(deps: StorageDeps, paths: string[], option
 export async function emptyStorageTrash(deps: StorageDeps, options: StorageScanOptions = {}, confirmed: TrashSelection[] = []): Promise<EmptyTrashResult> {
   cancelStorageMeasurements()
   const closedBefore = timesClosed
-  const { outcomes, errors } = await emptyTrash(deps.worktreesDir, withRepoLock, confirmed)
+  const { outcomes, errors } = await emptyTrash(deps.worktreesDir, withRepoLock, confirmed, (trashPath, originalPath) => entryUse(deps, trashPath, originalPath))
   const nextReport = await report(deps, new Map(), errors, options, closedBefore)
   return { report: nextReport, outcomes }
 }
