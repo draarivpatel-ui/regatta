@@ -120,23 +120,49 @@ describe('StatusTracker: Claude Code with hooks', () => {
 
 
 describe('StatusTracker: GitHub Copilot with hooks', () => {
-  it('follows session hooks and treats permission notifications as waiting', () => {
+  const rule = '─'.repeat(80)
+  const input = `${rule}\n❯\n${rule}\n← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab`
+  const permission = `│ Do you want to run this command?\n│ ❯ 1. Yes\n│   2. Yes, and do not ask again\n│   3. No (Esc)\n│ ↑/↓ to navigate · enter to select · esc to cancel\n╰${'─'.repeat(78)}`
+
+  it('lets the screen decide working, waiting and ready, and keeps only SessionEnd from hooks', () => {
     const s = new StatusTracker('copilot', 'hooks')
-    s.onHook('SessionStart', { session_id: '550e8400-e29b-41d4-a716-446655440000' })
-    expect(s.get().state).toBe('idle')
-    s.onHook('UserPromptSubmit', { prompt: 'fix the failing test', session_id: '550e8400-e29b-41d4-a716-446655440000' })
+    expect(s.onHook('SessionStart', { session_id: '550e8400-e29b-41d4-a716-446655440000' })).toBeNull()
+    expect(s.get().state).toBe('starting')
+    s.onInput('fix the failing test\r')
     expect(s.get().state).toBe('working')
-    s.onHook('Notification', { message: 'Permission needed', notification_type: 'permission_prompt' })
-    expect(s.get()).toMatchObject({ state: 'waiting', reason: 'Permission needed' })
-    s.onHook('Stop', { session_id: '550e8400-e29b-41d4-a716-446655440000', stop_reason: 'end_turn' })
-    expect(s.get()).toMatchObject({ state: 'idle', reason: 'turn finished' })
+    expect(s.onHook('UserPromptSubmit', { prompt: 'fix the failing test', session_id: '550e8400-e29b-41d4-a716-446655440000' })).toBeNull()
+    expect(s.get().state).toBe('working')
+    s.onScreen(permission)
+    expect(s.get()).toMatchObject({ state: 'waiting', reason: 'asked a question' })
+    expect(s.onHook('Notification', { message: 'Permission needed', notification_type: 'permission_prompt' })).toBeNull()
+    s.onInput('\x1b')
+    s.onScreen(input)
+    expect(s.get().state).toBe('working')
+    s.onHook('SessionEnd', { session_id: '550e8400-e29b-41d4-a716-446655440000', reason: 'user_exit' })
+    expect(s.get()).toMatchObject({ state: 'idle', reason: 'session ended' })
   })
 
-  it.each(['shell_completed', 'shell_detached_completed', 'agent_completed', 'agent_idle'])('keeps working through %s about a background job', (notification_type) => {
+  it.each(['shell_completed', 'shell_detached_completed', 'agent_completed', 'agent_idle'])('keeps the screen state through %s about a background job', (notification_type) => {
     const s = new StatusTracker('copilot', 'hooks')
-    s.onHook('UserPromptSubmit', { prompt: 'fix it' })
+    s.onInput('fix it\r')
     expect(s.onHook('Notification', { message: 'Background work changed', notification_type })).toBeNull()
     expect(s.get().state).toBe('working')
+  })
+
+  it.each(['\x1b', '3'])('a copilot dialog answered by %s leaves waiting and rests at the input box', (key) => {
+    const c = clock()
+    const s = new StatusTracker('copilot', 'hooks', { now: c.now, quietAfterMs: 8000 })
+    s.onInput('fix it\r')
+    s.onScreen(permission)
+    expect(s.get().state).toBe('waiting')
+    s.onInput(key)
+    expect(s.get().state).toBe('waiting')
+    c.advance(100)
+    s.onOutput(' ● Operation cancelled by user\r\n')
+    s.onScreen(input)
+    expect(s.get().state).toBe('working')
+    c.advance(8000)
+    expect(s.tick()).toMatchObject({ state: 'idle', reason: 'at its input box' })
   })
 })
 

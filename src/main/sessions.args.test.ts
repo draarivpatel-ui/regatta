@@ -32,7 +32,7 @@ function agent(kind: DetectedAgent['kind'], signals: DetectedAgent['signals']): 
     signals,
     installed: true,
     path: `/bin/${kind}`,
-    version: null
+    version: kind === 'copilot' ? 'GitHub Copilot CLI 1.0.129.' : null
   }
 }
 
@@ -100,6 +100,34 @@ describe('extra arguments for a pane', () => {
     expect(spawned[0]!.env).toMatchObject({ COPILOT_HOOK_ALLOW_LOCALHOST: '1' })
     manager.disposeAll()
     expect(cleanup).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    [null, 'not GitHub Copilot CLI'],
+    ['copilot version: v1.34.0', 'not GitHub Copilot CLI'],
+    ['GitHub Copilot CLI 0.0.420', 'too old']
+  ])('says in the pane when copilot cannot be used (%s)', async (version, problem) => {
+    const events: unknown[] = []
+    const copilotPlugin = vi.fn(() => ({ dir: '/tmp/regatta-copilot-test-plugin', cleanup: () => {} }))
+    const found = agent('copilot', 'hooks')
+    found.version = version
+    const manager = new SessionManager({
+      env: () => ({}),
+      agents: () => [found],
+      hooks: { copilotPlugin } as never,
+      workspaceRoot: () => '/tmp',
+      emit: (_channel, payload) => events.push(payload),
+      quietAfterSec: () => 60,
+      createWorktree: async () => {
+        throw new Error('not used')
+      }
+    })
+    managers.push(manager)
+    const info = await manager.create({ agent: 'copilot', cols: 80, rows: 24 })
+    expect(spawned).toHaveLength(0)
+    expect(copilotPlugin).not.toHaveBeenCalled()
+    expect(manager.get(info.id)?.status.state).toBe('failed')
+    expect(JSON.stringify(events)).toContain(problem)
   })
 })
 

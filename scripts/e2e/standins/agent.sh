@@ -6,7 +6,11 @@
 . "$(dirname "$(readlink "$0")")/common.sh"
 standin_log "$@"
 if [ "$1" = "--version" ]; then
-  echo "0.0.0 (e2e stand-in)"
+  if [ "$standin_name" = "copilot" ]; then
+    echo "GitHub Copilot CLI 1.0.129."
+  else
+    echo "0.0.0 (e2e stand-in)"
+  fi
   exit 0
 fi
 exec node "$standin_dir/../../fake-agent.mjs" "$@"

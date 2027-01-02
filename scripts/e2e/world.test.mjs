@@ -98,7 +98,8 @@ export default async function world() {
     t.check('the agents Regatta knows are exactly the ones with a stand-in', JSON.stringify(commands) === JSON.stringify([...AGENT_COMMANDS].sort()), commands.join(', '))
     for (const agent of clis) {
       const here = agent.path === join(t.world, 'bin', agent.command)
-      t.check(`${agent.command} is a stand-in from the world`, agent.installed && here && agent.version === '0.0.0 (e2e stand-in)', `${agent.path} ${agent.version}`)
+      const version = agent.command === 'copilot' ? 'GitHub Copilot CLI 1.0.129.' : '0.0.0 (e2e stand-in)'
+      t.check(`${agent.command} is a stand-in from the world`, agent.installed && here && agent.version === version, `${agent.path} ${agent.version}`)
     }
     const calls = t.standinCalls()
     for (const command of AGENT_COMMANDS) t.check(`the log shows "${command} --version"`, calls.includes(`${command} --version`), `${calls.length} calls`)

@@ -10,6 +10,7 @@ import { Terminal as HeadlessTerminal } from '@xterm/headless'
 import { isCustomAgentKind } from '../shared/agents'
 import type { EventChannels } from '../shared/ipc'
 import type { AgentKind, CreateSessionOptions, DetectedAgent, ForegroundProgram, LaunchSetOptions, LimitInfo, PaneNotice, SessionInfo, SessionState, SessionStatus, WorktreeInfo } from '../shared/types'
+import { copilotVersionProblem } from './agents'
 import type { HookServer } from './hooks'
 import { CHOOSE_ARGS, isChatId, resumeArgs, type PaneList } from './saved-panes'
 import { runShell, tail } from './heats/checks'
@@ -281,7 +282,7 @@ export interface SessionDeps {
     envFor: (agent: AgentKind, account: string | null) => Record<string, string>
   }
   /** The list of panes that can come back after a restart. */
-  panes?: Pick<PaneList, 'opened' | 'prepared' | 'submitted' | 'typed' | 'learned' | 'notified' | 'closed'>
+  panes?: Pick<PaneList, 'opened' | 'prepared' | 'submitted' | 'typed' | 'learned' | 'notified' | 'cleared' | 'closed'>
   /**
    * Told when an agent starts and stops a step, for checkpoints. `start` resolves once the opening
    * snapshot exists; submitted input is held back until then.
@@ -453,18 +454,22 @@ export class SessionManager {
       session.preparation.ended = this.prepareAndLaunch(session, agent)
       return info
     }
-    try {
-      // Not in the options of the pane: a restart or another sign-in opens a new chat.
-      this.launch(session, agent, returning && returned?.choose ? CHOOSE_ARGS : chat ? resumeArgs(agent.kind, chat) : [])
-    } catch (err) {
-      session.pty?.kill()
-      session.screen.dispose()
-      throw err
+    const copilotProblem = agent.kind === 'copilot' ? copilotVersionProblem(agent.version) : null
+    if (!copilotProblem) {
+      try {
+        // Not in the options of the pane: a restart or another sign-in opens a new chat.
+        this.launch(session, agent, returning && returned?.choose ? CHOOSE_ARGS : chat ? resumeArgs(agent.kind, chat) : [])
+      } catch (err) {
+        session.pty?.kill()
+        session.screen.dispose()
+        throw err
+      }
     }
     this.sessions.set(id, session)
     this.deps.panes?.opened(info, true, chat, returning && returned?.choose === true, info.project !== info.cwd ? info.project : preparation?.root)
     this.deps.emit('session:created', info)
-    if (info.agent !== 'shell') this.deps.steps?.prepare?.(info.id, info.cwd)
+    if (copilotProblem) this.failBeforeAgent(session, 1, copilotProblem)
+    else if (info.agent !== 'shell') this.deps.steps?.prepare?.(info.id, info.cwd)
     return info
   }
 
@@ -530,6 +535,11 @@ export class SessionManager {
       this.deps.panes?.prepared(session.info.id)
       // The agent starts only now: how long the setup took says nothing about it.
       session.tracker = new StatusTracker(agent.kind, agent.signals, { quietAfterMs: this.deps.quietAfterSec() * 1000 })
+      const copilotProblem = agent.kind === 'copilot' ? copilotVersionProblem(agent.version) : null
+      if (copilotProblem) {
+        this.failBeforeAgent(session, 1, copilotProblem)
+        return
+      }
       try {
         this.launch(session, agent)
       } catch (err) {
@@ -1289,6 +1299,16 @@ export class SessionManager {
     if (s.hookCapable) {
       s.hookSeen = true
       this.answered(s)
+    }
+    if (s.info.agent === 'copilot' && event === 'SessionEnd') {
+      // /clear ends the old chat while the CLI keeps running. A quit ends it just before the process exits;
+      // give that process a moment to be gone before deciding that the pane now has an empty chat.
+      const timer = setTimeout(() => {
+        if (this.sessions.get(id) !== s || s.pty === null) return
+        const quitting = /copilot --resume=|ctrl\+c again to exit/i.test(readScreen(s).screen)
+        if (!quitting) this.deps.panes?.cleared(id)
+      }, 750)
+      timer.unref()
     }
     this.applyStatus(s, s.tracker.onHook(event, payload))
     if (!this.usesHooks(s) || !this.deps.steps || s.info.agent === 'shell') return

@@ -41,8 +41,8 @@ function isSince(version: string | null, since: [number, number, number]): boole
 
 const TOOL_EVENTS = new Set(['PreToolUse', 'PostToolUse'])
 
-/** The session hook events Copilot CLI shares with the shape Claude Code uses. */
-const COPILOT_EVENTS = ['SessionStart', 'UserPromptSubmit', 'Stop', 'SessionEnd'] as const
+/** The Copilot hook events that carry what its screen cannot: the chat id and the end of a session. */
+const COPILOT_EVENTS = ['SessionStart', 'UserPromptSubmit', 'SessionEnd'] as const
 
 export interface CopilotPlugin {
   dir: string
@@ -164,13 +164,6 @@ export class HookServer {
       for (const event of COPILOT_EVENTS) {
         hooks[event] = [{ type: 'http', url: this.url(sessionId, event), timeoutSec: 1 }]
       }
-      // Background shell and subagent notifications are not useful pane states. The two user dialogs are.
-      hooks['notification'] = [{
-        type: 'http',
-        url: this.url(sessionId, 'Notification'),
-        timeoutSec: 1,
-        matcher: 'permission_prompt|elicitation_dialog'
-      }]
       writeFileSync(join(dir, 'hooks.json'), JSON.stringify({ version: 1, hooks }), { mode: 0o600 })
     } catch (err) {
       rmSync(dir, { recursive: true, force: true })

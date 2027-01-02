@@ -38,6 +38,40 @@ describe('the input box of a fresh agent', () => {
     expect(opens(agent, screen)).toBe(false)
   })
 
+  const hardWrap = (text: string, width: number): string[] => {
+    const rows: string[] = []
+    for (let at = 0; at < text.length; at += width) rows.push(text.slice(at, at + width))
+    return rows
+  }
+  const copilotTrust = (width: number): string => {
+    const inner = width - 4
+    const rows = [
+      'Do you trust the files in this folder?',
+      '❯ 1. Yes',
+      '2. Yes, and remember this folder for future sessions',
+      '3. No (Esc)',
+      '↑/↓ to navigate · enter to select · esc to cancel'
+    ].flatMap((row) => hardWrap(row, inner))
+    return rows.map((row) => `│ ${row.padEnd(inner)} │`).join('\n')
+  }
+  const copilotInput = (width: number): string => [
+    'Please use /login to sign in to use Copilot',
+    '─'.repeat(width),
+    '❯',
+    '─'.repeat(width),
+    '← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab'
+  ].join('\n')
+
+  it.each([40, 60, 80, 120])('copilot: not open under its trust question at %i columns', (width) => {
+    expect(opens('copilot', `${copilotTrust(width)}\n${copilotInput(width)}`)).toBe(false)
+  })
+
+  it('copilot: not open when the key hint wraps inside a word', () => {
+    const trust = copilotTrust(16)
+    expect(trust.split('\n').some((row) => row.includes('navigate'))).toBe(false)
+    expect(opens('copilot', `${trust}\n${copilotInput(16)}`)).toBe(false)
+  })
+
   it.each([
     ['codex', CODEX.replace('to do anything', 'to do\n  anything')],
     ['gemini', GEMINI.replace('or @path', 'or\n     @path')],

@@ -158,6 +158,13 @@ export const AGENTS: Record<BuiltInAgentKind, AgentDefinition> = {
   }
 }
 
+/** Agents Regatta knows how to run without their interactive terminal. Keep in step with heats/runner.ts. */
+export const HEADLESS_AGENT_KINDS: readonly BuiltInAgentKind[] = ['claude', 'codex', 'gemini', 'grok', 'opencode', 'fake']
+
+export function canRunHeadless(kind: AgentKind): boolean {
+  return (HEADLESS_AGENT_KINDS as readonly string[]).includes(kind)
+}
+
 /** Is this the identity of an agent somebody added in Settings? */
 export function isCustomAgentKind(kind: string): kind is CustomAgentKind {
   return /^custom:[a-z0-9][a-z0-9-]{0,39}$/.test(kind)

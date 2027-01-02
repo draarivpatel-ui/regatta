@@ -390,6 +390,11 @@ export class PaneList {
     if (slot?.pane.chat !== chat) this.patch(id, empty ? { chat: null, begun: false } : { chat, begun: true }, true)
   }
 
+  /** Copilot cleared its chat and is still running: the empty replacement has no id yet. */
+  cleared(id: string): void {
+    this.patch(id, { chat: null, begun: false }, true)
+  }
+
   /** Codex names the chat a turn ended in. While nothing is saved, nothing is looked up either. */
   notified(id: string, chat: string): void {
     const slot = this.find(id)

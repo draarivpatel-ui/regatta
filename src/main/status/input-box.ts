@@ -1,9 +1,10 @@
 // The normal input box of an agent, empty and ready for a prompt.
 //
 // The handover brief is typed by itself only while this box is on the screen. Whatever else a new agent
-// shows (a trust question, a sign-in, a field for an API key, a menu nobody knows) is not this box, so it
-// needs no rule here. A box that does not look exactly like this, for example wrapped in a narrow pane, is
-// no box: then the person sends the brief with a button.
+// shows (a trust question, a sign-in, a field for an API key, a menu nobody knows) is not this box. Copilot
+// is the exception that needs a rule here: it keeps drawing its empty box under its trust question, so that
+// box does not count while the question or its key hint stands above it. A box that does not look exactly
+// like this, for example wrapped in a narrow pane, is no box: then the person sends the brief with a button.
 //
 // Where the rows come from:
 //   Claude Code          not open source. Screens people posted in its public issues: 18357, 26781, 52172 and 92449
@@ -29,6 +30,11 @@ interface InputBox {
 }
 
 const RULE = /^[─▄▀]{10}/u
+const COPILOT_TRUST = 'doyoutrustthefiles'
+const COPILOT_KEYS = '↑/↓tonavigate'
+
+/** Rows with their spaces and frame sides out, so a wrap that splits inside a word still reads as one. */
+const compact = (rows: string[]): string => rows.join('\n').replace(/[\s│┃]/gu, '').toLowerCase()
 
 const BOXES: Partial<Record<AgentKind, InputBox>> = {
   claude: { above: RULE, input: /^❯(?:\s+Try ".+")?$/u, below: RULE },
@@ -50,6 +56,10 @@ export function inputBoxOpen(agent: AgentKind, rows: string[]): boolean {
   const filled = rows.map((row) => row.trim()).filter((row) => row !== '')
   const at = filled.findLastIndex((row) => box.input.test(row))
   if (at === -1) return false
+  if (agent === 'copilot') {
+    const before = compact(filled.slice(0, at))
+    if (before.includes(COPILOT_TRUST) || before.includes(COPILOT_KEYS)) return false
+  }
   if (box.above && !box.above.test(filled[at - 1] ?? '')) return false
   // Without a row below the box is the last thing on the screen.
   return box.below ? box.below.test(filled[at + 1] ?? '') : at === filled.length - 1

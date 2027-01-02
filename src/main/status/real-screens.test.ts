@@ -114,9 +114,8 @@ const OPENCODE_ARMED = OPENCODE_RUNNING.replace('esc interrupt', 'esc again to i
 const OPENCODE_WIDE =
   '   [⋯] esc interrupt               shift+tab agents  ctrl+p commands    ctrl+x ← focus prompt                                     ? see all'
 
-// The same project, fixtures/E.1/home/wide.json at 100 columns: ready, no turn running. The input box of
-// Copilot CLI 1.0.129, the signed-out first screen of the real program in an invented HOME. The input box
-// has the same shape after sign-in, while the text above it changes.
+// Copilot CLI 1.0.129, the signed-out first screen of the real program in an invented HOME. Signed-in
+// screens need an account and are not fixtures here.
 const COPILOT_READY = `Please use /login to sign in to use Copilot
 /tmp/project Run on: This computer ctrl+e change environment
 ${'─'.repeat(80)}
@@ -124,6 +123,7 @@ ${'─'.repeat(80)}
 ${'─'.repeat(80)}
 ← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab`
 
+// The same project, fixtures/E.1/home/wide.json at 100 columns: ready, no turn running.
 // OpenCode proves nothing (input-box.ts), so the pane must not read as idle either.
 const OPENCODE_HOME = `                               █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█
                                █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀

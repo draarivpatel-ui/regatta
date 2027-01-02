@@ -68,6 +68,8 @@ npm run e2e     # build and run the Playwright Electron end-to-end test suite
 npm run dist    # package dist/Regatta-0.1.16-arm64.dmg and .zip via electron-builder
 ```
 
+GitHub Copilot: install with `npm install -g @github/copilot` (Node.js 22 or later), open a pane and type `/login`. It needs a Copilot subscription or your own model provider. Heats, Flows, accounts and usage do not cover it.
+
 ## Repository Layout
 
 * `src/main/` - Electron main process: PTY manager, git worktree engine (`heats/`), checkpoint journal, storage & trash safety checks, local MCP server, and IPC handlers.
