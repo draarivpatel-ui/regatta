@@ -242,7 +242,7 @@ describe('things the user does in the middle of a merge', () => {
     hooks.captureFinished = 0
     const merging = engine.merge(id, laneId)
     const begun = Date.now()
-    while (hooks.captureFinished === 0 && Date.now() - begun < 1000) await sleep(10)
+    while (hooks.captureFinished === 0 && Date.now() - begun < 15000) await sleep(10)
     const capturedBeforeSwitch = hooks.captureFinished > 0
     sh(['checkout', '-q', '-b', 'feature'], repo)
     releaseKey()

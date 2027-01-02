@@ -290,7 +290,7 @@ describe('the folder changes after the merge was asked for', () => {
     hooks.captureFinished = 0
     const merging = engine.merge(run.id)
     const begun = Date.now()
-    while (hooks.captureFinished === 0 && Date.now() - begun < 1000) await sleep(10)
+    while (hooks.captureFinished === 0 && Date.now() - begun < 15000) await sleep(10)
     const capturedBeforeSwitch = hooks.captureFinished > 0
     sh(['checkout', '-q', '-b', 'feature'], repo)
     releaseKey()

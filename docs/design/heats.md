@@ -27,7 +27,7 @@ project's own checks decide which change to keep. Nothing reaches the user's bra
    target branch and HEAD are recorded first thing when the user clicks, before any wait, and checked
    again right before writing. The merge refuses if they changed, if a merge, rebase,
    cherry-pick or revert is in progress, or if tracked files have uncommitted changes. A branch switch
-   in the last milliseconds before git writes can still win; that is the limit that stays.
+   during that last check can still win; that is the limit that stays.
    The winner's tested commit (not its branch name) is merged: by a fast-forward when HEAD is still
    `base`, otherwise a merge commit built in a temporary detached worktree and then fast-forwarded
    into. The user's folder only ever sees `git merge --ff-only --no-overwrite-ignore`, so git

@@ -32,8 +32,8 @@ those engines are built and reviewed against, the bar they must meet, and the me
   measurement and commits leave it out, and it moves to the trash with its worktree.
 - Sub-second interleavings between one of Regatta's checks and the git or file operation that
   immediately follows it, where git itself offers no atomic form. Every such check is repeated
-  right before the operation. For a merge target this means a branch switch in the last milliseconds
-  before git writes can still win; the check and the write are not one atomic step.
+  right before the operation. For a merge target this means a branch switch during the
+  last check can still win; the check and the write are not one atomic step.
 
 ## The bar
 
