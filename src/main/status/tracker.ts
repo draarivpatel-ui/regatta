@@ -249,7 +249,7 @@ export class StatusTracker {
       this.touchedAt = this.now()
       // Copilot's numbered questions take their answer without Enter: a digit picks that answer and Escape picks No.
       if (this.agent === 'copilot' && this.status.state === 'waiting' && this.liveDialog !== null) {
-        const digit = /^[1-9]$/u.test(data) && new RegExp(`(^|\\n)\\s*[●›❯]?\\s*${data}\\.`, 'u').test(this.liveDialog)
+        const digit = /^[1-9]$/u.test(data) && new RegExp(`(^|\\n)\\s*[│┃]?\\s*[●›❯]?\\s*${data}\\.`, 'u').test(this.liveDialog)
         if (data === '\x1b' || digit) {
           this.answeredDialog = this.liveDialog
           return this.set('working', 'answered', 'input')
