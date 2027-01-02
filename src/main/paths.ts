@@ -53,7 +53,7 @@ export async function folderIdentity(p: string): Promise<{ key: string; path: st
   try {
     const info = await stat(real)
     if (!info.isDirectory()) return null
-    return { key: `${info.dev}:${info.ino}:${real}`, path: real }
+    return { key: `${info.dev}:${info.ino}`, path: real }
   } catch {
     return null
   }
