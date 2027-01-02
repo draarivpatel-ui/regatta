@@ -1198,10 +1198,10 @@ describe('scanStorage worktree state', () => {
     for (const name of ['plain', 'scoped']) expect(rowOf(report, name)).toMatchObject({ state: 'ignored', ignoredFiles: ['node_modules'] })
   }, 30000)
 
-  it('does not treat node_modules as derived when a package in a nested node_modules is a git repository', async () => {
+  it.each(['ui/node_modules/formatter', '.pnpm/@s4+p4@1.0.0/node_modules/@s4/p4/node_modules/fork'])('keeps a nested checkout under node_modules: %s', async (pkg) => {
     const repo = makeRepo('node_modules/\n')
     const worktreesDir = temp('regatta-storage-state-transitive-clone-')
-    const clone = join(addWorktree(repo, worktreesDir, 'proj', 'transitive-clone'), 'node_modules', 'ui', 'node_modules', 'formatter')
+    const clone = join(addWorktree(repo, worktreesDir, 'proj', 'transitive-clone'), 'node_modules', pkg)
     mkdirSync(clone, { recursive: true })
     sh(['init', '-b', 'main'], clone)
     writeFileSync(join(clone, 'format.js'), 'module.exports = (x) => x\n')
@@ -1210,6 +1210,22 @@ describe('scanStorage worktree state', () => {
 
     const row = rowOf(await scanStorage(deps({ worktreesDir })), 'transitive-clone')
     expect(row).toMatchObject({ state: 'ignored', ignoredFiles: ['node_modules'], removable: true })
+  }, 30000)
+
+  it('keeps a fifth nested install unknown and does not descend through links', async () => {
+    const repo = makeRepo('node_modules/\n')
+    const worktreesDir = temp('regatta-storage-state-deep-')
+    const modules = (name: string) => join(addWorktree(repo, worktreesDir, 'proj', name), 'node_modules')
+    const four = 'pkg/node_modules/'.repeat(4)
+    mkdirSync(join(modules('four'), four, 'leaf'), { recursive: true })
+    mkdirSync(join(modules('five'), four, 'pkg/node_modules/leaf'), { recursive: true })
+    const linked = modules('linked')
+    mkdirSync(linked)
+    symlinkSync(linked, join(linked, '@scope'), 'dir')
+    const report = await scanStorage(deps({ worktreesDir }))
+    expect(rowOf(report, 'four').state).toBe('merged')
+    expect(rowOf(report, 'five')).toMatchObject({ state: 'unknown', removable: false })
+    expect(rowOf(report, 'linked').state).toBe('merged')
   }, 30000)
 
   it('names node_modules when a package directly in it is a clone, also through a link, and not for ordinary installs', async () => {
