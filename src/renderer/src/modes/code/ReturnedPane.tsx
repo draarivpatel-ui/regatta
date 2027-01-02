@@ -1,7 +1,7 @@
 // A pane from before a restart. Nothing runs in it until its button is pressed.
 
 import { useEffect, useRef, useState } from 'react'
-import { Maximize2, Minimize2, X } from 'lucide-react'
+import { Ellipsis, Maximize2, Minimize2, Plus, X } from 'lucide-react'
 import { agentDefinition } from '@shared/agents'
 import type { ReturnedPane as ReturnedPaneInfo } from '@shared/types'
 import { useAgentSearch } from '../../store/agentSearch'
@@ -11,17 +11,19 @@ import { useNow } from '../../lib/useNow'
 import { paneFolder } from '../../lib/format'
 import { bridge } from '../../lib/bridge'
 import { AgentBadge } from '../../components/marks'
-import { Button, IconButton, cx } from '../../components/ui'
+import { Button, IconButton, MenuDivider, MenuItem, Popover, cx } from '../../components/ui'
 import { NewPaneMenu } from './Toolbar'
-import { openPaths, returnedText } from './returned'
+import { openCwds, openPaths, returnedText } from './returned'
 
 export function ReturnedPane({ pane, focused }: { pane: ReturnedPaneInfo; focused: boolean }): React.JSX.Element {
   const section = useRef<HTMLElement>(null)
+  const paneActions = useRef<HTMLButtonElement>(null)
   const { focus, removeSession, startReturned } = useSessions()
   const { maximizedId, toggleMaximize } = useUi()
   const [busy, setBusy] = useState(false)
+  const [newPaneOpen, setNewPaneOpen] = useState(false)
   const { id, agent, cwd } = pane
-  const folder = useSessions((s) => paneFolder(pane, openPaths(s)))
+  const folder = useSessions((s) => paneFolder(pane, openPaths(s), openCwds(s), openPaths(s)))
   const { line, button, looks } = returnedText(pane, useNow())
 
   // The pane takes the keys away from the terminal that had them, but gives them to no button.
@@ -55,21 +57,66 @@ export function ReturnedPane({ pane, focused }: { pane: ReturnedPaneInfo; focuse
         focused ? 'border-accent/45 shadow-[0_0_0_1px_rgba(45,212,191,0.12)]' : 'border-line hover:border-line-strong'
       )}
     >
-      <header className="flex h-[38px] shrink-0 items-center gap-2 border-b border-line bg-panel/60 px-2.5">
-        <AgentBadge kind={agent} size={18} />
-        <span className="shrink-0 whitespace-nowrap font-mono text-[12.5px] font-medium text-fg">{agentDefinition(agent).short}</span>
-        <span className="ml-1 min-w-0 truncate text-[11px] text-faint" title={cwd}>
+      <header className="flex h-[38px] shrink-0 items-center gap-2 border-b border-line bg-panel/60 px-2.5 @max-[32rem]:gap-0.5 @max-[32rem]:px-1">
+        <span className="shrink-0 @max-[12rem]:hidden">
+          <AgentBadge kind={agent} size={18} />
+        </span>
+        <span className="min-w-0 shrink truncate whitespace-nowrap font-mono text-[12.5px] font-medium text-fg">{agentDefinition(agent).short}</span>
+        <span className="ml-1 min-w-0 flex-1 truncate text-[11px] text-faint" title={cwd}>
           {folder}
         </span>
         <div className="ml-auto flex shrink-0 items-center gap-0.5 opacity-70 transition-opacity group-hover:opacity-100">
+          <div className="@[12rem]:hidden">
+            <Popover
+              align="end"
+              testId="returned-pane-actions-menu"
+            button={({ toggle, open }) => (
+              <IconButton ref={paneActions} onClick={toggle} active={open} title="More" aria-label="Pane actions">
+                <Ellipsis size={15} />
+              </IconButton>
+            )}
+          >
+            {(close) => (
+              <div>
+                <MenuItem
+                  icon={<Plus size={14} />}
+                  label="Add a pane"
+                  onClick={() => {
+                    close()
+                    setNewPaneOpen(true)
+                  }}
+                />
+                <MenuItem
+                  icon={maximizedId === id ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                  label={maximizedId === id ? 'Restore' : 'Maximize'}
+                  onClick={() => {
+                    close()
+                    toggleMaximize(id)
+                  }}
+                />
+                <MenuDivider />
+                <MenuItem
+                  icon={<X size={14} />}
+                  label="Close pane"
+                  danger
+                  onClick={() => {
+                    close()
+                    void removeSession(id)
+                  }}
+                />
+              </div>
+            )}
+            </Popover>
+          </div>
           <IconButton
             onClick={() => toggleMaximize(id)}
             title={maximizedId === id ? 'Restore' : 'Maximize'}
             aria-label={maximizedId === id ? 'Restore pane' : 'Maximize pane'}
+            className="@max-[12rem]:hidden"
           >
             {maximizedId === id ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
           </IconButton>
-          <NewPaneMenu compact />
+          <NewPaneMenu compact preferredProject={pane.project ?? pane.cwd} open={newPaneOpen} onOpenChange={setNewPaneOpen} buttonClassName="@max-[12rem]:hidden" focusFallback={() => paneActions.current} />
           <IconButton onClick={() => void removeSession(id)} title="Close pane" aria-label="Close pane">
             <X size={14} />
           </IconButton>

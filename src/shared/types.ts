@@ -272,6 +272,11 @@ export interface GitOverview {
   hooks?: string[]
 }
 
+/** The Git overview, or a folder problem the panel can present without parsing an error sentence. */
+export type GitOverviewAnswer =
+  | { ok: true; overview: GitOverview | null }
+  | { ok: false; code: 'folder-missing' | 'path-not-folder'; message: string }
+
 export interface GitDiff {
   path: string
   staged: boolean

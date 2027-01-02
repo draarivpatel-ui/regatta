@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   BellRing,
   FolderOpen,
@@ -22,6 +22,7 @@ import { useUi, type Density, type SidePanel } from '../../store/ui'
 import { AgentBadge } from '../../components/marks'
 import { toggleDictation } from '../../dictation/controller'
 import { projectLabel } from '../../lib/format'
+import { bridge } from '../../lib/bridge'
 import { Button, IconButton, MenuDivider, MenuItem, MenuLabel, Popover, cx } from '../../components/ui'
 
 const PANELS: { id: SidePanel; label: string; icon: React.JSX.Element }[] = [
@@ -136,48 +137,99 @@ function LayoutMenu({ gridSize }: { gridSize: { width: number; height: number } 
   )
 }
 
-function NewPaneMenuItems({ close }: { close: () => void }): React.JSX.Element {
+
+/** A version part of about 18 characters, cut only where a part ends, never through a word. */
+function capVersion(text: string, cap = 18): string {
+  if (text.length <= cap) return text
+  let boundary = -1
+  for (let i = 0; i < Math.min(text.length, cap); i++) if ('-+.'.includes(text.charAt(i))) boundary = i
+  return boundary > 0 ? `${text.slice(0, boundary)}…` : '…'
+}
+
+/** The version a menu row has room for: the whole answer while it fits the row, otherwise only its number. */
+function menuVersion(version: string): string {
+  const cleaned = version.replace(/^[^\d]*/, '')
+  const number = cleaned.split(/\s+/, 1)[0]
+  return capVersion(number && cleaned.length > 18 ? number : cleaned)
+}
+
+function NewPaneMenuItems({ close, preferredProject }: { close: () => void; preferredProject?: string }): React.JSX.Element {
   const agents = useSessions((s) => s.agents)
   const sessions = useSessions((s) => s.sessions)
   const createSession = useSessions((s) => s.createSession)
   const workspace = useSessions((s) => s.workspace)
   const pickWorkspace = useSessions((s) => s.pickWorkspace)
   const pickFolder = useSessions((s) => s.pickFolder)
-  const [folder, setFolder] = useState<string | null>(null)
+  const [folder, setFolder] = useState<string | null | undefined>(undefined)
   const [isolate, setIsolate] = useState(false)
   const [showRecents, setShowRecents] = useState(false)
+  const [missingFolders, setMissingFolders] = useState<Record<string, boolean>>({})
   const installed = agents.filter((a) => a.installed && a.kind !== 'shell')
   const missing = agents.filter((a) => !a.installed)
   const shell = agents.find((a) => a.kind === 'shell')
   const projectRoot = workspace?.root ?? null
-  const target = folder ?? projectRoot
   const recents = workspace?.recent ?? []
-  const openProjects = [...new Set([...(projectRoot ? [projectRoot] : []), ...Object.values(sessions).map((session) => session.project ?? session.cwd)])]
+  const openProjects = [
+    ...new Set([
+      ...(projectRoot ? [projectRoot] : []),
+      ...(preferredProject ? [preferredProject] : []),
+      ...Object.values(sessions).map((session) => session.project ?? session.cwd)
+    ])
+  ]
   const severalProjects = openProjects.length > 1
-  const allChoices = [...new Set([...(projectRoot ? [projectRoot] : []), ...recents, ...(folder ? [folder] : [])])]
+  const target = folder === undefined ? (preferredProject ?? projectRoot) : (folder ?? projectRoot)
+  const allChoices = [...new Set([...openProjects, ...recents, ...(folder ? [folder] : [])])]
   const visibleChoices = [
-    ...new Set([...(projectRoot ? [projectRoot] : []), ...(severalProjects ? recents : []), ...(folder ? [folder] : [])])
+    ...new Set([
+      ...(projectRoot ? [projectRoot] : []),
+      ...(severalProjects && preferredProject ? [preferredProject] : []),
+      ...(severalProjects ? Object.values(sessions).map((session) => session.project ?? session.cwd) : []),
+      ...(severalProjects ? recents : []),
+      ...(folder ? [folder] : [])
+    ])
   ]
   const hiddenRecents = recents.filter((path) => path !== projectRoot && path !== folder)
   const targetName = target ? projectLabel(target, allChoices) : 'this folder'
+  const targetGone = target ? missingFolders[target] === true : false
+  const checkedChoices = [...new Set([...visibleChoices, ...(showRecents ? hiddenRecents : [])])]
+  const checkedKey = checkedChoices.join('\0')
+  useEffect(() => {
+    let alive = true
+    setMissingFolders({})
+    for (const path of checkedKey.split('\0').filter(Boolean)) {
+      void bridge
+        .invoke('folder:exists', path)
+        .then((exists) => {
+          if (alive && !exists) setMissingFolders((now) => ({ ...now, [path]: true }))
+        })
+        .catch(() => undefined)
+    }
+    return () => {
+      alive = false
+    }
+  }, [checkedKey])
 
   const start = (kind: Parameters<typeof createSession>[0]): void => {
-    if (!target) return
+    if (!target || targetGone) return
     close()
     void createSession(kind, target, isolate)
   }
 
-  const projectChoice = (path: string): React.JSX.Element => (
-    <MenuItem
-      key={path}
-      testId="pane-project-choice"
-      icon={<FolderOpen size={14} />}
-      label={<span className="block truncate" title={path}>{projectLabel(path, allChoices)}</span>}
-      hint={target === path ? 'chosen' : undefined}
-      pressed={target === path}
-      onClick={() => setFolder(path === projectRoot ? null : path)}
-    />
-  )
+  const projectChoice = (path: string): React.JSX.Element => {
+    const gone = missingFolders[path] === true
+    return (
+      <MenuItem
+        key={path}
+        testId="pane-project-choice"
+        icon={<FolderOpen size={14} />}
+        label={<span className="block truncate" title={path}>{projectLabel(path, allChoices)}</span>}
+        hint={gone ? 'not there' : target === path ? 'chosen' : undefined}
+        pressed={target === path}
+        disabled={gone}
+        onClick={() => setFolder(path === projectRoot ? null : path)}
+      />
+    )
+  }
 
   const projectSection = (
     <>
@@ -225,7 +277,8 @@ function NewPaneMenuItems({ close }: { close: () => void }): React.JSX.Element {
           key={a.kind}
           icon={<AgentBadge kind={a.kind} size={18} />}
           label={a.name}
-          hint={a.version ? a.version.replace(/^[^\d]*/, '').slice(0, 14) : undefined}
+          hint={a.version ? menuVersion(a.version) : undefined}
+          disabled={targetGone}
           onClick={() => start(a.kind)}
         />
       ))}
@@ -234,6 +287,7 @@ function NewPaneMenuItems({ close }: { close: () => void }): React.JSX.Element {
           icon={<AgentBadge kind="shell" size={18} />}
           label="Terminal"
           hint="your shell"
+          disabled={targetGone}
           onClick={() => start('shell')}
         />
       )}
@@ -292,15 +346,32 @@ function NewPaneMenuItems({ close }: { close: () => void }): React.JSX.Element {
   )
 }
 
-export function NewPaneMenu({ compact = false }: { compact?: boolean }): React.JSX.Element {
+export function NewPaneMenu({
+  compact = false,
+  preferredProject,
+  open,
+  onOpenChange,
+  buttonClassName,
+  focusFallback
+}: {
+  compact?: boolean
+  preferredProject?: string
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  buttonClassName?: string
+  focusFallback?: () => HTMLElement | null
+}): React.JSX.Element {
   return (
     <Popover
       align="end"
       width={290}
       testId="new-pane-menu"
+      open={open}
+      onOpenChange={onOpenChange}
+      focusFallback={focusFallback}
       button={({ open, toggle }) =>
         compact ? (
-          <IconButton onClick={toggle} active={open} title="Add a pane" aria-label="Add a pane" data-testid="pane-new-button">
+          <IconButton onClick={toggle} active={open} title="Add a pane" aria-label="Add a pane" data-testid="pane-new-button" className={buttonClassName ?? '@max-[20rem]:hidden'}>
             <Plus size={14} />
           </IconButton>
         ) : (
@@ -311,7 +382,7 @@ export function NewPaneMenu({ compact = false }: { compact?: boolean }): React.J
         )
       }
     >
-      {(close) => <NewPaneMenuItems close={close} />}
+      {(close) => <NewPaneMenuItems close={close} preferredProject={preferredProject} />}
     </Popover>
   )
 }

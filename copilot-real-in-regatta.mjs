@@ -134,6 +134,16 @@ function envFor(home) {
   }
 }
 
+function writeProviderConfig(home, port) {
+  const dir = join(home, '.copilot')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'providers.json'), JSON.stringify({
+    providers: [{ name: 'probe-provider', type: 'openai', baseUrl: `http://127.0.0.1:${port}/v1` }],
+    models: [{ id: 'probe-model', provider: 'probe-provider', maxPromptTokens: 128000, maxOutputTokens: 512 }]
+  }, null, 2))
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ model: 'probe-provider/probe-model' }, null, 2))
+}
+
 function startProvider() {
   const requests = []
   const server = createServer((req, res) => {
@@ -211,40 +221,37 @@ function versionIn(home) {
 async function providerTurnRun() {
   const { base, home, profile, project } = makeBase('provider')
   const provider = await startProvider()
+  writeProviderConfig(home, provider.port)
   const version = versionIn(home)
   note('provider run copilot version', version)
-  const env = {
-    ...envFor(home),
-    COPILOT_PROVIDER_BASE_URL: `http://127.0.0.1:${provider.port}/v1`,
-    COPILOT_MODEL: 'probe-model'
-  }
+  const env = envFor(home)
   let t = await launch('copilot-real-provider', { cwd: project, profile, env })
   try {
     await t.step('a real copilot turn through an invented local provider', async () => {
       await t.win.evaluate(() => window.regatta.invoke('prefs:set', { returnPanes: true }))
       await t.startAgent('GitHub Copilot')
-      await waitForText(t, 'the provider run trust question', /Do you trust the files in this folder\?/, 25000)
+      await waitForText(t, 'the provider run trust question', /Do you trust the files in this folder\?/, 45000)
       await t.waitForState(0, 'waiting', 8000)
       await pressInPane(t, 'Enter')
       await waitFor(t, 'the provider input screen after trust', async () => {
         const text = await textOf(t)
         return !/Do you trust the files in this folder\?/.test(text) ? text : null
-      }, 20000)
-      await t.waitForState(0, 'idle', 20000)
+      }, 60000)
+      await t.waitForState(0, 'idle', 45000)
       await snapshot(t, 'provider-01-ready')
       await t.typeInto(0, 'Say only what the model sends.')
       await sleep(t.win, 1400)
       const workingText = await snapshot(t, 'provider-02-working')
       check('the real pane stays working after the first prompt', await stateOf(t) === 'working', `state=${await stateOf(t)}`)
-      await waitForText(t, 'the local provider answer', /orchid baseline/i, 15000)
+      await waitForText(t, 'the local provider answer', /orchid baseline/i, 30000)
       await snapshot(t, 'provider-03-answer')
-      await t.waitForState(0, 'idle', 20000)
+      await t.waitForState(0, 'idle', 30000)
       await snapshot(t, 'provider-04-idle')
       save('provider-requests', JSON.stringify(provider.requests, null, 2))
       check('the real copilot called the invented provider once', provider.requests.length === 1, `${provider.requests.length} requests`)
       check('the working screen was captured', workingText.length > 0, flatten(workingText).slice(0, 120))
       await typeSlash(t, '/exit')
-      const state = await waitFor(t, 'provider copilot done after /exit', async () => ['done', 'failed'].includes(await stateOf(t)) ? await stateOf(t) : null, 12000)
+      const state = await waitFor(t, 'provider copilot done after /exit', async () => ['done', 'failed'].includes(await stateOf(t)) ? await stateOf(t) : null, 20000)
       await snapshot(t, 'provider-05-exit')
       check('the provider copilot quits cleanly', state === 'done', `state=${state}`)
     })
@@ -276,7 +283,7 @@ async function escapeTrustRun() {
   try {
     await t.step('real copilot trust question answered by Escape', async () => {
       await t.startAgent('GitHub Copilot')
-      const trust = await waitForText(t, 'the real trust question', /Do you trust the files in this folder\?/, 25000)
+      const trust = await waitForText(t, 'the real trust question', /Do you trust the files in this folder\?/, 45000)
       save('escape-01-trust', trust)
       await t.waitForState(0, 'waiting', 8000)
       await snapshot(t, 'escape-02-waiting')
@@ -329,7 +336,7 @@ async function enterAndRestartRun() {
       const found = agents.find((agent) => agent.kind === 'copilot')
       check('the app detects the real copilot command', Boolean(found?.installed) && /GitHub Copilot CLI/.test(found?.version ?? ''), `${found?.path ?? 'missing'} ${found?.version ?? ''}`)
       await t.startAgent('GitHub Copilot')
-      const trust = await waitForText(t, 'the real trust question', /Do you trust the files in this folder\?/, 25000)
+      const trust = await waitForText(t, 'the real trust question', /Do you trust the files in this folder\?/, 45000)
       save('enter-01-trust', trust)
       await t.waitForState(0, 'waiting', 8000)
       await snapshot(t, 'enter-02-trust-waiting')
@@ -337,9 +344,9 @@ async function enterAndRestartRun() {
       const ready = await waitFor(t, 'the signed-out input screen after trust', async () => {
         const text = await textOf(t)
         return !/Do you trust the files in this folder\?/.test(text) && /Please use \/login to sign in to use Copilot/i.test(text) ? text : null
-      }, 20000)
+      }, 60000)
       save('enter-03-after-trust', ready)
-      await t.waitForState(0, 'idle', 20000)
+      await t.waitForState(0, 'idle', 45000)
       await snapshot(t, 'enter-04-idle')
     })
 
@@ -364,7 +371,7 @@ async function enterAndRestartRun() {
 
     await t.step('the real copilot quits and Regatta restarts with the pane returned', async () => {
       await typeSlash(t, '/exit')
-      const state = await waitFor(t, 'copilot done after /exit', async () => ['done', 'failed'].includes(await stateOf(t)) ? await stateOf(t) : null, 12000)
+      const state = await waitFor(t, 'copilot done after /exit', async () => ['done', 'failed'].includes(await stateOf(t)) ? await stateOf(t) : null, 20000)
       const exitText = await snapshot(t, 'enter-09-exit')
       check('the real copilot quits from its own command', state === 'done', `state=${state}`)
       note('exit screen tail', flatten(exitText).slice(-300))

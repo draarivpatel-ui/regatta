@@ -9,13 +9,14 @@ import { Popover, MenuItem, cx } from '../../components/ui'
 
 interface AccountPickerProps {
   session: SessionInfo
-  /** In a narrow pane only its icon, so that the name of the project has room. */
-  compact?: boolean
+  /** Container-query classes for the width where the whole account name has room. */
+  nameVisibleClass?: string
+  iconHiddenClass?: string
   /** As a line of the menu of a pane that has no room for the button. */
   inMenu?: boolean
 }
 
-export function AccountPicker({ session, compact, inMenu }: AccountPickerProps): React.JSX.Element | null {
+export function AccountPicker({ session, nameVisibleClass = '@[22rem]:inline', iconHiddenClass = '@[22rem]:hidden', inMenu }: AccountPickerProps): React.JSX.Element | null {
   if (session.agent !== 'claude' && session.agent !== 'codex') return null
 
   const { accounts } = useAccounts()
@@ -62,16 +63,15 @@ export function AccountPicker({ session, compact, inMenu }: AccountPickerProps):
           onClick={toggle}
           data-testid="pane-account"
           className={cx(
-            'inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium',
+            'inline-flex min-w-0 max-w-full shrink items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium @max-[32rem]:gap-1 @max-[32rem]:px-1',
             'bg-panel/60 border border-line hover:bg-hover transition-colors duration-150',
             confirming && 'opacity-50',
             open && 'bg-hover'
           )}
-          title={compact ? `Switch account (${currentAccount?.name ?? 'Account'})` : 'Switch account'}
-          aria-label={compact ? `Switch account (${currentAccount?.name ?? 'Account'})` : undefined}
+          title={`Switch account (${currentAccount?.name ?? 'Account'})`}
         >
-          {compact && <UserRound size={12} className="@[34rem]:hidden" />}
-          <span className={cx('truncate max-w-[120px]', compact && 'hidden @[34rem]:inline')}>{currentAccount?.name ?? 'Account'}</span>
+          <UserRound size={12} className={cx('shrink-0', iconHiddenClass)} />
+          <span className={cx('hidden min-w-0 max-w-[120px] truncate', nameVisibleClass)}>{currentAccount?.name ?? 'Account'}</span>
           <ChevronDown size={11} className={open ? 'rotate-180' : ''} />
         </button>
       )}

@@ -85,7 +85,7 @@ export class Notifier {
         const duration = this.now() - started
         if (duration < LONG_TURN_MS) break
         title = `${agentName} is ready${inProject}`
-        body = `Finished its turn in ${projectName}.`
+        body = severalProjects ? 'Finished its turn.' : `Finished its turn in ${projectName}.`
         shouldNotify = true
         break
       }

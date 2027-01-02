@@ -40,6 +40,7 @@ import type {
   GitCommit,
   GitDiff,
   GitOverview,
+  GitOverviewAnswer,
   GitStatus,
   GitWorktree,
   HostKeyScan,
@@ -101,6 +102,8 @@ export interface InvokeChannels {
   'workspace:pick': () => WorkspaceInfo | null
   'workspace:set': (root: string) => WorkspaceInfo
   'folder:pick': () => string | null
+  /** True when the path is a folder. Calls for one path share one answer, and at most two checks run at once. */
+  'folder:exists': (path: string) => boolean
   'files:list': (dir: string) => FileEntry[]
   'files:read': (path: string) => FileContent
   /** `opened` is the text the editor started from; leave it out to replace the file whatever it holds now. */
@@ -108,7 +111,7 @@ export interface InvokeChannels {
   'search:run': (query: SearchQuery) => SearchResult
   'git:status': () => GitStatus | null
   /** Git panel. `cwd` null means the project folder; otherwise a folder a pane runs in. */
-  'git:overview': (cwd: string | null) => GitOverview | null
+  'git:overview': (cwd: string | null) => GitOverviewAnswer
   'git:diff': (cwd: string | null, path: string, staged: boolean) => GitDiff
   'git:stage': (cwd: string | null, paths: string[]) => GitOverview | null
   'git:unstage': (cwd: string | null, paths: string[]) => GitOverview | null
@@ -395,6 +398,7 @@ export const INVOKE_CHANNELS = [
   'workspace:pick',
   'workspace:set',
   'folder:pick',
+  'folder:exists',
   'files:list',
   'files:read',
   'files:write',

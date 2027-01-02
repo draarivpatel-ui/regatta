@@ -39,6 +39,28 @@ import type {
   GitFileChange
 } from '../shared/types'
 
+export type GitFolderProblem = 'folder-missing' | 'path-not-folder'
+
+/** A panel folder problem with a machine-readable kind, so the renderer never has to read the sentence. */
+export class GitFolderError extends Error {
+  readonly problem: GitFolderProblem
+
+  constructor(cwd: string, problem: GitFolderProblem) {
+    super(problem === 'path-not-folder' ? `The path ${cwd} is not a folder.` : `The folder ${cwd} is not there.`)
+    this.name = 'GitFolderError'
+    this.problem = problem
+  }
+}
+
+/** The folder problem spawn would otherwise hide behind ENOENT or ENOTDIR, or null when the path is a folder. */
+export function gitFolderProblem(cwd: string): GitFolderProblem | null {
+  try {
+    return statSync(cwd).isDirectory() ? null : 'path-not-folder'
+  } catch (err) {
+    return ['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '') ? 'folder-missing' : null
+  }
+}
+
 const TIMEOUT_MS = 15_000
 const COMMIT_TIMEOUT_MS = 60_000
 const MAX_DIFF_SIZE = 1_000_000
@@ -246,7 +268,18 @@ function run(args: string[], cwd: string, opts: RunOptions = {}): Promise<RunRes
       if (stderr.length < MAX_ERROR_BYTES) stderr += chunk.toString('utf8')
     })
     child.on('error', (err) => {
-      stderr += err.message
+      // ENOENT is also how spawn reports a missing working folder. Look before blaming git itself.
+      const code = (err as NodeJS.ErrnoException).code
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        const problem = gitFolderProblem(cwd)
+        stderr += problem === 'path-not-folder'
+          ? `The path ${cwd} is not a folder.`
+          : problem === 'folder-missing'
+            ? `The folder ${cwd} is not there.`
+            : 'The git program is not there.'
+      } else {
+        stderr += err.message
+      }
       finish(null)
     })
     // While git is being stopped the call waits for the group, not for the pipes.
@@ -614,6 +647,8 @@ async function headExists(cwd: string): Promise<boolean> {
 }
 
 export async function gitOverview(cwd: string): Promise<GitOverview | null> {
+  const folderProblem = gitFolderProblem(cwd)
+  if (folderProblem) throw new GitFolderError(cwd, folderProblem)
   hooksSandbox() // refuses loudly here instead of looking like "not a repository"
   const inWorkTree = (await tryGit(['rev-parse', '--is-inside-work-tree'], cwd))?.trim() === 'true'
   if (!inWorkTree) return null

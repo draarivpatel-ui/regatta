@@ -67,6 +67,7 @@ export function GitPanel({ onScope }: { onScope?: (scope: { text: string; title:
   const [shown, setShown] = useState<Shown | null>(null)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [folderProblem, setFolderProblem] = useState<'folder-missing' | 'path-not-folder' | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [diff, setDiff] = useState<ShownDiff | null>(null)
   const [commitVersion, setCommitVersion] = useState(0)
@@ -87,7 +88,14 @@ export function GitPanel({ onScope }: { onScope?: (scope: { text: string; title:
     const ticket = overviewGate.current.begin(target)
     setLoading(true)
     try {
-      const data = await bridge.invoke('git:overview', target)
+      const answer = await bridge.invoke('git:overview', target)
+      if (!overviewGate.current.isCurrent(ticket, folderRef.current)) return
+      if (!answer.ok) {
+        setLoadError(answer.message)
+        setFolderProblem(answer.code)
+        return
+      }
+      const data = answer.overview
       let head: string | null = null
       if (data?.detached) {
         try {
@@ -99,9 +107,11 @@ export function GitPanel({ onScope }: { onScope?: (scope: { text: string; title:
       if (!overviewGate.current.isCurrent(ticket, folderRef.current)) return
       setShown({ folder: target, data, head, at: Date.now() })
       setLoadError(null)
+      setFolderProblem(null)
     } catch (err) {
       if (!overviewGate.current.isCurrent(ticket, folderRef.current)) return
       setLoadError(cleanError(err, 'Could not read this folder'))
+      setFolderProblem(null)
     } finally {
       if (overviewGate.current.isCurrent(ticket, folderRef.current)) setLoading(false)
     }
@@ -112,6 +122,7 @@ export function GitPanel({ onScope }: { onScope?: (scope: { text: string; title:
     setShown(null)
     setDiff(null)
     setLoadError(null)
+    setFolderProblem(null)
     setActionError(null)
     savedScroll.current = 0
   }, [folder])
@@ -236,6 +247,7 @@ export function GitPanel({ onScope }: { onScope?: (scope: { text: string; title:
         : 'Detached HEAD'
       : (overview.branch ?? 'No branch')
   const upstreamInfo = overview?.upstream ? `${overview.ahead} ahead, ${overview.behind} behind` : null
+  const folderMissing = folderProblem !== null
 
   return (
     <div className="flex h-full flex-col" data-testid="git-panel">
@@ -340,7 +352,7 @@ export function GitPanel({ onScope }: { onScope?: (scope: { text: string; title:
         )}
         {overview && (
           <div className="flex min-h-full flex-col" data-stale={loadError ? 'true' : undefined}>
-            {stagedFiles.length === 0 && changedFiles.length === 0 && (
+            {stagedFiles.length === 0 && changedFiles.length === 0 && !folderMissing && (
               <div className="flex flex-col items-center justify-center px-6 py-8 text-center">
                 <GitBranch size={24} className="mb-2 text-faint" />
                 <p className="text-[12.5px] text-muted">No changes.</p>

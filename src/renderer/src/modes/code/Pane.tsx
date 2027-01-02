@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ClipboardCopy, Ellipsis, Eraser, History, Maximize2, Minimize2, RotateCcw, Square, X } from 'lucide-react'
+import { ClipboardCopy, Ellipsis, Eraser, History, Maximize2, Minimize2, Plus, RotateCcw, Square, X } from 'lucide-react'
 import { agentDefinition } from '@shared/agents'
 import type { BudgetState } from '@shared/budgets'
 import type { SessionInfo } from '@shared/types'
@@ -16,8 +16,37 @@ import { RelayCard } from './RelayCard'
 import { AccountPicker } from './AccountPicker'
 import { CopyButton } from '../../overlays/night/CopyButton'
 
+// Measured against 0.1.16 in the real window (180-520 px): state, the menu and Close always stay;
+// the less important controls leave in the order account name, plus, maximize, elapsed, sign-in, title.
+const pair = (button: string, menu: string, contents: string, inlineFlex: string): { button: string; menu: string; contents: string; inlineFlex: string } => ({ button, menu, contents, inlineFlex })
+const H12 = pair('@max-[12rem]:hidden', '@[12rem]:hidden', '@[12rem]:contents', '@[12rem]:inline-flex')
+const H13 = pair('@max-[13rem]:hidden', '@[13rem]:hidden', '@[13rem]:contents', '@[13rem]:inline-flex')
+const H14 = pair('@max-[14rem]:hidden', '@[14rem]:hidden', '@[14rem]:contents', '@[14rem]:inline-flex')
+const H16 = pair('@max-[16rem]:hidden', '@[16rem]:hidden', '@[16rem]:contents', '@[16rem]:inline-flex')
+const H17 = pair('@max-[17rem]:hidden', '@[17rem]:hidden', '@[17rem]:contents', '@[17rem]:inline-flex')
+const H18 = pair('@max-[18rem]:hidden', '@[18rem]:hidden', '@[18rem]:contents', '@[18rem]:inline-flex')
+const H19 = pair('@max-[19rem]:hidden', '@[19rem]:hidden', '@[19rem]:contents', '@[19rem]:inline-flex')
+const H21 = pair('@max-[21rem]:hidden', '@[21rem]:hidden', '@[21rem]:contents', '@[21rem]:inline-flex')
+const H22 = pair('@max-[22rem]:hidden', '@[22rem]:hidden', '@[22rem]:contents', '@[22rem]:inline-flex')
+const H26 = pair('@max-[26rem]:hidden', '@[26rem]:hidden', '@[26rem]:contents', '@[26rem]:inline-flex')
+const H29 = pair('@max-[29rem]:hidden', '@[29rem]:hidden', '@[29rem]:contents', '@[29rem]:inline-flex')
+const H30 = pair('@max-[30rem]:hidden', '@[30rem]:hidden', '@[30rem]:contents', '@[30rem]:inline-flex')
+const NAME22 = { show: '@[22rem]:inline', icon: '@[22rem]:hidden' }
+const NAME32 = { show: '@[32rem]:inline', icon: '@[32rem]:hidden' }
+const NAME34 = { show: '@[34rem]:inline', icon: '@[34rem]:hidden' }
+
+const FIT = {
+  plainOne: { elapsed: 'hidden @[13rem]:inline', signin: null, name: null, budget: null, maximize: H18, plus: H21 },
+  plainSeveral: { elapsed: 'hidden @[30rem]:inline', signin: null, name: null, budget: null, maximize: H13, plus: H14 },
+  signedOne: { elapsed: 'hidden @[17rem]:inline', signin: H16, name: NAME22, budget: null, maximize: H19, plus: H21 },
+  signedSeveral: { elapsed: 'hidden @[30rem]:inline', signin: H22, name: NAME32, budget: null, maximize: H13, plus: H16 },
+  crowdedOne: { elapsed: 'hidden @[22rem]:inline', signin: H21, name: NAME32, budget: H17, maximize: H26, plus: H29 },
+  crowdedSeveral: { elapsed: 'hidden @[30rem]:inline', signin: H22, name: NAME34, budget: H19, maximize: H19, plus: H19 }
+} as const
+
 export function Pane({ session, focused }: { session: SessionInfo; focused: boolean }): React.JSX.Element {
   const body = useRef<HTMLDivElement>(null)
+  const paneActions = useRef<HTMLButtonElement>(null)
   const now = useNow()
   const { focus, removeSession, restartSession } = useSessions()
   const severalProjects = useSessions((s) => new Set(Object.values(s.sessions).map((session) => session.project ?? session.cwd)).size > 1)
@@ -25,10 +54,23 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
   const projectName = useSessions((s) => projectLabel(projectPath, Object.values(s.sessions).map((other) => other.project ?? other.cwd)))
   const { maximizedId, toggleMaximize } = useUi()
   const [budgetStates, setBudgetStates] = useState<BudgetState[]>([])
+  const [newPaneOpen, setNewPaneOpen] = useState(false)
   const { id, status } = session
   const waiting = status.state === 'waiting'
   const ended = status.state === 'done' || status.state === 'failed'
   const overBudget = budgetStates.some((s) => s.agent === session.agent && s.level === 'over')
+  const signed = session.agent === 'claude' || session.agent === 'codex'
+  const fit = overBudget
+    ? severalProjects
+      ? FIT.crowdedSeveral
+      : FIT.crowdedOne
+    : signed
+      ? severalProjects
+        ? FIT.signedSeveral
+        : FIT.signedOne
+      : severalProjects
+        ? FIT.plainSeveral
+        : FIT.plainOne
 
   useEffect(() => {
     let alive = true
@@ -81,35 +123,38 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
     >
       <header
         className={cx(
-          'flex h-[38px] shrink-0 items-center gap-2 border-b px-2.5',
+          'flex h-[38px] shrink-0 items-center gap-2 border-b px-2.5 @max-[32rem]:gap-0.5 @max-[32rem]:px-1',
           waiting ? 'border-st-waiting/25 bg-st-waiting/[0.05]' : 'border-line bg-panel/60'
         )}
       >
-        <AgentBadge kind={session.agent} size={18} />
+        <span className="shrink-0">
+          <AgentBadge kind={session.agent} size={18} />
+        </span>
         <span
           data-testid="pane-title"
           className={cx(
-            'whitespace-nowrap font-mono text-[12.5px] font-medium text-fg',
-            severalProjects ? 'hidden min-w-0 shrink-[4] truncate @[22rem]:inline' : 'shrink-0',
+            severalProjects
+              ? 'hidden min-w-0 shrink-[4] truncate whitespace-nowrap font-mono text-[12.5px] font-medium text-fg @[22rem]:inline'
+              : 'min-w-0 shrink truncate whitespace-nowrap font-mono text-[12.5px] font-medium text-fg',
             // The short name of an agent leaves room for the project here. A longer title or a budget warning does not.
             severalProjects && !overBudget && session.title === agentDefinition(session.agent).short && '@[26rem]:shrink-0'
           )}
         >
           {session.title}
         </span>
-        <StatusChip status={status} now={now} elapsedClassName={severalProjects ? 'hidden @[30rem]:inline' : undefined} />
+        <StatusChip status={status} now={now} elapsedClassName={fit.elapsed} />
         {overBudget && (
           <span
             data-testid={`pane-budget-${id}`}
-            className="shrink-0 rounded-full border border-st-waiting/40 bg-st-waiting/10 px-2 py-0.5 text-[10.5px] font-medium text-st-waiting"
+            className={cx('hidden shrink-0 rounded-full border border-st-waiting/40 bg-st-waiting/10 px-2 py-0.5 text-[10.5px] font-medium text-st-waiting @max-[32rem]:px-1', fit.budget?.inlineFlex ?? '')}
           >
             Over budget
           </span>
         )}
-        {(session.agent === 'claude' || session.agent === 'codex') && (
-          // In a very narrow pane the project comes first, and the sign-in is in the menu of the pane.
-          <div className={severalProjects ? 'hidden @[22rem]:block' : 'contents'}>
-            <AccountPicker session={session} compact={severalProjects} />
+        {signed && fit.signin && fit.name && (
+          // In a narrow pane the sign-in is only its icon, then only a line in the menu of the pane.
+          <div className={cx('hidden', fit.signin.contents)}>
+            <AccountPicker session={session} nameVisibleClass={fit.name.show} iconHiddenClass={fit.name.icon} />
           </div>
         )}
         {session.signals === 'output' && session.agent !== 'shell' && (
@@ -135,13 +180,34 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
             align="end"
             testId="pane-actions-menu"
             button={({ toggle, open }) => (
-              <IconButton onClick={toggle} active={open} title="More" aria-label="Pane actions">
+              <IconButton ref={paneActions} onClick={toggle} active={open} title="More" aria-label="Pane actions">
                 <Ellipsis size={15} />
               </IconButton>
             )}
           >
             {(close) => (
               <div>
+                <div className={fit.plus.menu}>
+                  <MenuItem
+                    icon={<Plus size={14} />}
+                    label="Add a pane"
+                    onClick={() => {
+                      close()
+                      setNewPaneOpen(true)
+                    }}
+                  />
+                </div>
+                <div className={fit.maximize.menu}>
+                  <MenuItem
+                    icon={maximizedId === id ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                    label={maximizedId === id ? 'Restore' : 'Maximize'}
+                    onClick={() => {
+                      close()
+                      toggleMaximize(id)
+                    }}
+                  />
+                </div>
+                {overBudget && fit.budget && <div className={cx('px-2 py-1 text-[11px] font-medium text-st-waiting', fit.budget.menu)}>Over budget</div>}
                 <MenuItem
                   icon={<ClipboardCopy size={14} />}
                   label="Copy everything shown"
@@ -177,8 +243,8 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
                     void restartSession(id)
                   }}
                 />
-                {severalProjects && (
-                  <div className="@[22rem]:hidden">
+                {signed && fit.signin && (
+                  <div className={fit.signin.menu}>
                     <AccountPicker session={session} inMenu />
                   </div>
                 )}
@@ -209,10 +275,11 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
             onClick={() => toggleMaximize(id)}
             title={maximizedId === id ? 'Restore' : 'Maximize'}
             aria-label={maximizedId === id ? 'Restore pane' : 'Maximize pane'}
+            className={fit.maximize.button}
           >
             {maximizedId === id ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
           </IconButton>
-          <SmallNewPane />
+          <SmallNewPane preferredProject={projectPath} open={newPaneOpen} onOpenChange={setNewPaneOpen} buttonClassName={fit.plus.button} focusFallback={() => paneActions.current} />
           <IconButton onClick={() => void removeSession(id)} title="Close pane" aria-label="Close pane">
             <X size={14} />
           </IconButton>
@@ -280,6 +347,18 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
   )
 }
 
-function SmallNewPane(): React.JSX.Element {
-  return <NewPaneMenu compact />
+function SmallNewPane({
+  preferredProject,
+  open,
+  onOpenChange,
+  buttonClassName,
+  focusFallback
+}: {
+  preferredProject: string
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  buttonClassName?: string
+  focusFallback?: () => HTMLElement | null
+}): React.JSX.Element {
+  return <NewPaneMenu compact preferredProject={preferredProject} open={open} onOpenChange={onOpenChange} buttonClassName={buttonClassName} focusFallback={focusFallback} />
 }

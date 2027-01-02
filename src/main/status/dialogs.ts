@@ -133,7 +133,7 @@ function copilotNumberedDialog(rows: string[]): { rows: string[] } | null {
   }
   if (first === -1 || count < 2 || pointers !== 1) return null
 
-  const trust = copilotCompact(rows.slice(0, bottom).join('')).includes('doyoutrustthefiles')
+  const trust = rows.slice(0, bottom).map(copilotCompact).join('').toLowerCase().includes('doyoutrustthefiles')
   let inputAt = -1
   for (let at = bottom + 1; at + 2 < rows.length; at++) {
     if (copilotRule(rows[at]) && copilotInput(rows[at + 1]) && copilotRule(rows[at + 2])) {

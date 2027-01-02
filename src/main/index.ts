@@ -3,6 +3,7 @@
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell, systemPreferences } from 'electron'
 import { spawn } from 'node:child_process'
 import { readlinkSync, symlinkSync, unlinkSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { INVOKE_CHANNELS, type EventChannels, type InvokeChannels, type SendChannels } from '../shared/ipc'
 import type { DetectedAgent, SessionStatus } from '../shared/types'
@@ -14,7 +15,8 @@ import { createWorktree, gitStatus, projectOf, repositoryIdentity, worktreesDir 
 import { detectChecks, runChecks } from './heats/checks'
 import { stopAllGroups } from './heats/procgroup'
 import { setGitOpsHooksSandbox } from './heats/git-ops'
-import { gitCommit, gitDiff, gitLog, gitOverview, gitStage, gitUnstage, gitWorktrees, setHooksSandbox } from './gitview'
+import { GitFolderError, gitCommit, gitDiff, gitLog, gitOverview, gitStage, gitUnstage, gitWorktrees, setHooksSandbox } from './gitview'
+import { createFolderExistsChecker, type FolderStat } from './folder-exists'
 import { ServerStore } from './servers'
 import { AccountStore } from './accounts'
 import { removeAccountAndMark } from './account-removal'
@@ -570,6 +572,19 @@ else if (!isFirst) {
     }
     return picked
   })
+  // fs.promises uses worker threads, so folder checks are shared and capped: two dead disks cannot take every worker.
+  const statForTest: FolderStat = (path) => {
+    if (path.includes('regatta-stat-never-answers')) return new Promise<never>(() => {})
+    if (path.includes('regatta-stat-slow-missing')) {
+      return new Promise<{ isDirectory: () => boolean }>((resolve, reject) => setTimeout(() => stat(path).then(resolve, reject), 400))
+    }
+    return stat(path)
+  }
+  const folderExists = isTest ? createFolderExistsChecker(statForTest) : createFolderExistsChecker()
+  handle('folder:exists', (path) => {
+    if (typeof path !== 'string' || path.length === 0 || path.length > 4096) return false
+    return folderExists.check(path)
+  })
   handle('files:list', (dir) => listDir(root(), dir))
   handle('files:read', (path) => readFile(root(), path))
   handle('files:write', (path, content, openedIn, opened) => writeFile(root(), path, content, openedIn, opened))
@@ -577,9 +592,12 @@ else if (!isFirst) {
   handle('git:status', () => gitStatus(root()))
   // The Git panel opens the project folder or a folder a pane runs in (its worktree), nothing else.
   const gitCwd = (cwd: string | null): string => {
-    if (!cwd) return root()
+    // The shown project path stays known when its folder is gone; git then says that plainly instead of
+    // the longer refusal that keeps work from starting in a moved project.
+    const project = settings.workspace(defaultRoot).root
+    if (!cwd) return project
     const target = resolve(cwd)
-    if (s.list().some((x) => resolve(x.cwd) === target) || target === resolve(root())) return target
+    if (s.list().some((x) => resolve(x.cwd) === target) || target === resolve(project)) return target
     throw new Error('The Git panel only opens the project folder or a folder a pane runs in')
   }
   // The Git panel and git-ops run git with this empty folder as its hooks folder, so a hook added
@@ -587,7 +605,14 @@ else if (!isFirst) {
   const emptyHooks = join(app.getPath('userData'), 'git-empty-hooks')
   setHooksSandbox(emptyHooks)
   setGitOpsHooksSandbox(emptyHooks)
-  handle('git:overview', (cwd) => gitOverview(gitCwd(cwd)))
+  handle('git:overview', async (cwd) => {
+    try {
+      return { ok: true as const, overview: await gitOverview(gitCwd(cwd)) }
+    } catch (err) {
+      if (err instanceof GitFolderError) return { ok: false as const, code: err.problem, message: err.message }
+      throw err
+    }
+  })
   handle('git:diff', (cwd, path, staged) => gitDiff(gitCwd(cwd), path, staged))
   handle('git:stage', async (cwd, paths) => {
     const dir = gitCwd(cwd)

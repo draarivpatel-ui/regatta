@@ -79,12 +79,13 @@ export function StatusChip({
   elapsedClassName?: string
 }): React.JSX.Element {
   const color = STATE_COLOR[status.state]
+  const elapsed = ago(status.since, now)
   return (
     <span
       data-testid="status-chip"
       data-state={status.state}
-      title={status.reason}
-      className="inline-flex h-[20px] shrink-0 items-center gap-1.5 rounded-full px-2 text-[11px] font-medium whitespace-nowrap"
+      title={`${status.reason} · ${elapsed}`}
+      className="inline-flex h-[20px] shrink-0 items-center gap-1.5 rounded-full px-2 text-[11px] font-medium whitespace-nowrap @max-[32rem]:gap-1 @max-[32rem]:px-1"
       style={{
         color,
         background: `color-mix(in srgb, ${color} 12%, transparent)`,
@@ -93,7 +94,7 @@ export function StatusChip({
     >
       <StatusDot state={status.state} size={6} />
       {STATE_LABEL[status.state]}
-      {showElapsed && <span className={cx('font-normal opacity-70', elapsedClassName)}>· {ago(status.since, now)}</span>}
+      {showElapsed && <span data-testid="status-elapsed" className={cx('font-normal opacity-70', elapsedClassName)}>· {elapsed}</span>}
     </span>
   )
 }
