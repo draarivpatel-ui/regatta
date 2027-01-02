@@ -23,7 +23,7 @@ const execFile = promisify(execFileCb)
 
 /** Names a shell can have at its prompt, as the system reports them. */
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'tcsh', 'nu', 'pwsh'])
-const UNCONFIRMED_PROJECT = 'Regatta can no longer confirm the project for this pane.'
+const UNCONFIRMED_PROJECT = 'Regatta can no longer confirm the project for this pane. Choose a folder.'
 const SNAPSHOT_LIMIT = 512 * 1024
 const FLUSH_MS = 8
 /** How long the answer to a key must pause before it is sent. Programs often write one screen in two or three parts. */
