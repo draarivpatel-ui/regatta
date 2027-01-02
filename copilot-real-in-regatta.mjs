@@ -194,7 +194,14 @@ function startProvider() {
     server.once('error', reject)
     server.listen(0, '127.0.0.1', () => {
       const port = server.address().port
-      resolve({ port, requests, close: () => new Promise((done) => server.close(done)) })
+      resolve({
+        port,
+        requests,
+        close: () => new Promise((done) => {
+          server.closeAllConnections?.()
+          server.close(() => done())
+        })
+      })
     })
   })
 }
