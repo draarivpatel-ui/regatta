@@ -86,6 +86,10 @@ async function stateOf(t) {
   return (await t.stateOf(0)) || 'missing'
 }
 
+async function waitForState(t, wanted, timeout = 15000) {
+  return waitFor(t, `state ${wanted}`, async () => (await stateOf(t)) === wanted ? wanted : null, timeout)
+}
+
 async function waitForStateNot(t, unwanted, timeout = 10000) {
   return waitFor(t, `state other than ${unwanted}`, async () => {
     const state = await stateOf(t)
@@ -239,13 +243,13 @@ async function providerTurnRun() {
       await t.win.evaluate(() => window.regatta.invoke('prefs:set', { returnPanes: true }))
       await t.startAgent('GitHub Copilot')
       await waitForText(t, 'the provider run trust question', /Do you trust the files in this folder\?/, 45000)
-      await t.waitForState(0, 'waiting', 8000)
+      await waitForState(t, 'waiting', 8000)
       await pressInPane(t, 'Enter')
       await waitFor(t, 'the provider input screen after trust', async () => {
         const text = await textOf(t)
         return !/Do you trust the files in this folder\?/.test(text) && /probe-provider\/probe-model/.test(text) ? text : null
       }, 60000)
-      await t.waitForState(0, 'idle', 45000)
+      await waitForState(t, 'idle', 45000)
       await snapshot(t, 'provider-01-ready')
       await t.typeInto(0, 'Say only what the model sends.')
       await sleep(t.win, 1400)
@@ -253,7 +257,7 @@ async function providerTurnRun() {
       check('the real pane stays working after the first prompt', await stateOf(t) === 'working', `state=${await stateOf(t)}`)
       await waitForText(t, 'the local provider answer', /orchid baseline/i, 30000)
       await snapshot(t, 'provider-03-answer')
-      await t.waitForState(0, 'idle', 30000)
+      await waitForState(t, 'idle', 30000)
       await snapshot(t, 'provider-04-idle')
       save('provider-requests', JSON.stringify(provider.requests, null, 2))
       check('the real copilot called the invented provider once', provider.requests.length === 1, `${provider.requests.length} requests`)
@@ -293,7 +297,7 @@ async function escapeTrustRun() {
       await t.startAgent('GitHub Copilot')
       const trust = await waitForText(t, 'the real trust question', /Do you trust the files in this folder\?/, 45000)
       save('escape-01-trust', trust)
-      await t.waitForState(0, 'waiting', 8000)
+      await waitForState(t, 'waiting', 8000)
       await snapshot(t, 'escape-02-waiting')
       await pressInPane(t, 'Escape')
       const state = await waitForStateNot(t, 'waiting', 12000)
@@ -346,7 +350,7 @@ async function enterAndRestartRun() {
       await t.startAgent('GitHub Copilot')
       const trust = await waitForText(t, 'the real trust question', /Do you trust the files in this folder\?/, 45000)
       save('enter-01-trust', trust)
-      await t.waitForState(0, 'waiting', 8000)
+      await waitForState(t, 'waiting', 8000)
       await snapshot(t, 'enter-02-trust-waiting')
       await pressInPane(t, 'Enter')
       const ready = await waitFor(t, 'the signed-out input screen after trust', async () => {
@@ -354,7 +358,7 @@ async function enterAndRestartRun() {
         return !/Do you trust the files in this folder\?/.test(text) && /Please use \/login to sign in to use Copilot/i.test(text) ? text : null
       }, 60000)
       save('enter-03-after-trust', ready)
-      await t.waitForState(0, 'idle', 45000)
+      await waitForState(t, 'idle', 45000)
       await snapshot(t, 'enter-04-idle')
     })
 
