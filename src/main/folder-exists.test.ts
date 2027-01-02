@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { createFolderExistsChecker, folderAnswer } from './folder-exists'
+import { createFolderExistsChecker, folderAnswer, type FolderStat } from './folder-exists'
 
 const statLike = (isDirectory: boolean) => ({ isDirectory: () => isDirectory })
 
@@ -18,11 +18,11 @@ it('answers false only for a missing path, a missing parent or something that is
 
 it('shares a waiting path and starts at most two checks', async () => {
   const started: string[] = []
-  const gates = new Map<string, (isDirectory: boolean) => void>()
-  const stat = ((path: string) => {
+  const gates = new Map<string, (value: { isDirectory: () => boolean }) => void>()
+  const stat: FolderStat = (path) => {
     started.push(path)
     return new Promise((resolve) => gates.set(path, resolve))
-  }) as never
+  }
   const checker = createFolderExistsChecker(stat, 2)
 
   const one = checker.check('/one')
@@ -32,12 +32,12 @@ it('shares a waiting path and starts at most two checks', async () => {
   expect(started).toEqual(['/one', '/two'])
   expect(one).toBe(again)
 
-  gates.get('/one')!(true)
+  gates.get('/one')!({ isDirectory: () => true })
   await expect(one).resolves.toBe(true)
   await new Promise((resolve) => setTimeout(resolve, 0))
   expect(started).toEqual(['/one', '/two', '/three'])
-  gates.get('/two')!(true)
-  gates.get('/three')!(false)
+  gates.get('/two')!({ isDirectory: () => true })
+  gates.get('/three')!({ isDirectory: () => false })
   await expect(two).resolves.toBe(true)
   await expect(three).resolves.toBe(false)
 })

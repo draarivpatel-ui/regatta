@@ -122,7 +122,7 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
     >
       <header
         className={cx(
-          'flex h-[38px] shrink-0 items-center gap-2 border-b px-2.5 @max-[20rem]:gap-1 @max-[20rem]:px-1.5',
+          'flex h-[38px] shrink-0 items-center gap-2 border-b px-2.5 @max-[24rem]:gap-1 @max-[24rem]:px-1.5',
           waiting ? 'border-st-waiting/25 bg-st-waiting/[0.05]' : 'border-line bg-panel/60'
         )}
       >

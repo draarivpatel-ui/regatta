@@ -94,7 +94,7 @@ export function StatusChip({
     >
       <StatusDot state={status.state} size={6} />
       {STATE_LABEL[status.state]}
-      {showElapsed && <span className={cx('font-normal opacity-70', elapsedClassName)}>· {elapsed}</span>}
+      {showElapsed && <span data-testid="status-elapsed" className={cx('font-normal opacity-70', elapsedClassName)}>· {elapsed}</span>}
     </span>
   )
 }

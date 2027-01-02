@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launch } from './lib.mjs'
 
-const WIDTHS = Array.from({ length: 13 }, (_, i) => 180 + i * 20)
+const WIDTHS = Array.from({ length: 18 }, (_, i) => 180 + i * 20)
 
 function invoke(win, channel, ...args) {
   return win.evaluate(([c, a]) => window.regatta.invoke(c, ...a), [channel, args])
@@ -68,11 +68,23 @@ async function measurePane(t, selector, kind) {
         if (across > 1 && down > 1) overlaps.push(`${nameOf(one)} over ${nameOf(other)}`)
       }
     }
+    const controlsVisible = {
+      title: visible(header.querySelector('[data-testid=pane-title]')),
+      elapsed: visible(header.querySelector('[data-testid=status-elapsed]')),
+      budget: visible(header.querySelector('[data-testid^="pane-budget-"]')),
+      signin: visible(header.querySelector('[data-testid=pane-account]')),
+      project: visible(header.querySelector('[data-testid=pane-project]')),
+      actions: visible(header.querySelector('button[aria-label="Pane actions"]')),
+      maximize: visible(header.querySelector('button[aria-label="Maximize pane"],button[aria-label="Restore pane"]')),
+      plus: visible(header.querySelector('[data-testid=pane-new-button]')),
+      close: visible(close)
+    }
     return {
       width: Math.round(pane.getBoundingClientRect().width),
       missing,
       outside,
       overlaps,
+      controls: controlsVisible,
       state: pane.getAttribute('data-state') ?? pane.getAttribute('data-kind') ?? ''
     }
   }, kind)
@@ -86,6 +98,9 @@ export default async function narrowPanes() {
   const profile = join(fixture, 'profile')
   for (const dir of [project, shopOne, shopTwo, profile]) mkdirSync(dir, { recursive: true })
   writeFileSync(join(profile, 'regatta-settings.json'), JSON.stringify({ workspaceRoot: project, prefs: { welcomeSeen: true, returnPanes: true } }))
+  const day = new Date()
+  const dayKey = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
+  writeFileSync(join(profile, 'budgets.json'), JSON.stringify({ daily: { claude: 1 }, ledger: { [dayKey]: { claude: 2 } } }))
   writeFileSync(
     join(profile, 'regatta-panes.json'),
     JSON.stringify({ version: 1, layout: null, panes: [{ agent: 'shell', cwd: project, worktree: null, branch: null, account: null, chat: null, lastUsed: 1, setupDone: true }] }),
@@ -117,12 +132,25 @@ export default async function narrowPanes() {
     return readings
   }
 
+  const at = (readings, width) => readings.find((reading) => reading.wanted === width)
+  const widthsAtLeast = (readings, width) => readings.filter((reading) => reading.wanted >= width)
+
   try {
     await prepareWindow()
 
     await t.step('a returning pane keeps its controls inside at every width', async () => {
       await win.waitForSelector('[data-testid=returned-pane]', { timeout: 10000 })
-      await measureRange('[data-testid=returned-pane]', 'returned', 'a returning pane keeps its controls clear from 180 to 420 px', '01-returned-dark')
+      const returned = await measureRange('[data-testid=returned-pane]', 'returned', 'a returning pane keeps its controls clear from 180 to 520 px', '01-returned-dark')
+      t.check(
+        'a returning pane keeps maximize and plus from 200 px as 0.1.16 did',
+        widthsAtLeast(returned, 200).every((reading) => reading.controls.maximize && reading.controls.plus),
+        JSON.stringify(returned.map((reading) => [reading.wanted, reading.controls]))
+      )
+      t.check(
+        'the returned pane menu button appears only when the other buttons are gone',
+        at(returned, 180).controls.actions && widthsAtLeast(returned, 200).every((reading) => !reading.controls.actions),
+        JSON.stringify(returned.map((reading) => [reading.wanted, reading.controls.actions]))
+      )
       const returnedId = await win.locator('[data-testid=returned-pane]').first().getAttribute('data-session')
       await invoke(win, 'session:remove', returnedId)
     })
@@ -132,7 +160,17 @@ export default async function narrowPanes() {
       await win.waitForSelector('[data-testid=pane]', { timeout: 10000 })
       await t.typeInto(0, 'work on the project')
       await t.waitForState(0, 'working', 8000)
-      await measureRange('[data-testid=pane]', 'live', 'a running pane in one project keeps state, actions and close clear from 180 to 420 px', '02-running-dark')
+      const running = await measureRange('[data-testid=pane]', 'live', 'a running pane in one project keeps state, actions and close clear from 180 to 520 px', '02-running-dark')
+      t.check(
+        'elapsed time stays from 220 px in one project',
+        widthsAtLeast(running, 220).every((reading) => reading.controls.elapsed),
+        JSON.stringify(running.map((reading) => [reading.wanted, reading.controls.elapsed]))
+      )
+      t.check(
+        'maximize and plus return where they fitted in 0.1.16',
+        widthsAtLeast(running, 300).every((reading) => reading.controls.maximize) && widthsAtLeast(running, 360).every((reading) => reading.controls.plus),
+        JSON.stringify(running.map((reading) => [reading.wanted, reading.controls.maximize, reading.controls.plus]))
+      )
       const panes = await invoke(win, 'session:list')
       for (const session of panes) await invoke(win, 'session:remove', session.id)
     })
@@ -143,18 +181,30 @@ export default async function narrowPanes() {
         target?.setSize(1280, 800)
       }, win.url())
       await win.waitForTimeout(200)
+      const account = await invoke(win, 'accounts:add', 'claude', 'Work')
+      await invoke(win, 'accounts:setDefault', 'claude', account.id)
       const waitingSession = await invoke(win, 'session:create', { agent: 'claude', cols: 80, rows: 24, cwd: shopOne })
       await invoke(win, 'session:create', { agent: 'claude', cols: 80, rows: 24, cwd: shopTwo })
       await win.waitForFunction(() => document.querySelectorAll('[data-testid=pane]').length === 2, undefined, { timeout: 10000 })
       await t.waitForState(0, 'idle', 12000)
       await invoke(win, 'test:hook', waitingSession.id, 'Notification', { notification_type: 'permission_prompt', message: 'needs approval' })
       await t.waitForState(0, 'waiting', 8000)
-      await measureRange('[data-testid=pane]', 'live', 'a waiting pane with a sign-in and several projects keeps state, actions and close clear from 180 to 420 px', '03-waiting-dark')
+      const waiting = await measureRange('[data-testid=pane]', 'live', 'a waiting pane with a sign-in and several projects keeps state, actions and close clear from 180 to 520 px', '03-waiting-dark')
+      t.check(
+        'the sign-in and budget warning stay where they fitted in 0.1.16',
+        widthsAtLeast(waiting, 200).every((reading) => reading.controls.budget) && widthsAtLeast(waiting, 360).every((reading) => reading.controls.signin),
+        JSON.stringify(waiting.map((reading) => [reading.wanted, reading.controls.budget, reading.controls.signin]))
+      )
+      t.check(
+        'elapsed time returns in several projects where it fitted in 0.1.16',
+        widthsAtLeast(waiting, 500).every((reading) => reading.controls.elapsed),
+        JSON.stringify(waiting.map((reading) => [reading.wanted, reading.controls.elapsed]))
+      )
       await resizeToPaneWidth(t, '[data-testid=pane]', 180)
       await win.locator('[data-testid=pane]').first().locator('[aria-label="Pane actions"]').click()
       await win.waitForSelector('[data-testid=pane-actions-menu]', { timeout: 5000 })
       const menuText = await win.locator('[data-testid=pane-actions-menu]').innerText()
-      t.check('the narrow actions menu holds the moved controls', menuText.includes('Add a pane') && menuText.includes('Maximize') && menuText.includes('Switch sign-in'), menuText.replace(/\n/g, ' | '))
+      t.check('the narrow actions menu holds the moved controls', menuText.includes('Add a pane') && menuText.includes('Maximize') && menuText.includes('Switch sign-in') && menuText.includes('Over budget'), menuText.replace(/\n/g, ' | '))
       await t.shot('04-waiting-actions-dark-180')
       await win.locator('[data-testid=pane-actions-menu] button', { hasText: 'Add a pane' }).click()
       await win.waitForSelector('[data-testid=new-pane-menu]', { timeout: 5000 })

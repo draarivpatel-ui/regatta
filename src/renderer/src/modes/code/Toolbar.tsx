@@ -142,7 +142,7 @@ function LayoutMenu({ gridSize }: { gridSize: { width: number; height: number } 
 function capVersion(text: string, cap = 18): string {
   if (text.length <= cap) return text
   let boundary = -1
-  for (let i = 0; i < Math.min(text.length, cap); i++) if ('-+.'.includes(text[i])) boundary = i
+  for (let i = 0; i < Math.min(text.length, cap); i++) if ('-+.'.includes(text.charAt(i))) boundary = i
   return boundary > 0 ? `${text.slice(0, boundary)}…` : '…'
 }
 
