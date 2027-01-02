@@ -88,9 +88,7 @@ const isOwnNote = (prompt: unknown) => typeof prompt === 'string' && prompt.star
 const graphemeSegments = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
 function withoutLastGrapheme(text: string): string {
-  let start = text.length
-  for (const part of graphemeSegments.segment(text)) start = part.index
-  return text.slice(0, start)
+  return text.slice(0, graphemeSegments.segment(text).containing(text.length - 1)?.index ?? 0)
 }
 
 /** Whether this end is known to be about another turn or a helper. */
