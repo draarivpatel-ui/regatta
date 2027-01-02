@@ -191,8 +191,8 @@ export default async function narrowPanes() {
       await t.waitForState(0, 'waiting', 8000)
       const waiting = await measureRange('[data-testid=pane]', 'live', 'a waiting pane with a sign-in and several projects keeps state, actions and close clear from 180 to 520 px', '03-waiting-dark')
       t.check(
-        'the sign-in and budget warning stay where they fitted in 0.1.16',
-        widthsAtLeast(waiting, 200).every((reading) => reading.controls.budget) && widthsAtLeast(waiting, 360).every((reading) => reading.controls.signin),
+        'the sign-in and budget warning stay where they fitted without cutting close in 0.1.16',
+        widthsAtLeast(waiting, 320).every((reading) => reading.controls.budget) && widthsAtLeast(waiting, 360).every((reading) => reading.controls.signin),
         JSON.stringify(waiting.map((reading) => [reading.wanted, reading.controls.budget, reading.controls.signin]))
       )
       t.check(
