@@ -38,9 +38,9 @@ const NAME34 = { show: '@[34rem]:inline', icon: '@[34rem]:hidden' }
 const FIT = {
   plainOne: { elapsed: 'hidden @[13rem]:inline', signin: null, name: null, budget: null, maximize: H18, plus: H21 },
   plainSeveral: { elapsed: 'hidden @[30rem]:inline', signin: null, name: null, budget: null, maximize: H13, plus: H14 },
-  signedOne: { elapsed: 'hidden @[14rem]:inline', signin: H16, name: NAME22, budget: null, maximize: H19, plus: H21 },
+  signedOne: { elapsed: 'hidden @[17rem]:inline', signin: H16, name: NAME22, budget: null, maximize: H19, plus: H21 },
   signedSeveral: { elapsed: 'hidden @[30rem]:inline', signin: H22, name: NAME32, budget: null, maximize: H13, plus: H16 },
-  crowdedOne: { elapsed: 'hidden @[18rem]:inline', signin: H21, name: NAME32, budget: H17, maximize: H26, plus: H29 },
+  crowdedOne: { elapsed: 'hidden @[22rem]:inline', signin: H21, name: NAME32, budget: H17, maximize: H26, plus: H29 },
   crowdedSeveral: { elapsed: 'hidden @[30rem]:inline', signin: H22, name: NAME34, budget: H19, maximize: H19, plus: H19 }
 } as const
 
