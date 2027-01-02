@@ -550,7 +550,6 @@ export class PaneReturn {
     this.otherProject.delete(id)
     if (link.project !== null) this.worktreeProjects.set(id, link.project)
     else this.worktreeProjects.delete(id)
-    if (!pane.chat) return
     if (pane.project === undefined) {
       this.otherProject.add(id)
       return
@@ -562,7 +561,9 @@ export class PaneReturn {
         return false
       }
     })
-    if (same !== true) this.otherProject.add(id)
+    // The worktree link names only the repository top. Keep the saved subfolder and link spelling.
+    if (same === true) this.worktreeProjects.set(id, pane.project)
+    else this.otherProject.add(id)
   }
 
   /** The answer, or null when there is none: it takes too long, or the disk does not let us look. */

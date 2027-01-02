@@ -581,6 +581,30 @@ describe('a pane in a second project', () => {
 describe('pane project identity', () => {
   const options = { agent: 'gemini' as const, cols: 80, rows: 24 }
 
+  it('checks the pane project again at start when its link changed after opening the menu', async () => {
+    const open = makeRepo('workspace')
+    const other = makeRepo('other')
+    const link = join(temp(), 'linked')
+    symlinkSync(other, link, 'dir')
+    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp(), 'worktrees'))
+    const { manager } = setupManager(open, (path) => path === link ? 'echo link > marker' : 'echo workspace > marker')
+    const pane = await manager.create({ ...options, cwd: link, isolate: true })
+    await waitFor(() => spawned.length === 1)
+    const plus = { ...options, cwd: link, fromPane: pane.id }
+    expect((await manager.create(plus)).cwd).toBe(link)
+
+    const replacement = makeRepo('replacement')
+    renameSync(link, link + '-old')
+    symlinkSync(replacement, link, 'dir')
+    expect((await manager.create(plus)).cwd).toBe(open)
+    const next = await manager.create({ ...plus, isolate: true })
+    await waitFor(() => spawned.length === 4)
+    expect(readFileSync(join(next.cwd, 'README.md'), 'utf8')).toBe('workspace')
+    expect(readFileSync(join(next.cwd, 'marker'), 'utf8').trim()).toBe('workspace')
+    // Picking the same row explicitly is an instruction to use it.
+    expect((await manager.create({ ...options, cwd: link })).cwd).toBe(link)
+  }, 20_000)
+
   it('keeps the old pane and brief when a different repository takes its place', async () => {
     const original = makeRepo('original')
     const replacement = makeRepo('different')

@@ -142,6 +142,10 @@ export default async function twoProjects() {
       const wideChip = await t.pane(0).locator('[data-testid=status-chip]').innerText()
       t.check('a wider pane keeps its status time', wideChip.includes('·'), wideChip)
       await win.waitForTimeout(500)
+      await t.pane(1).locator('[data-testid=pane-new-button]').click()
+      await win.locator('[data-testid=new-pane-menu]').getByText('Start an agent in outer/inner-project', { exact: true }).waitFor({ timeout: 5000 })
+      t.check('the pane plus selects its own repository', await win.locator('[data-testid=pane-project-choice]', { hasText: 'outer/inner-project' }).getByText('chosen').isVisible())
+      await win.keyboard.press('Escape')
       await t.shot('01-two-projects-dark')
     })
 

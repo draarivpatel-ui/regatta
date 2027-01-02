@@ -279,7 +279,7 @@ export interface SessionDeps {
     envFor: (agent: AgentKind, account: string | null) => Record<string, string>
   }
   /** The list of panes that can come back after a restart. */
-  panes?: Pick<PaneList, 'opened' | 'prepared' | 'submitted' | 'typed' | 'learned' | 'notified' | 'closed'>
+  panes?: Pick<PaneList, 'opened' | 'prepared' | 'submitted' | 'typed' | 'learned' | 'notified' | 'closed' | 'list'>
   /**
    * Told when an agent starts and stops a step, for checkpoints. `start` resolves once the opening
    * snapshot exists; submitted input is held back until then.
@@ -342,6 +342,20 @@ export class SessionManager {
     return this.sessions.get(id)?.info
   }
 
+  /** A saved path can now point to a different checkout. Ask again at start, even after showing the menu. */
+  async paneProject(id: string): Promise<{ project: string; repository: string } | null> {
+    const live = this.sessions.get(id)
+    const pane = live?.info ?? this.deps.panes?.list().find((slot) => !slot.live && slot.id === id)?.pane
+    const identity = this.deps.repositoryIdentity
+    if (!pane || !identity || (pane.worktree && !pane.project)) return null
+    const project = pane.project ?? pane.cwd
+    const checkout = pane.worktree ?? pane.cwd
+    const repository = await identity(checkout)
+    if (!repository || (live?.repository && !sameRepository(live.repository, repository))) return null
+    if (project !== checkout && (await identity(project)) !== repository) return null
+    return { project, repository }
+  }
+
   /**
    * `returned` starts a pane from before a restart in its old place: under its id, and with its chat if it has one.
    * `choose`: the person picks the chat in the list of the agent. `checkedRepository` is the identity a restart
@@ -357,13 +371,17 @@ export class SessionManager {
     const id = returned?.id ?? randomUUID().slice(0, 8)
     const returning = typeof returned?.id === 'string'
     const chat = returning ? (returned.chat ?? null) : null
-    const explicit = opts.cwd ? resolve(opts.cwd) : null
+    const source = opts.fromPane ? await this.paneProject(opts.fromPane) : null
+    const preferred = source && source.project === opts.cwd ? source : null
+    const requested = opts.fromPane ? (preferred?.project ?? this.deps.workspaceRoot()) : opts.cwd
+    const explicit = requested ? resolve(requested) : null
     if (explicit && !isDirectory(explicit)) throw new Error(`The folder ${explicit} is not there.`)
     // A pane with a folder of its own does not need the project, which may be gone.
     const returnedProject = returning && returned?.project ? resolve(returned.project) : null
-    const root = restartPreparation?.root ?? (project ? resolve(project) : null) ?? returnedProject ?? explicit ?? this.deps.workspaceRoot()
+    const knownProject = (project ? resolve(project) : null) ?? returnedProject ?? preferred?.project
+    const root = restartPreparation?.root ?? knownProject ?? explicit ?? this.deps.workspaceRoot()
     if ((opts.isolate || !explicit) && !isDirectory(root)) throw new Error(`The project folder ${root} is not there.`)
-    let belongsTo = explicit && !project && !returnedProject ? await this.projectFor(explicit) : project ? resolve(project) : returnedProject ?? root
+    let belongsTo = knownProject ?? (explicit ? await this.projectFor(explicit) : root)
     if (this.disposed) throw new Error('Regatta is quitting, so no new pane was started.')
     let cwd = explicit && !opts.isolate ? explicit : root
     let worktree: WorktreeInfo | null = null
@@ -375,6 +393,9 @@ export class SessionManager {
       preparation = { root, worktree: worktree.path, branch: worktree.branch, done: false, held: [] }
     }
     const repository = returned?.checkedRepository ?? (this.deps.repositoryIdentity ? await this.deps.repositoryIdentity(cwd) : null)
+    if (preferred && repository !== preferred.repository) {
+      throw new Error('The repository changed before the pane could start. Check the folder and try again.')
+    }
     if (returned && repository && this.deps.repositoryIdentity) {
       const projectRepository = belongsTo === cwd ? repository : await this.deps.repositoryIdentity(belongsTo)
       if (projectRepository && !sameRepository(repository, projectRepository)) {
@@ -408,7 +429,7 @@ export class SessionManager {
       repository,
       folder: folderId(cwd),
       info,
-      opts: { ...opts, cwd, isolate: false },
+      opts: { ...opts, cwd, isolate: false, fromPane: undefined },
       pty: null,
       tracker: new StatusTracker(agent.kind, agent.signals, { quietAfterMs: this.deps.quietAfterSec() * 1000 }),
       screen: new HeadlessTerminal({ cols: opts.cols, rows: opts.rows, scrollback: 0, allowProposedApi: true }),

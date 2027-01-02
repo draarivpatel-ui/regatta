@@ -1,7 +1,7 @@
-// Missing folders and a missing git program are different answers, although spawn gives both ENOENT.
+// A missing folder and a missing git program can both give spawn ENOENT.
 
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, expect, it } from 'vitest'
@@ -92,14 +92,30 @@ it('stage on a vanished folder ends and says the folder did not answer', async (
   }
 }, 8000)
 
-it('keeps a missing git program as its own answer', async () => {
+it('does not blame Git when a folder returns between spawn and the folder check', async () => {
+  const repo = makeRepo()
+  const away = join(temp('regatta-away-'), 'repo')
+  renameSync(repo, away)
+  setGitFolderChecker(createFolderExistsChecker(async (path) => {
+    renameSync(away, repo)
+    return statSync(path)
+  }))
+  try {
+    await expect(gitOverview(repo)).rejects.toThrow('Git could not start. Try again.')
+  } finally {
+    setGitFolderChecker(null)
+  }
+  expect((await gitOverview(repo))?.branch).toBe('main')
+})
+
+it('reports a failed start with an empty PATH', async () => {
   const repo = makeRepo()
   const empty = temp('regatta-empty-path-')
   mkdirSync(empty, { recursive: true })
   const saved = process.env['PATH']
   process.env['PATH'] = empty
   try {
-    await expect(gitOverview(repo)).rejects.toThrow('The git program is not there.')
+    await expect(gitOverview(repo)).rejects.toThrow('Git could not start. Try again.')
   } finally {
     if (saved === undefined) delete process.env['PATH']
     else process.env['PATH'] = saved

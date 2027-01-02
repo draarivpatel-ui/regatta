@@ -277,7 +277,7 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
           >
             {maximizedId === id ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
           </IconButton>
-          <SmallNewPane preferredProject={projectPath} open={newPaneOpen} onOpenChange={setNewPaneOpen} buttonClassName={fit.plus.button} focusFallback={() => paneActions.current} />
+          <NewPaneMenu compact pane={session} open={newPaneOpen} onOpenChange={setNewPaneOpen} buttonClassName={fit.plus.button} focusFallback={() => paneActions.current} />
           <IconButton onClick={() => void removeSession(id)} title="Close pane" aria-label="Close pane">
             <X size={14} />
           </IconButton>
@@ -343,20 +343,4 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
       )}
     </section>
   )
-}
-
-function SmallNewPane({
-  preferredProject,
-  open,
-  onOpenChange,
-  buttonClassName,
-  focusFallback
-}: {
-  preferredProject: string
-  open?: boolean
-  onOpenChange?: (open: boolean) => void
-  buttonClassName?: string
-  focusFallback?: () => HTMLElement | null
-}): React.JSX.Element {
-  return <NewPaneMenu compact preferredProject={preferredProject} open={open} onOpenChange={onOpenChange} buttonClassName={buttonClassName} focusFallback={focusFallback} />
 }

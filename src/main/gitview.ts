@@ -92,7 +92,7 @@ async function spawnStartFailure(cwd: string): Promise<{ problem: GitFolderProbl
         ? `The folder ${cwd} is not there.`
         : state === 'unknown'
           ? `The folder ${cwd} did not answer.`
-          : 'The git program is not there.'
+          : 'Git could not start. Try again.'
   }
 }
 

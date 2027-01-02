@@ -29,20 +29,21 @@ it('starts in the displayed project even when another disk returns before the pr
   expect(renderToStaticMarkup(createElement(NewPaneMenu))).toContain('Start an agent in shown')
   menu.workspace.root = '/returned'
   menu.start()
-  expect(menu.createSession).toHaveBeenCalledWith('shell', '/shown', false)
+  expect(menu.createSession).toHaveBeenCalledWith('shell', '/shown', false, undefined)
 })
 
-it('the plus of a pane offers the project of that pane first', () => {
+it('the plus names the source pane and waits for confirmation before preferring its project', () => {
   menu.workspace.root = '/open/site'
   menu.sessions = {
     one: { project: '/work/client-one/shop', cwd: '/work/client-one/shop' },
     two: { project: '/work/client-two/shop', cwd: '/work/client-two/shop' }
   }
-  const markup = renderToStaticMarkup(createElement(NewPaneMenu, { compact: true, preferredProject: '/work/client-two/shop' }))
-  expect(markup).toContain('Start an agent in client-two/shop')
+  const markup = renderToStaticMarkup(createElement(NewPaneMenu, { compact: true, pane: { id: 'two', cwd: '/lane', project: '/work/client-two/shop' } }))
+  expect(markup).toContain('Start an agent in site')
   expect(markup).toContain('client-one/shop')
+  expect(markup).toContain('client-two/shop')
   menu.start()
-  expect(menu.createSession).toHaveBeenCalledWith('shell', '/work/client-two/shop', false)
+  expect(menu.createSession).toHaveBeenCalledWith('shell', '/open/site', false, 'two')
 })
 
 it('shows only the version number when its whole version does not fit a menu row', () => {

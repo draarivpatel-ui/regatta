@@ -520,6 +520,7 @@ else if (!isFirst) {
       return { agents, problem }
     })
   )
+  handle('session:project', async (id) => (await s.paneProject(id))?.project ?? null)
   handle('session:create', (opts) => s.create(opts))
   handle('session:list', () => s.list())
   handle('session:snapshot', (id) => s.snapshot(id))
@@ -587,15 +588,17 @@ else if (!isFirst) {
     }
     return stat(path)
   }
-  const folderExists = isTest ? createFolderExistsChecker(statForTest) : createFolderExistsChecker()
+  // Reserve one of the two places for the selection, even when a recent folder never answers.
+  const folderExists = createFolderExistsChecker(isTest ? statForTest : undefined, 1)
+  const selectedFolder = createFolderExistsChecker(isTest ? statForTest : undefined, 1)
   setGitFolderChecker(folderExists)
   handle('folder:exists', (path) => {
     if (typeof path !== 'string' || path.length === 0 || path.length > 4096) return false
     return folderExists.check(path)
   })
-  handle('folder:state', (path) => {
+  handle('folder:state', (path, selected) => {
     if (typeof path !== 'string' || path.length === 0 || path.length > 4096) return 'unknown'
-    return folderExists.checkState(path)
+    return (selected ? selectedFolder : folderExists).checkState(path)
   })
   handle('files:list', (dir) => listDir(root(), dir))
   handle('files:read', (path) => readFile(root(), path))

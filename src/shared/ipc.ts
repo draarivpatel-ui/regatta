@@ -71,6 +71,7 @@ export interface InvokeChannels {
   'agents:removeCustom': (id: CustomAgentKind) => DetectedAgent[]
   /** `problem` says what kept the search from being complete. */
   'agents:rescan': () => { agents: DetectedAgent[]; problem: string | null }
+  'session:project': (id: string) => string | null
   'session:create': (opts: CreateSessionOptions) => SessionInfo
   'session:list': () => SessionInfo[]
   'session:snapshot': (id: string) => { data: string; end: number }
@@ -108,7 +109,7 @@ export interface InvokeChannels {
   /** True when the path is a folder or the answer is unknown. Calls for one path share one stat, at most two run at once. */
   'folder:exists': (path: string) => boolean
   /** The detailed folder answer. A wait over 3 seconds is 'unknown' for that caller without freeing the running stat. */
-  'folder:state': (path: string) => 'folder' | 'missing' | 'not-folder' | 'unknown'
+  'folder:state': (path: string, selected?: boolean) => 'folder' | 'missing' | 'not-folder' | 'unknown'
   'files:list': (dir: string) => FileEntry[]
   'files:read': (path: string) => FileContent
   /** `opened` is the text the editor started from; leave it out to replace the file whatever it holds now. */
@@ -378,6 +379,7 @@ export const INVOKE_CHANNELS = [
   'agents:saveCustom',
   'agents:removeCustom',
   'agents:rescan',
+  'session:project',
   'session:create',
   'session:list',
   'session:snapshot',

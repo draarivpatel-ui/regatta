@@ -153,14 +153,28 @@ function menuVersion(version: string): string {
   return capVersion(number && cleaned.length > 18 ? number : cleaned)
 }
 
-function NewPaneMenuItems({ close, preferredProject }: { close: () => void; preferredProject?: string }): React.JSX.Element {
+type SourcePane = { id: string; project?: string; cwd: string }
+
+function NewPaneMenuItems({ close, pane }: { close: () => void; pane?: SourcePane }): React.JSX.Element {
+  const preferredProject = pane?.project ?? pane?.cwd
+  const [verified, setVerified] = useState<string | null>(null)
+  useEffect(() => {
+    if (!pane) return
+    let alive = true
+    void bridge.invoke('session:project', pane.id).then((project) => {
+      if (alive) setVerified(project)
+    }).catch(() => undefined)
+    return () => { alive = false }
+  }, [pane?.id])
   const agents = useSessions((s) => s.agents)
   const sessions = useSessions((s) => s.sessions)
   const createSession = useSessions((s) => s.createSession)
   const workspace = useSessions((s) => s.workspace)
   const pickWorkspace = useSessions((s) => s.pickWorkspace)
   const pickFolder = useSessions((s) => s.pickFolder)
-  const [folder, setFolder] = useState<string | null | undefined>(undefined)
+  const [choice, setChoice] = useState<{ path: string } | null>(null)
+  const folder = choice?.path
+  const starting = useRef(false)
   const [isolate, setIsolate] = useState(false)
   const [showRecents, setShowRecents] = useState(false)
   const [missingFolders, setMissingFolders] = useState<Record<string, 'missing' | 'not-folder'>>({})
@@ -177,7 +191,7 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
     ])
   ]
   const severalProjects = openProjects.length > 1
-  const target = folder === undefined ? (preferredProject ?? projectRoot) : (folder ?? projectRoot)
+  const target = folder ?? verified ?? projectRoot
   const allChoices = [...new Set([...openProjects, ...recents, ...(folder ? [folder] : [])])]
   const visibleChoices = [
     ...new Set([
@@ -193,7 +207,7 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
   const targetProblem = target ? missingFolders[target] : undefined
   const targetGone = targetProblem !== undefined
   const checkedChoices = [...new Set([...visibleChoices, ...(showRecents ? hiddenRecents : [])])]
-  const checkedKey = checkedChoices.join('\0')
+  const checkedKey = checkedChoices.filter((path) => path !== target).join('\0')
 
   // A definitive answer is the only thing that changes a row: unknown keeps what is already known,
   // so a path known missing never flickers back to ordinary while a recheck is still waiting.
@@ -213,58 +227,40 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
     })
   }, [])
 
-  const unknownRetried = useRef(new Set<string>())
   useEffect(() => {
     let alive = true
-    const ask = (path: string, retry: boolean): void => {
-      void bridge
-        .invoke('folder:state', path)
-        .then((answer) => {
-          if (!alive) return
-          noteFolderAnswer(path, answer)
-          if (answer === 'unknown' && retry && !unknownRetried.current.has(path)) {
-            unknownRetried.current.add(path)
-            ask(path, false)
-          }
-        })
-        .catch(() => undefined)
+    for (const path of checkedKey.split('\0').filter(Boolean)) {
+      void bridge.invoke('folder:state', path).then((answer) => {
+        if (alive) noteFolderAnswer(path, answer)
+      }).catch(() => undefined)
     }
-    for (const path of checkedKey.split('\0').filter(Boolean)) ask(path, true)
-    return () => {
-      alive = false
-    }
+    return () => { alive = false }
   }, [checkedKey, noteFolderAnswer])
 
-  // The chosen folder is rechecked while the menu is open, at most once every 2 seconds, so rows
-  // come back by themselves when it returns. A slow or never-answering disk never overlaps itself.
+  // Look immediately on every choice, including another press on the same row.
   useEffect(() => {
     if (!target) return
     let alive = true
-    let asking = false
-    const look = (): void => {
-      if (asking) return
-      asking = true
-      void bridge
-        .invoke('folder:state', target)
-        .then((answer) => {
-          if (alive) noteFolderAnswer(target, answer)
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          asking = false
-        })
+    let timer: ReturnType<typeof setTimeout>
+    const look = async (): Promise<void> => {
+      const answer = await bridge.invoke('folder:state', target, true).catch(() => 'unknown' as const)
+      if (!alive) return
+      noteFolderAnswer(target, answer)
+      timer = setTimeout(look, 2000)
     }
-    const timer = setInterval(look, 2000)
+    void look()
     return () => {
       alive = false
-      clearInterval(timer)
+      clearTimeout(timer)
     }
-  }, [target, noteFolderAnswer])
+  }, [target, choice, noteFolderAnswer])
 
-  const start = (kind: Parameters<typeof createSession>[0]): void => {
-    if (!target || targetGone) return
-    close()
-    void createSession(kind, target, isolate)
+  const start = async (kind: Parameters<typeof createSession>[0]): Promise<void> => {
+    if (!target || starting.current) return
+    starting.current = true
+    const created = await createSession(kind, target, isolate, choice ? undefined : pane?.id)
+    starting.current = false
+    if (created) close()
   }
 
   const projectChoice = (path: string): React.JSX.Element => {
@@ -277,8 +273,7 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
         label={<span className="block truncate" title={path}>{projectLabel(path, allChoices)}</span>}
         hint={gone ? (missingFolders[path] === 'not-folder' ? 'not a folder' : 'not there') : target === path ? 'chosen' : undefined}
         pressed={target === path}
-        disabled={gone}
-        onClick={() => setFolder(path === projectRoot ? null : path)}
+        onClick={() => setChoice({ path })}
       />
     )
   }
@@ -293,7 +288,7 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
         label="Choose a folder…"
         onClick={() => {
           void pickFolder().then((picked) => {
-            if (picked) setFolder(picked)
+            if (picked) setChoice({ path: picked })
           })
         }}
       />
@@ -335,7 +330,6 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
           icon={<AgentBadge kind={a.kind} size={18} />}
           label={a.name}
           hint={a.version ? menuVersion(a.version) : undefined}
-          disabled={targetGone}
           onClick={() => start(a.kind)}
         />
       ))}
@@ -344,7 +338,6 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
           icon={<AgentBadge kind="shell" size={18} />}
           label="Terminal"
           hint="your shell"
-          disabled={targetGone}
           onClick={() => start('shell')}
         />
       )}
@@ -405,14 +398,14 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
 
 export function NewPaneMenu({
   compact = false,
-  preferredProject,
+  pane,
   open,
   onOpenChange,
   buttonClassName,
   focusFallback
 }: {
   compact?: boolean
-  preferredProject?: string
+  pane?: SourcePane
   open?: boolean
   onOpenChange?: (open: boolean) => void
   buttonClassName?: string
@@ -439,7 +432,7 @@ export function NewPaneMenu({
         )
       }
     >
-      {(close) => <NewPaneMenuItems close={close} preferredProject={preferredProject} />}
+      {(close) => <NewPaneMenuItems close={close} pane={pane} />}
     </Popover>
   )
 }

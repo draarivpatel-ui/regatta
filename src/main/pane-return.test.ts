@@ -306,6 +306,21 @@ describe('panes that came back', () => {
     expect(manager.list()[0]!.account).toBe('the-default')
   })
 
+  it('keeps the saved project subfolder when starting a new chat in a returned worktree', async () => {
+    initGit(work)
+    const lane = join(dir, 'lane')
+    addWorktree(work, lane, 'regatta/lane')
+    const project = join(work, 'web')
+    mkdirSync(project)
+    mkdirSync(join(lane, 'web'))
+    plant(pane({ cwd: join(lane, 'web'), project, worktree: lane, chat: null, begun: false }))
+    const { press, manager, quit } = app()
+    await press()
+    expect(manager.list()[0]?.project).toBe(project)
+    quit()
+    expect(saved()[0]?.project).toBe(project)
+  })
+
   it('keep their worktree and branch at the press, and its setup does not run again', async () => {
     initGit(work)
     const lane = join(dir, 'lane')
@@ -884,6 +899,22 @@ describe('release return faults', () => {
     git(movedProject, 'worktree', 'repair', lane)
     await b.back.lookAgain(b.back.state().panes[0]!.id)
     expect(b.kinds()).toEqual(['other-project'])
+  })
+
+  it('uses the open workspace for plus on a returned worktree whose project path was reused', async () => {
+    initGit(work)
+    const lane = join(dir, 'lane')
+    addWorktree(work, lane, 'saved-branch')
+    plant(pane({ cwd: lane, worktree: lane, project: work, branch: 'saved-branch' }))
+    const moved = join(dir, 'moved')
+    renameSync(work, moved)
+    git(moved, 'worktree', 'repair', lane)
+    mkdirSync(work)
+    initGit(work)
+    const { back, manager } = app({ root: moved, repositoryIdentity: realRepositoryIdentity })
+    const fromPane = back.state().panes[0]!.id
+    const next = await manager.create({ agent: 'shell', cwd: work, fromPane, cols: 80, rows: 24 })
+    expect(next.cwd).toBe(moved)
   })
 
   it('saves the moved project with the new chat, so that chat continues after the next restart', async () => {

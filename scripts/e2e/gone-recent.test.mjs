@@ -32,51 +32,40 @@ export default async function goneRecent() {
       t.check('the menu opens at once', (await win.locator('[data-testid=new-pane-menu]').count()) === 1)
       const terminal = win.locator('[data-testid=new-pane-menu] button', { hasText: 'Terminal' }).first()
 
+      const reason = win.locator('[data-testid=agent-folder-reason]')
+      const recent = win.locator('[data-testid=pane-project-choice]', { hasText: 'slow-missing' }).first()
+      const current = win.locator('[data-testid=pane-project-choice] span[title]').first()
       const away = `${project}-away`
       renameSync(project, away)
       try {
-        await win
-          .waitForFunction(
-            () => [...document.querySelectorAll('[data-testid=new-pane-menu] button')].some((row) => row.textContent?.includes('Terminal') && row instanceof HTMLButtonElement && row.disabled),
-            undefined,
-            { timeout: 5000 }
-          )
-          .catch(() => undefined)
-        const terminalDisabledAway = await terminal.evaluate((button) => button instanceof HTMLButtonElement && button.disabled)
-        t.check('agent rows disable by themselves when the chosen folder goes away', terminalDisabledAway, `Terminal disabled: ${terminalDisabledAway}`)
-        const reasonAway = await win.locator('[data-testid=agent-folder-reason]').innerText().catch(() => '')
-        t.check('the disabled agent rows use the folder row words', reasonAway === 'not there', reasonAway || 'no reason shown')
+        await reason.waitFor({ timeout: 5000 })
+        t.check('the chosen folder says why it cannot start', await reason.innerText() === 'not there')
+        await win.click('[data-testid=pane-recent-projects]')
+        await recent.getByText('not there').waitFor({ timeout: 5000 })
+        t.check('a missing recent can still be chosen', await recent.isEnabled())
       } finally {
         renameSync(away, project)
       }
-      await win
-        .waitForFunction(
-          () => [...document.querySelectorAll('[data-testid=new-pane-menu] button')].some((row) => row.textContent?.includes('Terminal') && row instanceof HTMLButtonElement && !row.disabled),
-          undefined,
-          { timeout: 6000 }
-        )
-        .catch(() => undefined)
-      const terminalEnabledBack = await terminal.evaluate((button) => button instanceof HTMLButtonElement && !button.disabled)
-      t.check('agent rows come back by themselves when the chosen folder returns', terminalEnabledBack, `Terminal enabled: ${terminalEnabledBack}`)
-      const reasonBack = await win.locator('[data-testid=agent-folder-reason]').count()
-      t.check('the reason leaves when the folder answer is good again', reasonBack === 0, `reason rows: ${reasonBack}`)
+      // The recent checks behind the slow one are now stuck. They must not block the selection.
+      await reason.waitFor({ state: 'detached', timeout: 6000 })
+      t.check('the chosen folder recovers with stalled recents', await terminal.isEnabled())
 
-      await win.click('[data-testid=pane-recent-projects]')
-      await win.locator('[data-testid=pane-project-choice]', { hasText: 'slow-missing' }).first().click({ force: true })
-      await win.waitForFunction(
-        () =>
-          [...document.querySelectorAll('[data-testid=pane-project-choice]')].some(
-            (row) => row.textContent?.includes('slow-missing') && row.textContent.includes('not there') && row instanceof HTMLButtonElement && row.disabled
-          ),
-        undefined,
-        { timeout: 5000 }
-      )
+      await recent.click()
+      await reason.waitFor({ timeout: 5000 })
+      await terminal.click({ timeout: 3000 })
+      await win.getByRole('alert').filter({ hasText: `The folder ${gone} is not there.` }).waitFor({ timeout: 5000 })
+      t.check('a refused start leaves the menu open and starts nothing', await terminal.isVisible() && (await invoke(win, 'session:list')).length === 0)
+      await current.click()
+      await reason.waitFor({ state: 'detached', timeout: 5000 })
+      mkdirSync(gone)
+      await recent.click()
+      await recent.getByText('chosen').waitFor({ timeout: 6000 })
+      t.check('choosing the restored recent checks it again', await terminal.isEnabled())
+
       const rows = await win.locator('[data-testid=pane-project-choice]').evaluateAll((nodes) =>
         nodes.map((row) => ({ text: row.textContent ?? '', disabled: row instanceof HTMLButtonElement && row.disabled }))
       )
-      const goneRow = rows.find((row) => row.text.includes('slow-missing'))
       const presentRow = rows.find((row) => row.text.includes('present-recent'))
-      t.check('the missing recent says not there before the press', Boolean(goneRow?.disabled && goneRow.text.includes('not there')), JSON.stringify(rows))
       t.check('the recent that is there stays ordinary', Boolean(presentRow && !presentRow.disabled && !presentRow.text.includes('not there')), JSON.stringify(rows))
       const heldRows = rows.filter((row) => row.text.includes('regatta-stat-never-answers'))
       t.check(
@@ -84,14 +73,10 @@ export default async function goneRecent() {
         heldRows.length === 4 && heldRows.every((row) => !row.disabled && !row.text.includes('not there')),
         JSON.stringify(rows)
       )
-      const terminalDisabled = await terminal.evaluate((button) => button instanceof HTMLButtonElement && button.disabled)
-      t.check('agent rows cannot start in a chosen folder that is known to be gone', terminalDisabled, `Terminal disabled: ${terminalDisabled}`)
-      const reason = await win.locator('[data-testid=agent-folder-reason]').innerText().catch(() => '')
-      t.check('the disabled agent rows use the folder row words', reason === 'not there', reason || 'no reason shown')
       const started = Date.now()
       await invoke(win, 'files:list', '.')
       const elapsed = Date.now() - started
-      t.check('a file operation answers while four folder checks never do', elapsed < 2000, `${elapsed} ms`)
+      t.check('a file operation answers while recents are stalled', elapsed < 2000, `${elapsed} ms`)
 
     })
   } finally {

@@ -250,7 +250,11 @@ export async function gitFull(args: string[], cwd: string, inputOrOpts?: string 
   // Routing variables of the app's own environment (GIT_WORK_TREE, GIT_DIR...) would aim git at another folder than `cwd`.
   const baseEnv = opts.allowHooks ? GIT_ENV_OVERRIDES : SANDBOX_ENV_OVERRIDES
   const env = { ...withoutRepoRouting({ ...process.env }), ...baseEnv, ...(opts.env ?? {}) }
-  const settings = opts.allowHooks ? GIT_SETTINGS : await sandboxGitArgs(cwd, env, args[0] === 'config')
+  // Reading HEAD runs no hooks or filters. Start that read before even the lock's config query.
+  const readHead = args.length === 3 && args[0] === 'symbolic-ref' && args[1] === '-q' && args[2] === 'HEAD'
+  const settings = opts.allowHooks ? GIT_SETTINGS
+    : readHead ? [...GIT_SETTINGS, '-c', `core.hooksPath=${hooksSandbox()}`]
+    : await sandboxGitArgs(cwd, env, args[0] === 'config')
   return new Promise((done, fail) => {
     const child = execFile('git', [...settings, ...args], { cwd, env, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_BUFFER }, (err, stdout, stderr) => {
       if (err) {

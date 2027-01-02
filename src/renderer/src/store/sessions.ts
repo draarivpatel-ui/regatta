@@ -23,7 +23,7 @@ interface SessionsState {
   /** The "Ask before closing a pane" preference, cached from prefs. */
   confirmClosePane: boolean
   init: () => Promise<void>
-  createSession: (agent: AgentKind, cwd?: string, isolate?: boolean) => Promise<SessionInfo | null>
+  createSession: (agent: AgentKind, cwd?: string, isolate?: boolean, fromPane?: string) => Promise<SessionInfo | null>
   removeSession: (id: string, opts?: { force?: boolean }) => Promise<void>
   restartSession: (id: string) => Promise<void>
   /** The button of a pane from before a restart. */
@@ -253,10 +253,10 @@ export const useSessions = create<SessionsState>((set, get) => ({
     }
   },
 
-  createSession: async (agent, cwd, isolate) => {
+  createSession: async (agent, cwd, isolate, fromPane) => {
     const { cols, rows } = terminalSize(get().focusedId ?? '')
     try {
-      return await bridge.invoke('session:create', { agent, cols, rows, cwd, ...(isolate ? { isolate } : {}) })
+      return await bridge.invoke('session:create', { agent, cols, rows, cwd, ...(fromPane ? { fromPane } : {}), ...(isolate ? { isolate } : {}) })
     } catch (err) {
       set({ error: err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err) })
       return null
