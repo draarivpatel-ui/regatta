@@ -110,7 +110,7 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
         )}
         {(session.agent === 'claude' || session.agent === 'codex') && (
           // In a very narrow pane the project comes first, and the sign-in is in the menu of the pane.
-          <div className="hidden @[24rem]:contents">
+          <div className="hidden @[28rem]:contents">
             <AccountPicker session={session} compact={severalProjects} />
           </div>
         )}
@@ -200,7 +200,7 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
                   }}
                 />
                 {(session.agent === 'claude' || session.agent === 'codex') && (
-                  <div className="@[24rem]:hidden">
+                  <div className="@[28rem]:hidden">
                     <AccountPicker session={session} inMenu />
                   </div>
                 )}
