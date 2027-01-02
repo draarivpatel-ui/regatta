@@ -128,6 +128,8 @@ export interface RollbackResult {
   deletes?: number
   /** Later turns ran here whose changes were not recorded, so no file can be kept for them. One sentence that names them. */
   unrecorded?: string
+  /** Another agent worked in a repository inside this folder at the same time. One sentence that names it and asks for the list. */
+  innerWork?: string
   /** Which operation this result belongs to; Retry continues the same direction. */
   direction?: 'rollback' | 'redo'
 }

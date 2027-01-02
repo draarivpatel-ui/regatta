@@ -266,6 +266,8 @@ interface StoredStep extends CheckpointStep {
   noticeOnly?: boolean
   /** When that folder was made. With the inode it says that this is the folder, whatever number its disk has now. */
   rootMade?: number
+  /** Repositories inside this folder another agent worked in at the same time, relative to `cwd`. */
+  innerRepositories?: string[]
 }
 
 class ShadowQueue {
@@ -2708,6 +2710,10 @@ export class Checkpoints {
     if (Number.isSafeInteger(r['skippedChanged']) && (r['skippedChanged'] as number) > 0) step.skippedChanged = r['skippedChanged'] as number
     if (r['noticeOnly'] === true) step.noticeOnly = true
     if (Array.isArray(r['leftOutPaths'])) step.leftOutPaths = r['leftOutPaths'].filter(isSafeRelativePath)
+    if (Array.isArray(r['innerRepositories'])) {
+      const inner = r['innerRepositories'].filter(isSafeRelativePath).slice(0, 20)
+      if (inner.length > 0) step.innerRepositories = inner
+    }
     return { step }
   }
 
@@ -3605,6 +3611,8 @@ export class Checkpoints {
         ...(open.rootMade ? { rootMade: open.rootMade } : {}),
         ...leftOut
       }
+      const innerRepositories = this.apartFolderNames(open)
+      if (innerRepositories.length > 0) step.innerRepositories = innerRepositories
       if (open.shared || this.holdsApart(open, files) || this.lostApart(open)) {
         step.shared = true
         step.blockedReason = SHARED_REASON
@@ -4077,6 +4085,27 @@ export class Checkpoints {
     return found
   }
 
+  /** The nested repositories of overlapping independent steps, as relative paths fit for the history file. */
+  private apartFolderNames(open: Registration): string[] {
+    const names: string[] = []
+    for (const root of open.apart?.keys() ?? []) {
+      const name = relative(open.root, root).split(sep).join('/')
+      if (isSafeRelativePath(name)) names.push(name)
+    }
+    return [...new Set(names)].sort()
+  }
+
+  /** One plain sentence about work whose owner the file list alone cannot prove. */
+  private innerWorkSentence(step: StoredStep): string | undefined {
+    const names = step.innerRepositories ?? []
+    if (names.length === 0) return undefined
+    const shown = names.length > 3 ? [...names.slice(0, 3), `${names.length - 3} more`] : [...names]
+    const withSlash = shown.map((name) => (name.endsWith('/') || name.endsWith(' more') ? name : `${name}/`))
+    const last = withSlash.pop()!
+    const all = withSlash.length === 0 ? last : `${withSlash.join(', ')} and ${last}`
+    return `Another agent worked in ${all} at the same time, so look at the list of steps before rolling back files outside ${all}.`
+  }
+
   /** One sentence about later turns that nobody can compare with, since what they changed was not recorded. */
   private unrecordedLater(step: StoredStep, dir: 'rollback' | 'redo'): string | undefined {
     const names = this.folderNames()
@@ -4377,13 +4406,15 @@ export class Checkpoints {
 
   private async restore(step: StoredStep, dir: 'rollback' | 'redo', { deleteAll, retry, look, agreed }: RestoreHow): Promise<RollbackResult> {
     const verb = dir === 'rollback' ? 'rewound' : 'restored'
+    const innerWork = this.innerWorkSentence(step)
     const refuse = (reason: string): RollbackResult => ({
       stepId: step.id,
       files: step.files.map((f) => ({ path: f.path, added: f.added, removed: f.removed, action: 'kept' as const, note: reason })),
       verified: false,
       summary: reason,
       refused: reason,
-      direction: dir
+      direction: dir,
+      ...(innerWork ? { innerWork } : {})
     })
     const rewound = new Set(step.rewoundPaths ?? [])
     const restored = new Set(step.partialDirection === 'redo' ? step.restoredPaths : undefined)
@@ -4863,7 +4894,7 @@ export class Checkpoints {
           const known = outcome.get(f.path)!
           return known.action === verb ? { ...known, action: 'kept', note: 'rolled back already' } : known
         })
-        return { stepId: step.id, files, verified: false, summary: '', direction: dir, ...(unrecorded ? { unrecorded } : {}) }
+        return { stepId: step.id, files, verified: false, summary: '', direction: dir, ...(unrecorded ? { unrecorded } : {}), ...(innerWork ? { innerWork } : {}) }
       }
       const seen = agreed && new Set(agreed)
       if (seen && [...changes.keys()].some((path) => !seen.has(path))) return refuse(OUT_OF_DATE)
@@ -5083,6 +5114,7 @@ export class Checkpoints {
       if (!saved) summary += ' (the history could not be saved; Regatta tries again after the next step)'
       const result: RollbackResult = { stepId: step.id, files: results, verified: !partialNow && waits.length === 0 && saved, summary, direction: dir }
       if (unrecorded && applied.length > 0) result.unrecorded = unrecorded
+      if (innerWork) result.innerWork = innerWork
       if (onlyHeld && saved) result.heldBack = stays
       return result
     } finally {

@@ -206,6 +206,30 @@ describe('a git repository in the folder', () => {
     expect(readFileSync(join(inner, 'draft.txt'), 'utf8')).toBe('inner agent\n')
   })
 
+  it('warns in preview and result when overlapping inner work leaves outside files hard to attribute', async () => {
+    const { cwd, inner } = project()
+    const base = temp()
+    const c = make(base)
+    const steps = await together(c, cwd, inner, () => {
+      writeFileSync(join(cwd, 'page.txt'), 'outer agent\n')
+      mkdirSync(join(cwd, 'public'), { recursive: true })
+      writeFileSync(join(cwd, 'public', 'widget.js'), 'perhaps the inner build\n')
+      writeFileSync(join(inner, 'draft.txt'), 'inner agent\n')
+    })
+    expect(steps.outer.shared).not.toBe(true)
+    const warning = 'Another agent worked in inner/ at the same time, so look at the list of steps before rolling back files outside inner/.'
+
+    const reloaded = make(base)
+    const preview = await reloaded.preview(steps.outer.id)
+    expect(preview.innerWork).toBe(warning)
+    expect(preview.files.find((f) => f.path === 'public/widget.js')).toMatchObject({ action: 'rewound', note: 'will be deleted' })
+    const result = await reloaded.rollback(steps.outer.id)
+    expect(result.innerWork).toBe(warning)
+    expect(result.verified).toBe(true)
+    expect(existsSync(join(cwd, 'public', 'widget.js'))).toBe(false)
+    expect(readFileSync(join(inner, 'draft.txt'), 'utf8')).toBe('inner agent\n')
+  })
+
   it('rolls the repository back while the agent of the folder works on something new', async () => {
     const { cwd, inner } = project()
     const c = make()
