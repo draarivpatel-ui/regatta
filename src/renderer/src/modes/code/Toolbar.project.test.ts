@@ -6,7 +6,7 @@ import { NewPaneMenu } from './Toolbar'
 const menu = vi.hoisted(() => ({
   workspace: { root: '/shown', recent: [] },
   sessions: {},
-  agents: [{ kind: 'shell', installed: true }],
+  agents: [{ kind: 'shell', name: 'Terminal', installed: true, version: null as string | null }],
   createSession: vi.fn(),
   start: () => {}
 }))
@@ -19,9 +19,9 @@ vi.mock('../../components/ui', () => ({
   Popover: ({ children }: { children: (close: () => void) => ReactNode }) => children(() => {}),
   MenuLabel: ({ children }: { children: ReactNode }) => children,
   MenuDivider: () => null,
-  MenuItem: ({ label, onClick }: { label: ReactNode; onClick: () => void }) => {
-    if (label === 'Terminal') menu.start = onClick
-    return label
+  MenuItem: ({ label, hint, onClick }: { label: ReactNode; hint?: ReactNode; onClick?: () => void }) => {
+    if (label === 'Terminal' && onClick) menu.start = onClick
+    return createElement('button', { type: 'button', onClick }, label, hint)
   }
 }))
 
@@ -43,4 +43,16 @@ it('the plus of a pane offers the project of that pane first', () => {
   expect(markup).toContain('client-one/shop')
   menu.start()
   expect(menu.createSession).toHaveBeenCalledWith('shell', '/work/client-two/shop', false)
+})
+
+it('shows only the version number when its whole version does not fit a menu row', () => {
+  menu.agents = [
+    { kind: 'shell', name: 'Terminal', installed: true, version: null },
+    { kind: 'claude', name: 'Claude Code', installed: true, version: '2.1.358 (Claude Code)' },
+    { kind: 'codex', name: 'Codex', installed: true, version: '0.180.0' }
+  ]
+  const markup = renderToStaticMarkup(createElement(NewPaneMenu))
+  expect(markup).toContain('2.1.358')
+  expect(markup).not.toContain('(Claud')
+  expect(markup).toContain('0.180.0')
 })
