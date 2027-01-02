@@ -1,7 +1,7 @@
 // Git panel: changes (including new files), staging, diffs, commit, hook refusals, folder switch.
 // Every action goes through the real UI (hover, click, type); git itself is asked to confirm.
 
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -250,6 +250,21 @@ export default async function git() {
       t.check('the last good status line stays', /Showing the last good status from .+\./.test(text), text)
       t.check('the stale empty state does not claim No changes', (await win.locator('text=No changes.').count()) === 0)
     } finally {
+      renameSync(away, project)
+    }
+    await win.click('[data-testid=git-refresh]')
+    await win.waitForSelector('text=No changes.', { timeout: 10000 })
+
+    renameSync(project, away)
+    try {
+      writeFileSync(project, 'a file, not a folder\n')
+      await win.click('[data-testid=git-refresh]')
+      await win.waitForSelector('[data-testid=git-refresh-error]', { timeout: 10000 })
+      const text = await win.locator('[data-testid=git-refresh-error]').innerText()
+      t.check('a file at the project path is not called a missing folder', text.includes(`The path ${project} is not a folder.`), text)
+      t.check('the file path empty state does not claim No changes', (await win.locator('text=No changes.').count()) === 0)
+    } finally {
+      unlinkSync(project)
       renameSync(away, project)
     }
     await win.click('[data-testid=git-refresh]')

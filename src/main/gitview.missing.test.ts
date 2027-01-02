@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, expect, it } from 'vitest'
-import { gitOverview, setHooksSandbox } from './gitview'
+import { GitFolderError, gitOverview, setHooksSandbox } from './gitview'
 
 const dirs: string[] = []
 function temp(prefix: string): string {
@@ -36,7 +36,15 @@ afterAll(() => {
 
 it('says when the folder of the Git panel is not there', async () => {
   const gone = join(temp('regatta-missing-parent-'), 'gone')
-  await expect(gitOverview(gone)).rejects.toThrow(`The folder ${gone} is not there.`)
+  await expect(gitOverview(gone)).rejects.toMatchObject({ message: `The folder ${gone} is not there.`, problem: 'folder-missing' })
+})
+
+
+it('says when the Git panel path is a file instead of a folder', async () => {
+  const file = join(temp('regatta-file-path-'), 'project')
+  writeFileSync(file, 'not a folder\n')
+  await expect(gitOverview(file)).rejects.toMatchObject({ message: `The path ${file} is not a folder.`, problem: 'path-not-folder' })
+  await expect(gitOverview(file)).rejects.toBeInstanceOf(GitFolderError)
 })
 
 it('keeps a missing git program as its own answer', async () => {

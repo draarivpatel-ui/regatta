@@ -49,10 +49,13 @@ it('shows only the version number when its whole version does not fit a menu row
   menu.agents = [
     { kind: 'shell', name: 'Terminal', installed: true, version: null },
     { kind: 'claude', name: 'Claude Code', installed: true, version: '2.1.358 (Claude Code)' },
-    { kind: 'codex', name: 'Codex', installed: true, version: '0.180.0' }
+    { kind: 'codex', name: 'Codex', installed: true, version: '0.180.0' },
+    { kind: 'amp', name: 'Amp', installed: true, version: '0.0.0-dev-202612301200-abcdef' }
   ]
   const markup = renderToStaticMarkup(createElement(NewPaneMenu))
   expect(markup).toContain('2.1.358')
   expect(markup).not.toContain('(Claud')
   expect(markup).toContain('0.180.0')
+  expect(markup).toContain('0.0.0-dev…')
+  expect(markup).not.toContain('202612301200')
 })

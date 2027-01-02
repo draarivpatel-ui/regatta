@@ -21,3 +21,11 @@ it('uses the smallest part of a folder path that tells same named copies apart',
 it('uses no more folder path when the project names already tell rows apart', () => {
   expect(names([pane('/clients/one/web', '/trees/copy-one/web'), pane('/clients/two/web', '/trees/copy-two/web')])).toEqual(['one/web · web', 'two/web · web'])
 })
+
+it('leaves a project row and one copy as they were when their whole rows already differ', () => {
+  expect(names([pane('/repo/web'), pane('/repo/web', '/trees/copy-one/web'), pane('/other/app')])).toEqual(['web', 'web · web', 'app'])
+})
+
+it('lengthens a copy only when its whole row would equal the project row', () => {
+  expect(names([pane('/repo/web'), pane('/repo/web', '/trees/copy-one/web')])).toEqual(['web', 'copy-one/web'])
+})

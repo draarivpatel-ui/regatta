@@ -138,11 +138,19 @@ function LayoutMenu({ gridSize }: { gridSize: { width: number; height: number } 
 }
 
 
+/** A version part of about 18 characters, cut only where a part ends, never through a word. */
+function capVersion(text: string, cap = 18): string {
+  if (text.length <= cap) return text
+  let boundary = -1
+  for (let i = 0; i < Math.min(text.length, cap); i++) if ('-+.'.includes(text[i])) boundary = i
+  return boundary > 0 ? `${text.slice(0, boundary)}…` : '…'
+}
+
 /** The version a menu row has room for: the whole answer while it fits the row, otherwise only its number. */
 function menuVersion(version: string): string {
   const cleaned = version.replace(/^[^\d]*/, '')
   const number = cleaned.split(/\s+/, 1)[0]
-  return number && cleaned.length > 14 ? number : cleaned
+  return capVersion(number && cleaned.length > 18 ? number : cleaned)
 }
 
 function NewPaneMenuItems({ close, preferredProject }: { close: () => void; preferredProject?: string }): React.JSX.Element {
@@ -182,6 +190,7 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
   ]
   const hiddenRecents = recents.filter((path) => path !== projectRoot && path !== folder)
   const targetName = target ? projectLabel(target, allChoices) : 'this folder'
+  const targetGone = target ? missingFolders[target] === true : false
   const checkedChoices = [...new Set([...visibleChoices, ...(showRecents ? hiddenRecents : [])])]
   const checkedKey = checkedChoices.join('\0')
   useEffect(() => {
@@ -201,7 +210,7 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
   }, [checkedKey])
 
   const start = (kind: Parameters<typeof createSession>[0]): void => {
-    if (!target) return
+    if (!target || targetGone) return
     close()
     void createSession(kind, target, isolate)
   }
@@ -269,6 +278,7 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
           icon={<AgentBadge kind={a.kind} size={18} />}
           label={a.name}
           hint={a.version ? menuVersion(a.version) : undefined}
+          disabled={targetGone}
           onClick={() => start(a.kind)}
         />
       ))}
@@ -277,6 +287,7 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
           icon={<AgentBadge kind="shell" size={18} />}
           label="Terminal"
           hint="your shell"
+          disabled={targetGone}
           onClick={() => start('shell')}
         />
       )}
@@ -339,12 +350,16 @@ export function NewPaneMenu({
   compact = false,
   preferredProject,
   open,
-  onOpenChange
+  onOpenChange,
+  buttonClassName,
+  focusFallback
 }: {
   compact?: boolean
   preferredProject?: string
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  buttonClassName?: string
+  focusFallback?: () => HTMLElement | null
 }): React.JSX.Element {
   return (
     <Popover
@@ -353,9 +368,10 @@ export function NewPaneMenu({
       testId="new-pane-menu"
       open={open}
       onOpenChange={onOpenChange}
+      focusFallback={focusFallback}
       button={({ open, toggle }) =>
         compact ? (
-          <IconButton onClick={toggle} active={open} title="Add a pane" aria-label="Add a pane" data-testid="pane-new-button" className="@max-[20rem]:hidden">
+          <IconButton onClick={toggle} active={open} title="Add a pane" aria-label="Add a pane" data-testid="pane-new-button" className={buttonClassName ?? '@max-[20rem]:hidden'}>
             <Plus size={14} />
           </IconButton>
         ) : (

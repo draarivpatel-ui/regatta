@@ -15,7 +15,8 @@ import { createWorktree, gitStatus, projectOf, repositoryIdentity, worktreesDir 
 import { detectChecks, runChecks } from './heats/checks'
 import { stopAllGroups } from './heats/procgroup'
 import { setGitOpsHooksSandbox } from './heats/git-ops'
-import { gitCommit, gitDiff, gitLog, gitOverview, gitStage, gitUnstage, gitWorktrees, setHooksSandbox } from './gitview'
+import { GitFolderError, gitCommit, gitDiff, gitLog, gitOverview, gitStage, gitUnstage, gitWorktrees, setHooksSandbox } from './gitview'
+import { createFolderExistsChecker, type FolderStat } from './folder-exists'
 import { ServerStore } from './servers'
 import { AccountStore } from './accounts'
 import { removeAccountAndMark } from './account-removal'
@@ -571,14 +572,18 @@ else if (!isFirst) {
     }
     return picked
   })
-  // fs.promises uses worker threads: a dead network folder can keep its own answer open without holding the window or the menu.
-  handle('folder:exists', async (path) => {
-    if (typeof path !== 'string' || path.length === 0 || path.length > 4096) return false
-    try {
-      return (await stat(path)).isDirectory()
-    } catch {
-      return false
+  // fs.promises uses worker threads, so folder checks are shared and capped: two dead disks cannot take every worker.
+  const statForTest: FolderStat = (path) => {
+    if (path.includes('regatta-stat-never-answers')) return new Promise<never>(() => {})
+    if (path.includes('regatta-stat-slow-missing')) {
+      return new Promise<{ isDirectory: () => boolean }>((resolve, reject) => setTimeout(() => stat(path).then(resolve, reject), 400))
     }
+    return stat(path)
+  }
+  const folderExists = isTest ? createFolderExistsChecker(statForTest) : createFolderExistsChecker()
+  handle('folder:exists', (path) => {
+    if (typeof path !== 'string' || path.length === 0 || path.length > 4096) return false
+    return folderExists.check(path)
   })
   handle('files:list', (dir) => listDir(root(), dir))
   handle('files:read', (path) => readFile(root(), path))
@@ -600,7 +605,14 @@ else if (!isFirst) {
   const emptyHooks = join(app.getPath('userData'), 'git-empty-hooks')
   setHooksSandbox(emptyHooks)
   setGitOpsHooksSandbox(emptyHooks)
-  handle('git:overview', (cwd) => gitOverview(gitCwd(cwd)))
+  handle('git:overview', async (cwd) => {
+    try {
+      return { ok: true as const, overview: await gitOverview(gitCwd(cwd)) }
+    } catch (err) {
+      if (err instanceof GitFolderError) return { ok: false as const, code: err.problem, message: err.message }
+      throw err
+    }
+  })
   handle('git:diff', (cwd, path, staged) => gitDiff(gitCwd(cwd), path, staged))
   handle('git:stage', async (cwd, paths) => {
     const dir = gitCwd(cwd)
