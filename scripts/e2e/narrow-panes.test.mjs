@@ -233,7 +233,7 @@ export default async function narrowPanes() {
     await t.step('long unbroken sign-in names in one project keep close inside every 2 px', async () => {
       for (const session of await invoke(win, 'session:list')) await invoke(win, 'session:remove', session.id)
       await win.waitForFunction(() => document.querySelectorAll('[data-testid=pane]').length === 0, undefined, { timeout: 10000 })
-      const longName = 'signinname-without-any-breaks-and-long-enough-to-fill-the-header'
+      const longName = 'signinnamewithoutanybreaksandlongenough'
       const account = await invoke(win, 'accounts:add', 'claude', longName)
       await invoke(win, 'accounts:setDefault', 'claude', account.id)
       await invoke(win, 'budgets:set', 'claude', null)
