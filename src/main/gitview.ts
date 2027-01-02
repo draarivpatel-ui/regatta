@@ -31,7 +31,7 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, posix, resolve, sep } from 'node:path'
 import { withoutRepoRouting } from './env'
-import { createFolderExistsChecker, type FolderExistsChecker } from './folder-exists'
+import { createFolderExistsChecker, type FolderExistsChecker, type FolderState } from './folder-exists'
 import type {
   GitOverview,
   GitDiff,
@@ -60,29 +60,38 @@ export function setGitFolderChecker(checker: FolderExistsChecker | null): void {
   gitFolderChecker = checker ?? createFolderExistsChecker()
 }
 
-/** The folder problem spawn or a negative rev-parse can hide, or null when the path is a folder or unknown. */
-async function gitFolderProblemAsync(cwd: string): Promise<GitFolderProblem | null> {
-  const state = await gitFolderChecker.checkState(cwd)
+function folderProblemOf(state: FolderState): GitFolderProblem | null {
   if (state === 'not-folder') return 'path-not-folder'
   if (state === 'missing') return 'folder-missing'
   return null
 }
 
+async function gitFolderStateAsync(cwd: string): Promise<FolderState> {
+  try {
+    return await gitFolderChecker.checkState(cwd)
+  } catch {
+    return 'unknown'
+  }
+}
+
+/** The folder problem spawn or a negative rev-parse can hide, or null when the path is a folder or unknown. */
+async function gitFolderProblemAsync(cwd: string): Promise<GitFolderProblem | null> {
+  return folderProblemOf(await gitFolderStateAsync(cwd))
+}
+
 /** The message and structured problem for ENOENT or ENOTDIR while git starts. */
 async function spawnStartFailure(cwd: string): Promise<{ problem: GitFolderProblem | null; message: string }> {
-  let problem: GitFolderProblem | null = null
-  try {
-    problem = await gitFolderProblemAsync(cwd)
-  } catch {
-    problem = null
-  }
+  const state = await gitFolderStateAsync(cwd)
+  const problem = folderProblemOf(state)
   return {
     problem,
     message: problem === 'path-not-folder'
       ? `The path ${cwd} is not a folder.`
       : problem === 'folder-missing'
         ? `The folder ${cwd} is not there.`
-        : `The folder ${cwd} did not answer.`
+        : state === 'unknown'
+          ? `The folder ${cwd} did not answer.`
+          : 'The git program is not there.'
   }
 }
 
