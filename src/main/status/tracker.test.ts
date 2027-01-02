@@ -121,7 +121,7 @@ describe('StatusTracker: Claude Code with hooks', () => {
 
 describe('StatusTracker: GitHub Copilot with hooks', () => {
   it('follows session hooks and treats permission notifications as waiting', () => {
-    const s = new StatusTracker('copilot' as never, 'hooks')
+    const s = new StatusTracker('copilot', 'hooks')
     s.onHook('SessionStart', { session_id: '550e8400-e29b-41d4-a716-446655440000' })
     expect(s.get().state).toBe('idle')
     s.onHook('UserPromptSubmit', { prompt: 'fix the failing test', session_id: '550e8400-e29b-41d4-a716-446655440000' })
@@ -133,7 +133,7 @@ describe('StatusTracker: GitHub Copilot with hooks', () => {
   })
 
   it.each(['shell_completed', 'shell_detached_completed', 'agent_completed', 'agent_idle'])('keeps working through %s about a background job', (notification_type) => {
-    const s = new StatusTracker('copilot' as never, 'hooks')
+    const s = new StatusTracker('copilot', 'hooks')
     s.onHook('UserPromptSubmit', { prompt: 'fix it' })
     expect(s.onHook('Notification', { message: 'Background work changed', notification_type })).toBeNull()
     expect(s.get().state).toBe('working')

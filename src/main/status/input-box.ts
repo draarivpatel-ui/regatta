@@ -13,6 +13,7 @@
 //   Gemini CLI 0.74.1    packages/cli/src/ui/components/Composer.tsx and InputPrompt.tsx
 //   Qwen Code 0.35.1     packages/cli/src/ui/components/Composer.tsx and BaseTextInput.tsx
 //   Aider 0.86.2         aider/io.py (rule and get_input)
+//   Copilot CLI 1.0.129  real terminal capture in the invented-home probe
 //   Test Agent           scripts/fake-agent.mjs
 // Cursor and Amp are not open source. Grok Build 1.0.45 is, but its empty box is a bare "❯", which its
 // questions draw as well. OpenCode 2.7.0 leaves its box on the screen while a form of an MCP server has the
@@ -34,6 +35,7 @@ const BOXES: Partial<Record<AgentKind, InputBox>> = {
   codex: { input: /^[›»] Ask Codex to do anything$/u, below: /^\S.* · \S/u },
   gemini: { above: RULE, input: /^[>*] {3}Type your message or @path\/to\/file$/u, below: RULE },
   qwen: { above: RULE, input: /^[>*] {3}Type your (?:message or @path\/to\/file|request, or \/usage)$/u, below: RULE },
+  copilot: { above: RULE, input: /^❯$/u, below: RULE },
   aider: { above: RULE, input: /^>$/u },
   fake: { above: /^Type a task\. .*quit to exit\.$/u, input: /^>$/u }
 }

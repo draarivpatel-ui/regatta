@@ -292,6 +292,9 @@ export class StatusTracker {
           case 'auth_success':
           case 'auth_storage_failure':
           case 'agent_completed':
+          case 'agent_idle':
+          case 'shell_completed':
+          case 'shell_detached_completed':
           case 'elicitation_complete':
           case 'elicitation_response':
           case 'quota_auto_resume_fired':

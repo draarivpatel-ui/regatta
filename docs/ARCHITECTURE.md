@@ -43,7 +43,9 @@ const off = bridge.on('session:status', ({ id, status }) => { ... })
   eight silent seconds, with no sign of work anywhere on the screen. OpenCode's `esc interrupt` counts as work.
 - Claude Code reports events through hooks injected with `--settings`; Codex through `notify`. `Interrupt` and
   `StopFailure` are only asked for when the installed version has them, since an older one warns about the name.
-  Both post to the local `HookServer` (`src/main/hooks.ts`). Other agents are read from their screen.
+  GitHub Copilot gets a temporary per-pane plugin through `--plugin-dir`; it only reports low-frequency session
+  events, with a one-second timeout, and nothing is written in the person's Copilot settings. All post to the local
+  `HookServer` (`src/main/hooks.ts`). Other agents are read from their screen.
 
 ## Renderer layout
 

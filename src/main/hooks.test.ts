@@ -92,7 +92,7 @@ describe('HookServer', () => {
     expect(hooks).toHaveProperty('Stop')
   })
 
-  it('writes a temporary Copilot plugin with only low frequency PascalCase hooks, then cleans it up', async () => {
+  it('writes a temporary Copilot plugin with only low frequency session hooks, then cleans it up', async () => {
     const server = new HookServer(() => {})
     servers.push(server)
     await server.start()
@@ -102,18 +102,19 @@ describe('HookServer', () => {
 
     const manifest = JSON.parse(readFileSync(join(plugin.dir, 'plugin.json'), 'utf8')) as { name?: string }
     expect(manifest.name).toBe('regatta-status')
-    const config = JSON.parse(readFileSync(join(plugin.dir, 'hooks', 'hooks.json'), 'utf8')) as {
+    const config = JSON.parse(readFileSync(join(plugin.dir, 'hooks.json'), 'utf8')) as {
       version: number
       hooks: Record<string, { type: string; url: string; timeoutSec: number }[]>
     }
     expect(config.version).toBe(1)
-    expect(Object.keys(config.hooks).sort()).toEqual(['Notification', 'SessionEnd', 'SessionStart', 'Stop', 'UserPromptSubmit'])
+    expect(Object.keys(config.hooks).sort()).toEqual(['SessionEnd', 'SessionStart', 'Stop', 'UserPromptSubmit', 'notification'])
     for (const [event, entries] of Object.entries(config.hooks)) {
       expect(entries).toHaveLength(1)
       expect(entries[0]).toMatchObject({ type: 'http', timeoutSec: 1 })
-      expect(entries[0]!.url).toBe(server.url('abc123', event))
+      expect(entries[0]!.url).toBe(server.url('abc123', event === 'notification' ? 'Notification' : event))
     }
     expect(JSON.stringify(config)).not.toMatch(/preToolUse|postToolUse|permissionRequest/)
+    expect(config.hooks['notification']![0]).toMatchObject({ matcher: 'permission_prompt|elicitation_dialog' })
 
     plugin.cleanup()
     expect(existsSync(plugin.dir)).toBe(false)

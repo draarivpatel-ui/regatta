@@ -64,6 +64,36 @@ function confirmation(rows: string[]): boolean {
  */
 const GEMINI_QUESTION = /^Enter to (?:select|submit)(?: · [^·]+)* · Esc to cancel\s*$/
 
+/** Copilot's numbered selection dialogs end in these key hints. */
+const COPILOT_KEYS = /^↑\/↓ to navigate · enter to select · esc to cancel\s*$/
+
+/**
+ * Copilot draws numbered choices inside its frame, with one pointer. The trust question, permission menus and
+ * pickers share that shape; all of them wait for the person, whatever the exact choice words are.
+ */
+function copilotNumberedDialog(rows: string[]): boolean {
+  let i = rows.length - 1
+  while (i >= 0 && FRAME.test(rows[i]!)) i--
+  if (i < 0 || !COPILOT_KEYS.test(unframed(rows[i]!).trim())) return false
+  let next = 0
+  let count = 0
+  let pointers = 0
+  i--
+  while (i >= 0 && FRAME.test(rows[i]!)) i--
+  for (; i >= 0; i--) {
+    const choice = CHOICE.exec(unframed(rows[i]!))
+    if (!choice) break
+    const n = Number(choice[2])
+    if (count === 0) next = n
+    else if (n !== next - 1) return false
+    if (choice[1]) pointers++
+    count++
+    next = n
+    if (n === 1) break
+  }
+  return count > 1 && pointers === 1
+}
+
 function geminiQuestion(rows: string[]): boolean {
   let i = rows.length - 1
   while (i >= 0 && FRAME.test(rows[i]!)) i--
@@ -238,6 +268,9 @@ export function openDialog(agent: AgentKind, rows: string[]): Dialog | null {
       if (queued || qwenWaits(last) || confirmation(rows)) label = PERMISSION
       break
     }
+    case 'copilot':
+      if (copilotNumberedDialog(rows)) label = QUESTION
+      break
     case 'opencode': {
       // Only this one row: its input box has more of them, before its lower edge is drawn.
       // The caller gives a fixed number of rows, so the same question has the same rows with and without it.

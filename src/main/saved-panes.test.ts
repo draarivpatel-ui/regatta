@@ -58,14 +58,14 @@ afterEach(() => {
 
 /** The clock of these tests is set by hand, so a busy computer changes nothing. */
 const wait = async (ms: number): Promise<void> => void (await vi.advanceTimersByTimeAsync(ms))
-const agent = (kind: 'claude' | 'codex' | 'gemini' | 'shell'): DetectedAgent => ({ ...AGENTS[kind], installed: true, path: `/bin/${kind}`, version: null })
+const agent = (kind: 'claude' | 'codex' | 'copilot' | 'gemini' | 'shell'): DetectedAgent => ({ ...AGENTS[kind], installed: true, path: `/bin/${kind}`, version: null })
 
 /** The app from its start to its quit, as far as panes go. */
 function app(saving = true, codexHome = join(dir, 'codex')) {
   const list = new PaneList({ dir, codexHome: () => codexHome })
   const manager = new SessionManager({
     env: () => ({ SECRET_TOKEN: 'key-in-the-environment' }),
-    agents: () => [agent('claude'), agent('codex'), { ...agent('gemini'), kind: 'copilot' as never, name: 'GitHub Copilot', short: 'copilot', command: 'copilot', signals: 'hooks' }, agent('gemini'), agent('shell')],
+    agents: () => [agent('claude'), agent('codex'), agent('copilot'), agent('gemini'), agent('shell')],
     hooks: { claudeSettings: () => '{}', codexArgs: () => ['-c', 'notify=["x"]'], copilotPlugin: () => ({ dir: '/tmp/regatta-copilot-test-plugin', cleanup: () => {} }) } as never,
     workspaceRoot: () => dir,
     emit: () => undefined,
@@ -123,12 +123,12 @@ describe('the list of panes', () => {
 
 
   it('knows how Copilot resumes a chat by id', () => {
-    expect(resumeArgs('copilot' as never, CHAT)).toEqual([`--resume=${CHAT}`])
+    expect(resumeArgs('copilot', CHAT)).toEqual([`--resume=${CHAT}`])
   })
 
   it('learns a Copilot chat id from its hook and saves it', async () => {
     const first = app()
-    const id = await first.start('copilot' as never)
+    const id = await first.start('copilot')
     first.manager.onHook(id, 'UserPromptSubmit', { session_id: CHAT, prompt: 'x' })
     first.quit()
     expect(saved().map((p) => [p.agent, p.chat])).toEqual([['copilot', CHAT]])

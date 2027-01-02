@@ -115,6 +115,15 @@ const OPENCODE_WIDE =
   '   [⋯] esc interrupt               shift+tab agents  ctrl+p commands    ctrl+x ← focus prompt                                     ? see all'
 
 // The same project, fixtures/E.1/home/wide.json at 100 columns: ready, no turn running. The input box of
+// Copilot CLI 1.0.129, the signed-out first screen of the real program in an invented HOME. The input box
+// has the same shape after sign-in, while the text above it changes.
+const COPILOT_READY = `Please use /login to sign in to use Copilot
+/tmp/project Run on: This computer ctrl+e change environment
+${'─'.repeat(80)}
+❯
+${'─'.repeat(80)}
+← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab`
+
 // OpenCode proves nothing (input-box.ts), so the pane must not read as idle either.
 const OPENCODE_HOME = `                               █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█
                                █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀
@@ -133,6 +142,7 @@ describe('ready panes of agents with a rich input box', () => {
     ['gemini', GEMINI_READY],
     ['qwen', QWEN_READY],
     ['qwen', QWEN_YOLO],
+    ['copilot', COPILOT_READY],
     ['claude', CLAUDE_HINT]
   ] as Array<[AgentKind, string]>)('%s reads as idle, not starting or quiet (%#)', (agent, screen) => {
     expect(rest(agent, screen)).toBe('idle')
@@ -142,7 +152,8 @@ describe('ready panes of agents with a rich input box', () => {
 
   it.each([
     ['gemini', GEMINI_READY],
-    ['qwen', QWEN_READY]
+    ['qwen', QWEN_READY],
+    ['copilot', COPILOT_READY]
   ] as Array<[AgentKind, string]>)('%s does not fall quiet once output stops (%#)', (agent, screen) => {
     let at = 1_000_000
     const s = tracker(agent, () => at)

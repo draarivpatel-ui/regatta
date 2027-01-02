@@ -83,7 +83,7 @@ describe('extra arguments for a pane', () => {
     const copilotPlugin = vi.fn(() => ({ dir: '/tmp/regatta-copilot-test-plugin', cleanup }))
     const manager = new SessionManager({
       env: () => ({}),
-      agents: () => [agent('copilot' as never, 'hooks')],
+      agents: () => [agent('copilot', 'hooks')],
       hooks: { copilotPlugin } as never,
       workspaceRoot: () => '/tmp',
       emit: () => {},
@@ -94,7 +94,7 @@ describe('extra arguments for a pane', () => {
       extraArgs: () => ['--additional-mcp-config', '{}']
     })
     managers.push(manager)
-    await manager.create({ agent: 'copilot' as never, cols: 80, rows: 24 })
+    await manager.create({ agent: 'copilot', cols: 80, rows: 24 })
     expect(copilotPlugin).toHaveBeenCalledOnce()
     expect(spawned[0]!.args).toEqual(['--base', '--plugin-dir', '/tmp/regatta-copilot-test-plugin', '--additional-mcp-config', '{}'])
     expect(spawned[0]!.env).toMatchObject({ COPILOT_HOOK_ALLOW_LOCALHOST: '1' })

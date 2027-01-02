@@ -352,16 +352,14 @@ const AIDER_TYPING = 'Attempt to fix lint errors? (Y)es/(N)o [Yes]: n'
 
 // Copilot CLI's folder trust dialog as drawn in a real terminal: framed rows, three numbered choices,
 // and its key hints at the bottom. The text of the folder varies.
-const COPILOT_TRUST = `│ Confirm folder trust                                                         │
-│ /private/tmp/project                                                         │
-│ Copilot can read files in this folder and, with your permission, edit them   │
-│ or run code and shell commands. It will remember your permissions for the    │
-│ rest of this session.                                                        │
-│ Do you trust the files in this folder?                                       │
+const COPILOT_TRUST = `│ Do you trust the files in this folder?                                       │
+│                                                                              │
 │ ❯ 1. Yes                                                                     │
 │   2. Yes, and remember this folder for future sessions                       │
 │   3. No (Esc)                                                                │
-│ ↑/↓ to navigate · enter to select · esc to cancel                            │`
+│                                                                              │
+│ ↑/↓ to navigate · enter to select · esc to cancel                            │
+╰──────────────────────────────────────────────────────────────────────────────╯`
 
 const SIGNALS: Partial<Record<AgentKind, SignalSource>> = { codex: 'notify' }
 
@@ -540,7 +538,7 @@ describe('open dialogs', () => {
     ['opencode', 'the reason being typed beside the line', `${OPENCODE_REASON_TYPED}\n  ┃`],
     ['opencode', 'a form beside the line', beside(OPENCODE_FORM)],
     ['opencode', 'a form with one field beside the line', beside(OPENCODE_FORM_SINGLE)],
-    ['copilot' as never, 'the folder trust question', COPILOT_TRUST],
+    ['copilot', 'the folder trust question', COPILOT_TRUST],
     ['grok', 'an edit', GROK_EDIT],
     ['grok', 'an edit in a narrow pane', GROK_EDIT_NARROW],
     ['grok', 'a question', GROK_QUESTION],
