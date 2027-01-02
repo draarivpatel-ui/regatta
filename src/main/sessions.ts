@@ -221,6 +221,8 @@ interface Session {
   epoch: number
   /** The limit message the user acted on, so it must not come back while it stays on screen. */
   limitHandled: LimitInfo | null
+  /** The temporary hook plugin of a Copilot pane. */
+  copilotPlugin: { cleanup: () => void } | null
   preparation:
     | (PanePreparation & {
         abort: AbortController
@@ -441,6 +443,7 @@ export class SessionManager {
       late: null,
       epoch: 0,
       limitHandled: null,
+      copilotPlugin: null,
       preparation: preparation && { ...preparation, abort: new AbortController(), stopRequested: false, ended: Promise.resolve() }
     }
     if (session.preparation && !session.preparation.done) {
@@ -580,6 +583,11 @@ export class SessionManager {
     const args = [...agent.args, ...resume, ...(opts.args ?? [])]
     if (agent.kind === 'shell') args.push('-l')
     if (agent.signals === 'hooks' && agent.kind === 'claude') args.push('--settings', this.deps.hooks.claudeSettings(info.id, agent.version))
+    if (agent.signals === 'hooks' && agent.kind === 'copilot') {
+      const plugin = this.deps.hooks.copilotPlugin(info.id)
+      session.copilotPlugin = plugin
+      args.push('--plugin-dir', plugin.dir)
+    }
     if (agent.signals === 'notify' && agent.kind === 'codex') args.push(...this.deps.hooks.codexArgs(info.id))
     // Last: Claude's --mcp-config takes several values, so nothing positional may follow it.
     args.push(...(this.deps.extraArgs?.(agent.kind) ?? []))
@@ -591,9 +599,17 @@ export class SessionManager {
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',
       TERM_PROGRAM: 'Regatta',
-      REGATTA_SESSION_ID: info.id
+      REGATTA_SESSION_ID: info.id,
+      ...(agent.kind === 'copilot' ? { COPILOT_HOOK_ALLOW_LOCALHOST: '1' } : {})
     }
-    const pty = spawn(agent.path!, args, { name: 'xterm-256color', cols: opts.cols, rows: opts.rows, cwd: info.cwd, env })
+    let pty: IPty
+    try {
+      pty = spawn(agent.path!, args, { name: 'xterm-256color', cols: opts.cols, rows: opts.rows, cwd: info.cwd, env })
+    } catch (err) {
+      session.copilotPlugin?.cleanup()
+      session.copilotPlugin = null
+      throw err
+    }
     session.pty = pty
     info.pid = pty.pid
 
@@ -1135,6 +1151,8 @@ export class SessionManager {
     if (s.echoTimer) clearTimeout(s.echoTimer)
     if (s.screenTimer) clearTimeout(s.screenTimer)
     s.screen.dispose()
+    s.copilotPlugin?.cleanup()
+    s.copilotPlugin = null
     this.sessions.delete(id)
     this.deps.panes?.closed(id)
     this.deps.emit('session:removed', { id })
@@ -1233,10 +1251,13 @@ export class SessionManager {
     if (!panes || fields['agent_id']) return
     if (agent === 'codex' && event === 'notify' && isChatId(fields['thread-id'])) panes.notified(id, fields['thread-id'])
     const chat = fields['session_id']
-    if (agent !== 'claude' || !isChatId(chat)) return
+    if ((agent !== 'claude' && agent !== 'copilot') || !isChatId(chat)) return
     // An empty chat cannot be opened again, so a new one counts from its first prompt.
     if (event === 'UserPromptSubmit') panes.learned(id, chat)
-    else if (event === 'SessionStart') panes.learned(id, chat, !['resume', 'compact', 'fork'].includes(String(fields['source'])))
+    else if (event === 'SessionStart') {
+      if (agent === 'copilot') panes.learned(id, chat, fields['source'] !== 'resume')
+      else panes.learned(id, chat, !['resume', 'compact', 'fork'].includes(String(fields['source'])))
+    }
   }
 
   onHook(id: string, event: string, payload: unknown): Promise<void> | void {

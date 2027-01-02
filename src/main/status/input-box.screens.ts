@@ -55,6 +55,13 @@ export const OPENCODE = `  ┃
   ╹${bar('▀', 74)}
   ~/project:main`
 
+export const COPILOT = `Please use /login to sign in to use Copilot
+/tmp/project Run on: This computer ctrl+e change environment
+${bar('─')}
+❯
+${bar('─')}
+← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab`
+
 export const AIDER = `Aider v0.86.2
 Main model: gpt-5 with diff edit format
 Git repo: .git with 12 files
@@ -72,6 +79,7 @@ export const READY: Array<[AgentKind, string]> = [
   ['codex', CODEX],
   ['gemini', GEMINI],
   ['qwen', QWEN],
+  ['copilot', COPILOT],
   ['aider', AIDER],
   ['fake', TEST_AGENT]
 ]
