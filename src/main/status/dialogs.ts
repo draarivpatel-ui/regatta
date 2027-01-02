@@ -346,6 +346,9 @@ export function openDialog(agent: AgentKind, rows: string[]): Dialog | null {
       if (open) {
         rows = open.rows
         label = QUESTION
+      } else if (last.trim() === '↑/↓ to navigate · enter to select' && rows.at(-4)?.trim() === 'What account do you want to log into?') {
+        rows = rows.slice(-4)
+        label = QUESTION
       }
       break
     }

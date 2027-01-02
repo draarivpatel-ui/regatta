@@ -37,6 +37,14 @@ const COPILOT_WIDE_BELOW = /^╹▀{9}/u
 const COPILOT_TRUST = 'doyoutrustthefiles'
 const COPILOT_KEYS = '↑/↓tonavigate'
 
+/** The last row of Copilot CLI 1.0.129, below the composer. Tool calls add a byte count before the key. */
+export function copilotWorking(rows: string[]): boolean {
+  const footer = rows.at(-1)?.trim() ?? ''
+  if (!/^[◉◎●○]\s+Working\b.*\bctrl\+c interrupt\b/iu.test(footer)) return false
+  const edge = rows.at(-2)?.trim() ?? ''
+  return COPILOT_WIDE_BELOW.test(edge) || (RULE.test(edge) && rows.at(-3)?.trimStart().startsWith('❯') === true)
+}
+
 /** Rows with their spaces and frame sides out, so a wrap that splits inside a word still reads as one. */
 const compact = (rows: string[]): string => rows.join('\n').replace(/[\s│┃]/gu, '').toLowerCase()
 
@@ -66,7 +74,7 @@ export function inputBoxOpen(agent: AgentKind, rows: string[]): boolean {
   if (at === -1) return false
   if (agent === 'copilot') {
     const before = compact(filled.slice(0, at))
-    if (before.includes(COPILOT_TRUST) || before.includes(COPILOT_KEYS)) return false
+    if (before.includes(COPILOT_TRUST) || before.includes(COPILOT_KEYS) || copilotWorking(filled)) return false
   }
   if (box.frame) return box.frame(filled[at - 1] ?? '', filled[at]!, filled[at + 1] ?? '')
   if (box.above && !box.above.test(filled[at - 1] ?? '')) return false

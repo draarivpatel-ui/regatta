@@ -14,7 +14,7 @@ import { isCustomAgentKind } from '../../shared/agents'
 import type { AgentKind, SessionState, SessionStatus, SignalSource } from '../../shared/types'
 import { hasVisibleText } from './ansi'
 import { openDialog } from './dialogs'
-import { inputBoxOpen } from './input-box'
+import { copilotWorking, inputBoxOpen } from './input-box'
 import { looksLikeAgentPrompt, looksLikeShellPrompt, matchWaiting, matchWorking } from './patterns'
 
 export interface TrackerOptions {
@@ -187,13 +187,24 @@ export class StatusTracker {
 
     // A dialog can stay on screen for a moment after the answer. Once it is gone, the same words are a new question.
     const dialogRows = this.agent === 'qwen' || this.agent === 'grok' ? filled.slice(-13) : this.agent === 'copilot' ? filled.slice(-32) : recent
-    const dialog = openDialog(
-      this.agent,
-      dialogRows.map((r) => r.text)
-    )
+    const rows = dialogRows.map((r) => r.text)
+    const dialog = openDialog(this.agent, rows)
     this.liveDialog = dialog?.text ?? null
     if (!dialog) this.answeredDialog = null
     else if (dialog.text !== this.answeredDialog) return this.set('waiting', dialog.label, 'output')
+
+    // Copilot draws its own status under the input box. Neither an answer above it nor the moving
+    // welcome picture tells us anything about work, even when the answer quotes a keyboard hint.
+    if (this.agent === 'copilot') {
+      if (copilotWorking(rows)) {
+        this.lastOutputAt = this.now()
+        return this.set('working', 'busy (shows ctrl+c interrupt)', 'output')
+      }
+      this.boxOpen = inputBoxOpen('copilot', rows)
+      if (this.status.state === 'waiting' && this.status.source === 'output') return this.set('working', 'answered', 'output')
+      if (this.bare) return this.set('idle', 'at its prompt', 'output')
+      return null
+    }
 
     // The lowest question on screen is live if the cursor sits on it, or if nobody answered it
     // and the agent has not started working again below it.
@@ -228,8 +239,6 @@ export class StatusTracker {
       if (seconds !== null && seconds >= this.workedFor && sinceEnd < LATE_PAINT_MS && !this.queuedSubmit) return null
       if (seconds !== null) this.workedFor = seconds
       if (working) {
-        // Copilot's raw output is not activity (its welcome picture never stops moving), but a working screen is.
-        if (this.agent === 'copilot') this.lastOutputAt = t
         if (Number.isFinite(this.turnEndedAt)) this.queuedSubmit = false
         return this.set('working', working.label, 'output')
       }
@@ -241,8 +250,7 @@ export class StatusTracker {
     }
     // The rich input boxes of Gemini, Qwen and the others in input-box.ts are no bare prompt. They also stand there
     // while the agent works, and right after a prompt was sent, so alone they say nothing: see tick.
-    const boxRows = this.agent === 'copilot' ? filled.slice(-32).map((r) => r.text) : bottom.split('\n')
-    this.boxOpen = !authority && inputBoxOpen(this.agent, boxRows) && matchWorking(screen) === null
+    this.boxOpen = !authority && inputBoxOpen(this.agent, bottom.split('\n')) && matchWorking(screen) === null
     return null
   }
 
@@ -315,9 +323,6 @@ export class StatusTracker {
           case 'auth_success':
           case 'auth_storage_failure':
           case 'agent_completed':
-          case 'agent_idle':
-          case 'shell_completed':
-          case 'shell_detached_completed':
           case 'elicitation_complete':
           case 'elicitation_response':
           case 'quota_auto_resume_fired':

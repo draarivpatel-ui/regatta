@@ -959,7 +959,10 @@ export class SessionManager {
     s.pty.write(job.data)
     if (s.asked && job.answers) s.asked.sent = true
     if (job.submit && isNotSent(s.info.notice?.text)) this.notify(s.info.id, null)
-    if (job.submit) this.deps.panes?.submitted(s.info.id)
+    // Copilot can start a fresh session without sending SessionEnd. Forget the old id on delivery,
+    // not on a timer that can also catch a slow quit or the first prompt of the next chat.
+    if (s.info.agent === 'copilot' && job.submitted === '/clear') this.deps.panes?.cleared(s.info.id)
+    else if (job.submit) this.deps.panes?.submitted(s.info.id)
     if (job.fromUser && job.submit) this.onUserSubmit?.(s.info.id, job.submitted, job.edited)
     this.applyStatus(s, s.tracker.onInput(job.data, job.submit))
     job.control?.delivered?.()
@@ -1299,16 +1302,6 @@ export class SessionManager {
     if (s.hookCapable) {
       s.hookSeen = true
       this.answered(s)
-    }
-    if (s.info.agent === 'copilot' && event === 'SessionEnd') {
-      // /clear ends the old chat while the CLI keeps running. A quit ends it just before the process exits;
-      // give that process a moment to be gone before deciding that the pane now has an empty chat.
-      const timer = setTimeout(() => {
-        if (this.sessions.get(id) !== s || s.pty === null) return
-        const quitting = /copilot --resume=|ctrl\+c again to exit/i.test(readScreen(s).screen)
-        if (!quitting) this.deps.panes?.cleared(id)
-      }, 750)
-      timer.unref()
     }
     this.applyStatus(s, s.tracker.onHook(event, payload))
     if (!this.usesHooks(s) || !this.deps.steps || s.info.agent === 'shell') return

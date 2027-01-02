@@ -26,7 +26,8 @@ const COPILOT_PLUGIN_DIR_SINCE: [number, number, number] = [0, 0, 421]
 
 /** Why this `copilot` command cannot be used as GitHub Copilot CLI, or null when it can. */
 export function copilotVersionProblem(version: string | null): string | null {
-  const found = COPILOT_VERSION.exec(version ?? '')?.slice(1).map(Number)
+  if (version === null) return 'The copilot command did not answer. Check copilot --version in a terminal, then detect agents again.'
+  const found = COPILOT_VERSION.exec(version)?.slice(1).map(Number)
   if (!found) {
     return 'The copilot command on PATH is not GitHub Copilot CLI. Install GitHub Copilot CLI with npm install -g @github/copilot, or remove the other copilot command from PATH.'
   }

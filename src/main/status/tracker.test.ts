@@ -205,7 +205,7 @@ describe('StatusTracker: GitHub Copilot with hooks', () => {
     expect(s.get()).toMatchObject({ state: 'working', reason: 'busy (shows ctrl+c interrupt)' })
     c.advance(7000)
     s.onOutput('still going\r\n')
-    s.onScreen(`background answer\nstill going\n${wideInput.replace(/←.*/, '◎ Working ctrl+c interrupt')}`)
+    s.onScreen(`background answer\nstill going\n${wideInput.replace(/←.*/, '● Working · 139 B ctrl+c interrupt')}`)
     expect(s.get()).toMatchObject({ state: 'working', reason: 'busy (shows ctrl+c interrupt)' })
     c.advance(7000)
     expect(s.tick()).toBeNull()
@@ -240,6 +240,12 @@ describe('StatusTracker: GitHub Copilot with hooks', () => {
     expect(s.get().state).toBe('waiting')
     s.onInput('\x1b')
     s.onScreen(`${login}\n${input}`)
+    expect(s.get().state).not.toBe('waiting')
+  })
+
+  it('does not read a quoted question above a draft as a permission request', () => {
+    const s = new StatusTracker('copilot', 'hooks')
+    s.onScreen(`The program asks (y/n)\n${wideInput.replace('┃', '┃ draft')}`)
     expect(s.get().state).not.toBe('waiting')
   })
 

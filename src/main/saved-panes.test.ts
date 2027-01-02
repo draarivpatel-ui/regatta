@@ -134,14 +134,27 @@ describe('the list of panes', () => {
     expect(saved().map((p) => [p.agent, p.chat])).toEqual([['copilot', CHAT]])
   })
 
-  it('forgets the Copilot chat when SessionEnd proves one was cleared while the CLI runs on', async () => {
+  it('forgets a Copilot chat on /clear without needing a SessionEnd hook', async () => {
     const first = app()
     const id = await first.start('copilot')
     first.manager.onHook(id, 'UserPromptSubmit', { session_id: CHAT, prompt: 'x' })
-    first.manager.onHook(id, 'SessionEnd', { session_id: CHAT, reason: 'user_exit' })
-    await wait(800)
+    first.manager.write(id, '/clear')
+    expect(first.list.list()[0]!.pane.chat).toBe(CHAT)
+    first.manager.write(id, '\r')
     first.quit()
     expect(saved().map((p) => [p.agent, p.chat])).toEqual([['copilot', null]])
+  })
+
+  it('keeps the next Copilot chat through a slow quit', async () => {
+    const { start, manager, quit } = app()
+    const id = await start('copilot')
+    manager.onHook(id, 'UserPromptSubmit', { session_id: CHAT })
+    manager.write(id, '/clear\r')
+    manager.onHook(id, 'UserPromptSubmit', { session_id: OTHER })
+    manager.onHook(id, 'SessionEnd', { session_id: OTHER, reason: 'user_exit' })
+    await wait(1000)
+    quit()
+    expect(saved()[0]!.chat).toBe(OTHER)
   })
 
   it('keeps the place and the chat of a pane that is started again', async () => {
