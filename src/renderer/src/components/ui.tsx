@@ -66,6 +66,7 @@ interface PopoverProps {
   onOpenChange?: (open: boolean) => void
   /** Where Escape puts the keys when the opening button itself is not shown. */
   focusFallback?: () => HTMLElement | null
+  className?: string
 }
 
 /**
@@ -73,7 +74,7 @@ interface PopoverProps {
  * pane cannot cut it off, and stays next to its button in the page, so Tab goes from one to the
  * other. Kept inside the window. Closes on outside click or Escape.
  */
-export function Popover({ button, children, align = 'start', width = 260, testId, open: controlledOpen, onOpenChange, focusFallback }: PopoverProps): React.JSX.Element {
+export function Popover({ button, children, align = 'start', width = 260, testId, open: controlledOpen, onOpenChange, focusFallback, className }: PopoverProps): React.JSX.Element {
   const [innerOpen, setInnerOpen] = useState(false)
   const open = controlledOpen ?? innerOpen
   const setOpen = (next: boolean | ((now: boolean) => boolean)): void => {
@@ -139,7 +140,7 @@ export function Popover({ button, children, align = 'start', width = 260, testId
   }, [open, focusFallback])
 
   return (
-    <div ref={ref} className="relative min-w-0 no-drag">
+    <div ref={ref} className={cx('relative no-drag', className)}>
       {button({ open, toggle: () => setOpen((o) => !o) })}
       {open && (
         <div

@@ -55,6 +55,7 @@ export function AccountPicker({ session, nameVisibleClass = '@[22rem]:inline', i
     <Popover
       align="end"
       width={200}
+      className="min-w-0"
       button={({ toggle, open }: { toggle: () => void; open: boolean }) => inMenu ? (
         <MenuItem icon={<UserRound size={14} />} label="Switch sign-in" onClick={toggle} testId="pane-actions-account" />
       ) : (
