@@ -414,6 +414,7 @@ function stagedRepo(): { repo: string; marker: string } {
 
 // Git before 2.54 has file hooks only and returns a usage error for `git hook list`.
 const hasConfigHooks = spawnSync('git', ['hook', 'list', '-z', 'pre-commit'], { cwd: makeRepo(), timeout: 15000 }).status !== 129
+const hasGitLfs = spawnSync('git', ['lfs', 'version'], { timeout: 15000 }).status === 0
 
 describe('hooks: the panel refuses instead of running them', () => {
   const REFUSAL = /does not run hooks yet, so commit from a terminal/
@@ -1210,6 +1211,50 @@ describe('git never runs a hook file that appears while its own command runs', (
       setHooksSandbox(join(temp('regatta-sandbox-'), 'empty-hooks'))
     }
   })
+})
+
+describe.skipIf(!hasGitLfs)('git-lfs and the private hooks path', () => {
+  it('clean, stage, unstage and commit do not fill the folder or stop another project', async () => {
+    const repo = makeRepo()
+    sh(['lfs', 'install', '--local', '--skip-repo'], repo)
+    writeFileSync(join(repo, '.gitattributes'), 'asset.bin filter=lfs diff=lfs merge=lfs -text\n')
+    writeFileSync(join(repo, 'asset.bin'), 'large asset bytes\n')
+    const folder = join(temp('regatta-sandbox-'), 'empty-hooks')
+    setHooksSandbox(folder)
+    try {
+      await gitStage(repo, ['.gitattributes', 'asset.bin'])
+      expect(sh(['show', ':asset.bin'], repo)).toContain('version https://git-lfs.github.com/spec/v1')
+      await gitUnstage(repo, ['asset.bin'])
+      await gitStage(repo, ['asset.bin'])
+      const commit = await gitCommit(repo, 'track the asset', ['.gitattributes', 'asset.bin'])
+      expect(commit.subject).toBe('track the asset')
+      const other = makeRepo()
+      expect(await gitOverview(other)).not.toBeNull()
+      expect(readdirSync(folder).filter((name) => name !== '.DS_Store')).toEqual([])
+    } finally {
+      setHooksSandbox(join(temp('regatta-sandbox-'), 'empty-hooks'))
+    }
+  }, 60000)
+
+  it('uses the safe path when only the known git-lfs hooks are left by an older version', async () => {
+    const repo = makeRepo()
+    const folder = join(temp('regatta-sandbox-'), 'empty-hooks')
+    mkdirSync(folder, { recursive: true })
+    for (const name of ['post-checkout', 'post-commit', 'post-merge', 'pre-push']) {
+      writeFileSync(
+        join(folder, name),
+        `#!/bin/sh\ncommand -v git-lfs >/dev/null 2>&1 || { printf >&2 "git-lfs is missing\n"; exit 2; }\ngit lfs ${name} "$@"\n`
+      )
+    }
+    setHooksSandbox(folder)
+    try {
+      expect(await gitOverview(repo)).not.toBeNull()
+      writeFileSync(join(folder, 'pre-commit'), '#!/bin/sh\nexit 0\n')
+      await expect(gitOverview(repo)).rejects.toThrow(/not empty/)
+    } finally {
+      setHooksSandbox(join(temp('regatta-sandbox-'), 'empty-hooks'))
+    }
+  }, 30000)
 })
 
 describe('unstage does not run post-checkout', () => {

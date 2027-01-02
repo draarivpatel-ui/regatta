@@ -31,6 +31,7 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, posix, resolve, sep } from 'node:path'
 import { withoutRepoRouting } from './env'
+import { hooksSandboxPath } from './hooks-sandbox'
 import type {
   GitOverview,
   GitDiff,
@@ -82,13 +83,14 @@ export function gitEnv(english = false): NodeJS.ProcessEnv {
   return env
 }
 
-// A folder with nothing in it, given to git as core.hooksPath for every call except the hook check.
-// The panel refuses whenever a hook exists, so no hook that existed is ever skipped; this only keeps
-// git from running a hook file that appears while its own command is running (a slow filter or
-// a long status gives plenty of time for that).
+// A path no hook can be reached through, given to git as core.hooksPath for every call except the
+// hook check. The panel refuses whenever a hook exists, so no hook that existed is ever skipped;
+// this only keeps git from running a hook file that appears while its own command is running
+// (a slow filter or a long status gives plenty of time for that), and it gives git-lfs no folder
+// its filter can fill.
 let configuredHooksSandbox: string | null = null
 
-/** Sets the folder used as the panel's empty hooks folder (the app's data folder is the right place). */
+/** Sets the legacy hooks folder the panel checks before it uses the safe hooks path (the app's data folder is the right place). */
 export function setHooksSandbox(dir: string | null): void {
   configuredHooksSandbox = dir
 }
@@ -96,12 +98,7 @@ export function setHooksSandbox(dir: string | null): void {
 function hooksSandbox(): string {
   const dir =
     configuredHooksSandbox ?? join(process.env['REGATTA_USER_DATA'] || join(homedir(), '.regatta'), 'git-empty-hooks')
-  mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const info = lstatSync(dir)
-  if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("Regatta's empty git hooks folder is not a folder.")
-  // Finder writes a .DS_Store into a folder that was ever opened; that alone is not a reason to refuse.
-  if (readdirSync(dir).some((name) => name !== '.DS_Store')) throw new Error("Regatta's empty git hooks folder is not empty, so git was not run.")
-  return dir
+  return hooksSandboxPath(dir)
 }
 
 /**

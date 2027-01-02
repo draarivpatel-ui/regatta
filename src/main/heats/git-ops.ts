@@ -9,6 +9,7 @@ import { countTests, isTestFile } from '../../shared/heats'
 import type { CheckSpec, TestCounts } from '../../shared/heats'
 import { processesInside } from './procgroup'
 import { withoutRepoRouting } from '../env'
+import { hooksSandboxPath } from '../hooks-sandbox'
 
 /** Git commands here are small local ones; a minute is a hang, not a slow disk. */
 export const GIT_TIMEOUT_MS = 60_000
@@ -59,6 +60,7 @@ const SANDBOX_ENV_OVERRIDES = {
  * only makes git faster and never changes what it reports, but its daemon would be started by a
  * plain `git status` and then hold the worktree open for good (so it could never be removed), and
  * a configured hook path, auto-maintenance or signing program would run the user's script under an engine.
+ * Hooks themselves get a path they cannot be reached through, which also gives git-lfs no folder to fill.
  */
 const GIT_SETTINGS = [
   '-c',
@@ -111,7 +113,7 @@ function assertSafeConfigName(kind: 'filter' | 'hook', name: string): void {
 const startupHooksSandbox = mkdtempSync(join(tmpdir(), 'regatta-empty-hooks-'))
 let configuredHooksSandbox: string | null = null
 
-/** Sets the folder used as the engines' empty hooks folder (the app's data folder is the right place). */
+/** Sets the legacy hooks folder the engines check before they use the safe hooks path (the app's data folder is the right place). */
 export function setHooksSandbox(dir: string | null): void {
   configuredHooksSandbox = dir
 }
@@ -120,19 +122,11 @@ export const setGitOpsHooksSandbox = setHooksSandbox
 function hooksSandbox(): string {
   const dir = configuredHooksSandbox ?? startupHooksSandbox
   try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-  } catch {
-    throw new HooksSandboxError("Regatta's empty git hooks folder is not a folder.")
+    return hooksSandboxPath(dir)
+  } catch (err) {
+    if (err instanceof Error) throw new HooksSandboxError(err.message)
+    throw err
   }
-  const info = lstatSync(dir)
-  if (!info.isDirectory() || info.isSymbolicLink()) {
-    throw new HooksSandboxError("Regatta's empty git hooks folder is not a folder.")
-  }
-  // Finder writes a .DS_Store into a folder that was ever opened; that alone is not a reason to refuse.
-  if (readdirSync(dir).some((name) => name !== '.DS_Store')) {
-    throw new HooksSandboxError("Regatta's empty git hooks folder is not empty, so git was not run.")
-  }
-  return dir
 }
 
 function queryConfigRegexp(pattern: string, cwd: string, env: NodeJS.ProcessEnv, sandbox: string, timeoutMs = GIT_TIMEOUT_MS): Promise<string> {
@@ -1215,7 +1209,7 @@ export function parseShortstat(text: string): DiffStat {
 
 /**
  * How much a lane worktree differs from `from`, untracked files included. Runs against a scratch
- * copy of the index with the empty hooks folder so `diffFrom` never modifies `.git/index` or runs
+ * copy of the index with the safe hooks path so `diffFrom` never modifies `.git/index` or runs
  * a `post-index-change` hook.
  */
 export async function diffFrom(cwd: string, from: string, exclude: string[] = []): Promise<DiffStat> {
