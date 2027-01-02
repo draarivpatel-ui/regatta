@@ -587,9 +587,12 @@ else if (!isFirst) {
   handle('git:status', () => gitStatus(root()))
   // The Git panel opens the project folder or a folder a pane runs in (its worktree), nothing else.
   const gitCwd = (cwd: string | null): string => {
-    if (!cwd) return root()
+    // The shown project path stays known when its folder is gone; git then says that plainly instead of
+    // the longer refusal that keeps work from starting in a moved project.
+    const project = settings.workspace(defaultRoot).root
+    if (!cwd) return project
     const target = resolve(cwd)
-    if (s.list().some((x) => resolve(x.cwd) === target) || target === resolve(root())) return target
+    if (s.list().some((x) => resolve(x.cwd) === target) || target === resolve(project)) return target
     throw new Error('The Git panel only opens the project folder or a folder a pane runs in')
   }
   // The Git panel and git-ops run git with this empty folder as its hooks folder, so a hook added
