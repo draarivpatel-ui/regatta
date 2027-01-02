@@ -154,8 +154,9 @@ does not. If the folder ignores the whole inner repository, it counts when it wa
 in an ignored folder, in `node_modules` or in a build folder is not looked for, and neither is an ignored one that was made
 during the step. A roll back leaves all of it as it is, and the panel says so on the step, in the question before the roll
 back and on the result. When another agent worked in such a repository at the same time but its own files stayed inside it,
-the roll back can still happen. The question and the result name the inner folder and ask the person to look at the list of
-steps, because a build there may have written outside it and only the list shows the steps that could own those files.
+the roll back can still happen. A build there may have written outside it. The question names the inner folder and asks
+the person to check the file list before rolling back. When files went back, the result says Redo brings them back.
+This warning is not shown on a refusal or on Redo.
 
 **A few ignored files people write by hand.** Most ignored files that change during a turn are logs, caches and build
 output, so Regatta looks only at a short list of names. The base name has to begin with `.env`, except exactly

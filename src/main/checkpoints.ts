@@ -4095,15 +4095,17 @@ export class Checkpoints {
     return [...new Set(names)].sort()
   }
 
-  /** One plain sentence about work whose owner the file list alone cannot prove. */
-  private innerWorkSentence(step: StoredStep): string | undefined {
+  /** A build inside another repository can leave output outside it. The file list cannot prove who wrote it. */
+  private innerWorkNotice(step: StoredStep, preview: boolean): string | undefined {
     const names = step.innerRepositories ?? []
     if (names.length === 0) return undefined
     const shown = names.length > 3 ? [...names.slice(0, 3), `${names.length - 3} more`] : [...names]
     const withSlash = shown.map((name) => (name.endsWith('/') || name.endsWith(' more') ? name : `${name}/`))
     const last = withSlash.pop()!
     const all = withSlash.length === 0 ? last : `${withSlash.join(', ')} and ${last}`
-    return `Another agent worked in ${all} at the same time, so look at the list of steps before rolling back files outside ${all}.`
+    return preview
+      ? `Another agent worked in ${all} at the same time. Some files below may be its work, such as build output. Check the file list before you roll back.`
+      : `Some of these files may have been the work of the agent in ${all}, and Redo brings them back.`
   }
 
   /** One sentence about later turns that nobody can compare with, since what they changed was not recorded. */
@@ -4406,15 +4408,13 @@ export class Checkpoints {
 
   private async restore(step: StoredStep, dir: 'rollback' | 'redo', { deleteAll, retry, look, agreed }: RestoreHow): Promise<RollbackResult> {
     const verb = dir === 'rollback' ? 'rewound' : 'restored'
-    const innerWork = this.innerWorkSentence(step)
     const refuse = (reason: string): RollbackResult => ({
       stepId: step.id,
       files: step.files.map((f) => ({ path: f.path, added: f.added, removed: f.removed, action: 'kept' as const, note: reason })),
       verified: false,
       summary: reason,
       refused: reason,
-      direction: dir,
-      ...(innerWork ? { innerWork } : {})
+      direction: dir
     })
     const rewound = new Set(step.rewoundPaths ?? [])
     const restored = new Set(step.partialDirection === 'redo' ? step.restoredPaths : undefined)
@@ -4888,6 +4888,7 @@ export class Checkpoints {
       const changes = new Map(eligible.map((i) => [i.file.path, i]))
       const unrecorded = changes.size > 0 ? this.unrecordedLater(step, dir) : undefined
       if (look) {
+        const innerWork = changes.size > 0 ? this.innerWorkNotice(step, true) : undefined
         const files = step.files.map((f): RollbackFile => {
           const item = changes.get(f.path)
           if (item) return { ...f, action: verb, note: item.to.kind === 'absent' && item.cur.kind !== 'absent' ? 'will be deleted' : 'goes back' }
@@ -5114,7 +5115,10 @@ export class Checkpoints {
       if (!saved) summary += ' (the history could not be saved; Regatta tries again after the next step)'
       const result: RollbackResult = { stepId: step.id, files: results, verified: !partialNow && waits.length === 0 && saved, summary, direction: dir }
       if (unrecorded && applied.length > 0) result.unrecorded = unrecorded
-      if (innerWork) result.innerWork = innerWork
+      if (dir === 'rollback' && applied.length > 0) {
+        const innerWork = this.innerWorkNotice(step, false)
+        if (innerWork) result.innerWork = innerWork
+      }
       if (onlyHeld && saved) result.heldBack = stays
       return result
     } finally {
