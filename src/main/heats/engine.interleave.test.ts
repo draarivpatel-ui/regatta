@@ -18,7 +18,12 @@ const hooks = vi.hoisted(() => ({
   beforeWrite: null as null | (() => void),
   /** Runs right after the branch and commit were recorded for a merge, before it waits for the repository lock. */
   afterCapture: null as null | (() => void),
-  afterBranchCheck: null as null | ((branch: string) => void)
+  afterBranchCheck: null as null | ((branch: string) => void),
+  /** Counts target captures started and finished after a test arms them. */
+  captureStarted: 0,
+  captureFinished: 0,
+  /** Holds up one repository identity lookup, as a slow disk can. */
+  beforeCommonDir: null as null | (() => void | Promise<void>)
 }))
 
 vi.mock('./git-ops', async (importOriginal) => {
@@ -36,9 +41,19 @@ vi.mock('./git-ops', async (importOriginal) => {
       return result
     },
     captureTarget: async (...args: Parameters<typeof actual.captureTarget>) => {
+      hooks.captureStarted += 1
       const captured = await actual.captureTarget(...args)
+      hooks.captureFinished += 1
       hooks.afterCapture?.()
       return captured
+    },
+    gitCommonDir: async (...args: Parameters<typeof actual.gitCommonDir>) => {
+      const before = hooks.beforeCommonDir
+      if (before) {
+        hooks.beforeCommonDir = null
+        await before()
+      }
+      return actual.gitCommonDir(...args)
     },
     mergeIntoCurrentBranch: async (...args: Parameters<typeof actual.mergeIntoCurrentBranch>) => {
       const [root, sha, message, captured, opts] = args
@@ -59,6 +74,10 @@ function sh(args: string[], cwd: string): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 15000 })
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 const dirs: string[] = []
 function temp(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix))
@@ -71,6 +90,9 @@ beforeEach(() => {
   hooks.beforeWrite = null
   hooks.afterCapture = null
   hooks.afterBranchCheck = null
+  hooks.captureStarted = 0
+  hooks.captureFinished = 0
+  hooks.beforeCommonDir = null
 })
 afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
@@ -206,6 +228,28 @@ describe('things the user does in the middle of a merge', () => {
     expect(existsSync(join(repo, 'DONE.txt'))).toBe(false)
     expect(engine.list().find((h) => h.id === id)?.status).toBe('decided')
     // Back on main, the same merge goes through.
+    sh(['checkout', '-q', 'main'], repo)
+    expect((await engine.merge(id, laneId)).merged).toBe(true)
+  }, 90000)
+
+  it('a branch switched while the repository identity is slow receives nothing, and a new click works', async () => {
+    const { engine, repo, id, laneId } = await decidedHeat()
+    let releaseKey!: () => void
+    hooks.beforeCommonDir = () => new Promise<void>((resolve) => {
+      releaseKey = resolve
+    })
+    hooks.captureStarted = 0
+    hooks.captureFinished = 0
+    const merging = engine.merge(id, laneId)
+    const begun = Date.now()
+    while (hooks.captureFinished === 0 && Date.now() - begun < 1000) await sleep(10)
+    const capturedBeforeSwitch = hooks.captureFinished > 0
+    sh(['checkout', '-q', '-b', 'feature'], repo)
+    releaseKey()
+    await expect(merging).rejects.toThrow(/feature now, not main/)
+    expect(capturedBeforeSwitch).toBe(true)
+    expect(existsSync(join(repo, 'DONE.txt'))).toBe(false)
+    expect(engine.list().find((h) => h.id === id)?.status).toBe('decided')
     sh(['checkout', '-q', 'main'], repo)
     expect((await engine.merge(id, laneId)).merged).toBe(true)
   }, 90000)
