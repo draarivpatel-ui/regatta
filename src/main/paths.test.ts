@@ -2,9 +2,10 @@
 // by mkdtemp; one symlinked folder proves the comparison is canonical, not string equality.
 
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { canonical, folderIdentity, related } from './paths'
 
 const cleanupDirs: string[] = []
@@ -66,6 +67,31 @@ describe('related', () => {
 })
 
 describe('folderIdentity', () => {
+  it('answers null after a second without starting more work on a stalled drive, then retries once it answers', async () => {
+    const root = temp('rg-paths-slow-')
+    let release!: (path: string) => void
+    const stalled = new Promise<string>((resolve) => { release = resolve })
+    const realpath = vi.spyOn(fs, 'realpath').mockImplementationOnce(() => stalled)
+    vi.useFakeTimers()
+    try {
+      const answer = vi.fn()
+      void folderIdentity(root).then(answer)
+      await vi.advanceTimersByTimeAsync(999)
+      expect(answer).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(answer).toHaveBeenCalledWith(null)
+      await expect(folderIdentity(root)).resolves.toBeNull()
+      expect(realpath).toHaveBeenCalledTimes(1)
+      release(root)
+      await vi.waitFor(async () => expect(await folderIdentity(root)).not.toBeNull())
+      expect(realpath).toHaveBeenCalledTimes(2)
+    } finally {
+      release(root)
+      realpath.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
   it('gives a symlinked folder the identity of the real folder it points at', async () => {
     const root = temp('rg-paths-id-')
     const real = join(root, 'real')
@@ -84,4 +110,3 @@ describe('folderIdentity', () => {
     await expect(folderIdentity(join(root, 'gone'))).resolves.toBeNull()
   })
 })
-
