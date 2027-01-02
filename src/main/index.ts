@@ -589,10 +589,6 @@ else if (!isFirst) {
   }
   const folderExists = isTest ? createFolderExistsChecker(statForTest) : createFolderExistsChecker()
   setGitFolderChecker(folderExists)
-  handle('folder:exists', (path) => {
-    if (typeof path !== 'string' || path.length === 0 || path.length > 4096) return false
-    return folderExists.check(path)
-  })
   handle('folder:state', (path) => {
     if (typeof path !== 'string' || path.length === 0 || path.length > 4096) return 'unknown'
     return folderExists.checkState(path)

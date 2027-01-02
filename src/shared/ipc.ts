@@ -105,8 +105,6 @@ export interface InvokeChannels {
   'folder:pick': () => string | null
   /** Device and canonical path of each folder, keyed by the path it was given; null when missing. */
   'folders:identities': (paths: string[]) => Record<string, FolderIdentity | null>
-  /** True when the path is a folder or the answer is unknown. Calls for one path share one stat, at most two run at once. */
-  'folder:exists': (path: string) => boolean
   /** The detailed folder answer. A wait over 3 seconds is 'unknown' for that caller without freeing the running stat. */
   'folder:state': (path: string) => 'folder' | 'missing' | 'not-folder' | 'unknown'
   'files:list': (dir: string) => FileEntry[]
@@ -404,7 +402,6 @@ export const INVOKE_CHANNELS = [
   'workspace:set',
   'folder:pick',
   'folders:identities',
-  'folder:exists',
   'folder:state',
   'files:list',
   'files:read',
