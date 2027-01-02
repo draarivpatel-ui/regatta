@@ -350,8 +350,8 @@ const AIDER_NEWS = "Would you like to see what's new in this version? (Y)es/(N)o
 const AIDER_TYPING = 'Attempt to fix lint errors? (Y)es/(N)o [Yes]: n'
 
 
-// Copilot CLI's folder trust dialog as drawn in a real terminal: framed rows, three numbered choices,
-// and its key hints at the bottom. The text of the folder varies.
+// Copilot CLI's folder trust dialog: framed rows, three numbered choices and its key hints at the bottom.
+// The wide rows are cut down to the shape the real capture showed; the narrow rows are wrapped by the tests.
 const COPILOT_TRUST = `│ Do you trust the files in this folder?                                       │
 │                                                                              │
 │ ❯ 1. Yes                                                                     │
@@ -367,6 +367,49 @@ const COPILOT_CHROME = `Please use /login to sign in to use Copilot
 ❯
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 ← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab`
+
+// The permission menu of the real Copilot 1.0.129 capture, with Copilot's approval note on the frame row.
+const COPILOT_PERMISSION_CAPTURED = `╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Probe permission prompt│
+│ ──────────────────────────────────────────────────────────────────────────────────────────────── │
+│ ╭──────────────────────────────────────────────────────────────────────────────────────────────╮ │
+│ │ touch probe-permission.txt│ │
+│ ╰──────────────────────────────────────────────────────────────────────────────────────────────╯ │
+││
+│ Do you want to run this command?│
+││
+│ ❯ 1. Yes│
+│   2. Yes, and don't ask again for \`touch\` in this directory (/tmp/project)│
+│   3. No, and tell Copilot what to do differently (Esc to stop)                                   │
+││
+│ ↑/↓ to navigate · enter to select · esc to cancel                                                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯! Probe permission prompt · awaiting approval`
+
+const hardWrap = (text: string, width: number): string[] => {
+  const rows: string[] = []
+  for (let at = 0; at < text.length; at += width) rows.push(text.slice(at, at + width))
+  return rows
+}
+
+const copilotTrustAt = (width: number): string => {
+  const inner = width - 4
+  const rows = [
+    'Do you trust the files in this folder?',
+    '❯ 1. Yes',
+    '2. Yes, and remember this folder for future sessions',
+    '3. No (Esc)',
+    '↑/↓ to navigate · enter to select · esc to cancel'
+  ].flatMap((row) => hardWrap(row, inner))
+  return `${rows.map((row) => `│ ${row.padEnd(inner)} │`).join('\n')}\n╰${'─'.repeat(width - 2)}╯`
+}
+
+const copilotChromeAt = (width: number): string => [
+  'Please use /login to sign in to use Copilot',
+  '─'.repeat(width),
+  '❯',
+  '─'.repeat(width),
+  '← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab'
+].join('\n')
 
 const SIGNALS: Partial<Record<AgentKind, SignalSource>> = { codex: 'notify' }
 
@@ -574,6 +617,30 @@ describe('open dialogs', () => {
 
   it('copilot does not read an answered trust question above the live input rows', () => {
     expect(read('copilot', `${COPILOT_TRUST}\nAll done.\n${COPILOT_CHROME}`)).not.toBe('waiting')
+  })
+
+  it.each([40, 60, 80, 120])('copilot reads the trust question in a %i column pane', (width) => {
+    expect(read('copilot', `${copilotTrustAt(width)}\n${copilotChromeAt(width)}`)).toBe('waiting')
+  })
+
+  it('copilot reads the captured permission menu with its approval status on or under the frame', () => {
+    expect(read('copilot', COPILOT_PERMISSION_CAPTURED)).toBe('waiting')
+    expect(read('copilot', `${COPILOT_PERMISSION_CAPTURED}\n! Probe permission prompt · awaiting approval`)).toBe('waiting')
+  })
+
+  it('copilot does not read the captured permission menu after it was cancelled', () => {
+    const closed = `${COPILOT_PERMISSION_CAPTURED}\n ● Operation cancelled by user\n${COPILOT_CHROME}`
+    expect(read('copilot', closed)).not.toBe('waiting')
+  })
+
+  it('copilot dialog identity leaves the changing input and status rows out', () => {
+    const s = tracker('copilot')
+    s.onInput('do the task\r')
+    s.onScreen(`${COPILOT_TRUST}\n${COPILOT_CHROME}`)
+    expect(s.get().state).toBe('waiting')
+    expect(s.dialog()).toContain('1. Yes')
+    expect(s.dialog()).not.toContain('open sidebar')
+    expect(s.dialog()).not.toContain('Please use /login')
   })
 })
 

@@ -18,6 +18,7 @@ export const SECONDS = {
   chat: 6,
   checkpoints: 21,
   'checkpoints-scope': 12,
+  copilot: 10,
   core: 14,
   device: 24,
   dictation: 12,

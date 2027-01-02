@@ -107,14 +107,13 @@ describe('HookServer', () => {
       hooks: Record<string, { type: string; url: string; timeoutSec: number }[]>
     }
     expect(config.version).toBe(1)
-    expect(Object.keys(config.hooks).sort()).toEqual(['SessionEnd', 'SessionStart', 'Stop', 'UserPromptSubmit', 'notification'])
+    expect(Object.keys(config.hooks).sort()).toEqual(['SessionEnd', 'SessionStart', 'UserPromptSubmit'])
     for (const [event, entries] of Object.entries(config.hooks)) {
       expect(entries).toHaveLength(1)
       expect(entries[0]).toMatchObject({ type: 'http', timeoutSec: 1 })
-      expect(entries[0]!.url).toBe(server.url('abc123', event === 'notification' ? 'Notification' : event))
+      expect(entries[0]!.url).toBe(server.url('abc123', event))
     }
-    expect(JSON.stringify(config)).not.toMatch(/preToolUse|postToolUse|permissionRequest/)
-    expect(config.hooks['notification']![0]).toMatchObject({ matcher: 'permission_prompt|elicitation_dialog' })
+    expect(JSON.stringify(config)).not.toMatch(/preToolUse|postToolUse|permissionRequest|notification/)
 
     plugin.cleanup()
     expect(existsSync(plugin.dir)).toBe(false)

@@ -233,7 +233,8 @@ export class StatusTracker {
     }
     // The rich input boxes of Gemini, Qwen and the others in input-box.ts are no bare prompt. They also stand there
     // while the agent works, and right after a prompt was sent, so alone they say nothing: see tick.
-    this.boxOpen = !authority && inputBoxOpen(this.agent, bottom.split('\n')) && matchWorking(screen) === null
+    const boxRows = this.agent === 'copilot' ? filled.slice(-32).map((r) => r.text) : bottom.split('\n')
+    this.boxOpen = !authority && inputBoxOpen(this.agent, boxRows) && matchWorking(screen) === null
     return null
   }
 
@@ -266,6 +267,11 @@ export class StatusTracker {
    */
   onHook(event: string, payload: unknown): SessionStatus | null {
     if (this.isFinal()) return null
+    // Copilot's hooks only carry facts the screen cannot show: the chat id (used by SessionManager)
+    // and the end of a session. Its working, waiting and ready states come from the screen alone.
+    if (this.agent === 'copilot') {
+      return event === 'SessionEnd' ? this.set('idle', 'session ended', 'hook') : null
+    }
     this.lastHookAt = this.now()
     const p = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {}
     const message = String(p['message'] ?? '')

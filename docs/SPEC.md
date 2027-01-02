@@ -64,7 +64,8 @@ accounts and subscriptions.
   chat is known from the first finished turn until the first key that may lead to another one, such
   as a slash that can begin a command, Arrow Up in an empty input, or a click that Codex gets. From
   then on, until its agent is started again, the pane offers "Choose the chat in Codex", which opens
-  Codex's own list of the chats of that folder. A chat that is already open stays in that pane. If
+  Codex's own list of the chats of that folder. For GitHub Copilot, `/clear` makes the saved chat unknown
+  until the replacement session names one, while quitting keeps the ended chat for Continue. A chat that is already open stays in that pane. If
   two panes saved one chat, a later copy offers a new chat while an earlier copy that can start is
   waiting; when the earlier copy cannot start, the later one can continue instead. A live pane also
   keeps every chat it used from being continued in another pane, even when the chat to save becomes unsure. A chat in a linked
