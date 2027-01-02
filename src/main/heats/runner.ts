@@ -273,6 +273,7 @@ export function headlessArgs(agent: AgentKind, prompt: string, cwd: string, allo
       const agentNames: Partial<Record<AgentKind, string>> = {
         claude: 'Claude Code',
         codex: 'Codex',
+        copilot: 'GitHub Copilot',
         gemini: 'Gemini CLI',
         grok: 'Grok',
         cursor: 'Cursor Agent',

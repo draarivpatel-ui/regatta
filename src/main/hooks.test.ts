@@ -1,6 +1,8 @@
 // The hook server answers UserPromptSubmit and Stop only after the listener's promise settles.
 
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { connect } from 'node:net'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { HookServer } from './hooks'
 
@@ -88,5 +90,33 @@ describe('HookServer', () => {
     const hooks = JSON.parse(new HookServer(() => {}).claudeSettings('abc', version)).hooks as Record<string, unknown>
     expect(Object.keys(hooks).filter((event) => ['StopFailure', 'Interrupt'].includes(event))).toEqual(ends)
     expect(hooks).toHaveProperty('Stop')
+  })
+
+  it('writes a temporary Copilot plugin with only low frequency session hooks, then cleans it up', async () => {
+    const server = new HookServer(() => {})
+    servers.push(server)
+    await server.start()
+    const plugin = server.copilotPlugin('abc123')
+    expect(plugin.dir).not.toContain('.copilot')
+    expect(statSync(plugin.dir).mode & 0o777).toBe(0o700)
+
+    const manifest = JSON.parse(readFileSync(join(plugin.dir, 'plugin.json'), 'utf8')) as { name?: string; hooks?: string }
+    expect(manifest).toMatchObject({ name: 'regatta-status', hooks: 'hooks.json' })
+    const config = JSON.parse(readFileSync(join(plugin.dir, 'hooks.json'), 'utf8')) as {
+      version: number
+      hooks: Record<string, { type: string; url: string; timeoutSec: number }[]>
+    }
+    expect(config.version).toBe(1)
+    expect(Object.keys(config.hooks).sort()).toEqual(['SessionEnd', 'SessionStart', 'Stop', 'UserPromptSubmit', 'notification'])
+    for (const [event, entries] of Object.entries(config.hooks)) {
+      expect(entries).toHaveLength(1)
+      expect(entries[0]).toMatchObject({ type: 'http', timeoutSec: 1 })
+      expect(entries[0]!.url).toBe(server.url('abc123', event === 'notification' ? 'Notification' : event))
+    }
+    expect(JSON.stringify(config)).not.toMatch(/preToolUse|postToolUse|permissionRequest/)
+    expect(config.hooks['notification']![0]).toMatchObject({ matcher: 'permission_prompt|elicitation_dialog' })
+
+    plugin.cleanup()
+    expect(existsSync(plugin.dir)).toBe(false)
   })
 })

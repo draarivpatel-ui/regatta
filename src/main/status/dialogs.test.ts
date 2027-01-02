@@ -349,6 +349,25 @@ const AIDER_OUTPUT = 'Add 1.2k tokens of command output to the chat? (Y)es/(N)o 
 const AIDER_NEWS = "Would you like to see what's new in this version? (Y)es/(N)o [Yes]: "
 const AIDER_TYPING = 'Attempt to fix lint errors? (Y)es/(N)o [Yes]: n'
 
+
+// Copilot CLI's folder trust dialog as drawn in a real terminal: framed rows, three numbered choices,
+// and its key hints at the bottom. The text of the folder varies.
+const COPILOT_TRUST = `│ Do you trust the files in this folder?                                       │
+│                                                                              │
+│ ❯ 1. Yes                                                                     │
+│   2. Yes, and remember this folder for future sessions                       │
+│   3. No (Esc)                                                                │
+│                                                                              │
+│ ↑/↓ to navigate · enter to select · esc to cancel                            │
+╰──────────────────────────────────────────────────────────────────────────────╯`
+
+const COPILOT_CHROME = `Please use /login to sign in to use Copilot
+/tmp/projectRun on: This computer ctrl+e change environment
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab`
+
 const SIGNALS: Partial<Record<AgentKind, SignalSource>> = { codex: 'notify' }
 
 function tracker(agent: AgentKind): StatusTracker {
@@ -526,6 +545,7 @@ describe('open dialogs', () => {
     ['opencode', 'the reason being typed beside the line', `${OPENCODE_REASON_TYPED}\n  ┃`],
     ['opencode', 'a form beside the line', beside(OPENCODE_FORM)],
     ['opencode', 'a form with one field beside the line', beside(OPENCODE_FORM_SINGLE)],
+    ['copilot', 'the folder trust question', COPILOT_TRUST],
     ['grok', 'an edit', GROK_EDIT],
     ['grok', 'an edit in a narrow pane', GROK_EDIT_NARROW],
     ['grok', 'a question', GROK_QUESTION],
@@ -546,6 +566,14 @@ describe('open dialogs', () => {
     // patterns.ts has always read these words as a question, wherever they stand.
     if (/press enter to confirm|allow edits/i.test(screen)) return
     for (const end of ['\n> ', '\nAll done.\n> ']) expect(read(agent, screen + end)).not.toBe('waiting')
+  })
+
+  it('copilot reads the trust question above the live input rows', () => {
+    expect(read('copilot', `${COPILOT_TRUST}\n${COPILOT_CHROME}`)).toBe('waiting')
+  })
+
+  it('copilot does not read an answered trust question above the live input rows', () => {
+    expect(read('copilot', `${COPILOT_TRUST}\nAll done.\n${COPILOT_CHROME}`)).not.toBe('waiting')
   })
 })
 
