@@ -576,7 +576,7 @@ else if (!isFirst) {
   const statForTest: FolderStat = (path) => {
     if (path.includes('regatta-stat-never-answers')) return new Promise<never>(() => {})
     if (path.includes('regatta-stat-slow-missing')) {
-      return new Promise<{ isDirectory: () => boolean }>((resolve, reject) => setTimeout(() => stat(path).then(resolve, reject), 1500))
+      return new Promise<{ isDirectory: () => boolean }>((resolve, reject) => setTimeout(() => stat(path).then(resolve, reject), 2900))
     }
     return stat(path)
   }
