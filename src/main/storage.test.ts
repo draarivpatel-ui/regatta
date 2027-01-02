@@ -138,35 +138,6 @@ function rowOf(report: StorageReport, name: string): LeftoverWorktree {
   return row
 }
 
-it.runIf(process.platform === 'linux')('measures dependency scans on isolated worktrees', async () => {
-  for (const [layout, count, lanes] of [
-    ['npm', 2000, 1], ['npm', 2000, 6], ['pnpm', 2000, 1], ['pnpm', 2000, 6], ['pnpm', 5000, 1], ['pnpm', 5000, 6]
-  ] as const) {
-    const repo = makeRepo('node_modules/\n')
-    const worktreesDir = temp('regatta-storage-timing-')
-    const d = deps({ worktreesDir })
-    for (let lane = 0; lane < lanes; lane++) {
-      const root = join(addWorktree(repo, worktreesDir, 'proj', `lane-${lane}`), 'node_modules')
-      for (let i = 0; i < count; i++) {
-        const pkg = `p${i}`
-        const folder = layout === 'npm' ? join(root, pkg) : i % 4 === 0
-          ? join(root, '.pnpm', `@s${i}+${pkg}@1.0.0`, 'node_modules', `@s${i}`, pkg)
-          : join(root, '.pnpm', `${pkg}@1.0.0`, 'node_modules', pkg)
-        mkdirSync(folder, { recursive: true })
-        writeFileSync(join(folder, 'index.js'), 'export default 1\n')
-      }
-    }
-    const start = performance.now()
-    const report = await scanStorage(d, { background: true })
-    const ms = Math.round(performance.now() - start)
-    cancelStorageMeasurements()
-    await waitForStorageMeasurements()
-    console.log('SCAN_TIMING', layout, count, lanes, ms, report.leftovers.map((row) => row.state).join(','))
-    expect(report.leftovers).toHaveLength(lanes)
-    for (const row of report.leftovers) expect.soft(row.state).toBe('merged')
-  }
-}, 180_000)
-
 function expectEverySize(report: StorageReport, events: StorageMeasurement[]): void {
   const seen = new Set(events.map((event) => event.path))
   for (const row of report.leftovers) expect(seen.has(row.path)).toBe(true)

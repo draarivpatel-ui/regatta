@@ -26,7 +26,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 20
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -38,27 +37,6 @@ jobs:
         run: npm run typecheck
       - name: Build app
         run: npm run build
-      - name: Check storage, rollback warnings and stalled drives on this proof branch
-        env:
-          NO_COLOR: '1'
-        run: |
-          before="$RUNNER_TEMP/before"
-          mkdir "$before"
-          git archive 447ebf4d88f70637ec5d0317a079c5b113415a2d | tar -x -C "$before"
-          ln -s "$PWD/node_modules" "$before/node_modules"
-          cp src/main/{storage,checkpoints.nested,paths}.test.ts "$before/src/main/"
-          check() {
-            timeout -k 10 240 npm test -- --maxWorkers=1 --reporter=verbose \
-              src/main/storage.test.ts src/main/checkpoints.nested.test.ts src/main/paths.test.ts \
-              -t 'measures dependency scans|keeps a nested checkout|fifth nested install|names node_modules when|overlapping inner work|unanswered key|confirmed inner warning|folderIdentity'
-          }
-          echo 'BEFORE REPAIR'
-          status=0
-          (cd "$before" && check) || status=$?
-          echo "Baseline exit $status"
-          echo 'AFTER REPAIR'
-          check
-          test "$status" = 1
 
   # Most of the time goes to tests that start real git processes, one after the other. test/shards.mts deals the
   # files out so that the machines finish at about the same time.

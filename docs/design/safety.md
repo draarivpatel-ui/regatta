@@ -90,10 +90,10 @@ what the user chose after being shown it; that is the user's own action, like em
      large project does not fill a fixed output buffer. An ignored real folder named node_modules at any depth
      counts as derived dependency content only when git tracks nothing in it, it is not a link, and no git repository
      is found in its package layout. Regatta looks in the folder itself, in packages directly in it, in @scope and
-     .pnpm containers, and through each package's own nested node_modules up to four nested levels. A repository deeper
-     than that, or a file written there by hand, is not noticed; reaching the bound makes the lane unknown, never merged.
-     Other ignored
-     files keep their own state and up to two names are shown. The ignored scan stops as soon as two such names
+     .pnpm containers (including scoped packages), and through each package's own nested node_modules up to four nested
+     levels. A fifth level makes the lane unknown. Regatta checks a linked package for a .git entry but does not walk
+     its dependencies. A file written by hand among installed files is not detected by this check.
+     Other ignored files keep their own state and up to two names are shown. The ignored scan stops as soon as two such names
      are known; if it cannot finish inside its two-second budget, the state is unknown, never merged. If git
      cannot answer, the state is unknown, the row counts as in use and says that Scan again can try once more. A lane
      with unsaved or unpublished work or ignored files is never chosen by the age control. That control only
