@@ -40,7 +40,7 @@ const COPILOT_KEYS = '↑/↓tonavigate'
 /** The last row of Copilot CLI 1.0.129, below the composer. Tool calls add a byte count before the key. */
 export function copilotWorking(rows: string[]): boolean {
   const footer = rows.at(-1)?.trim() ?? ''
-  if (!/^[◉◎●○]\s+Working\b.*\bctrl\+c interrupt\b/iu.test(footer)) return false
+  if (!/^[◉◎●○]\s+Working\b/iu.test(footer)) return false
   const edge = rows.at(-2)?.trim() ?? ''
   return COPILOT_WIDE_BELOW.test(edge) || (RULE.test(edge) && rows.at(-3)?.trimStart().startsWith('❯') === true)
 }

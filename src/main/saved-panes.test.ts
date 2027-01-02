@@ -145,6 +145,20 @@ describe('the list of panes', () => {
     expect(saved().map((p) => [p.agent, p.chat])).toEqual([['copilot', null]])
   })
 
+  it.each([
+    ['Ctrl+U', ['\x15']],
+    ['double Escape', ['\x1b', '\x1b']]
+  ] as const)('keeps a Copilot chat when %s erased an unsent /clear', async (_name, keys) => {
+    const first = app()
+    const id = await first.start('copilot')
+    first.manager.onHook(id, 'UserPromptSubmit', { session_id: CHAT, prompt: 'x' })
+    first.manager.write(id, '/clear')
+    for (const key of keys) first.manager.write(id, key)
+    first.manager.write(id, '\r')
+    first.quit()
+    expect(saved().map((p) => [p.agent, p.chat])).toEqual([['copilot', CHAT]])
+  })
+
   it('keeps the next Copilot chat through a slow quit', async () => {
     const { start, manager, quit } = app()
     const id = await start('copilot')

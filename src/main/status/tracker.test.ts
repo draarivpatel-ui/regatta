@@ -213,6 +213,20 @@ describe('StatusTracker: GitHub Copilot with hooks', () => {
   })
 
   it.each([
+    ['cut after the key hint begins', '◉ Working · 12 B ctrl+c int…'],
+    ['without any key hint', '● Working']
+  ])('reads Copilot working when its footer is %s', (_name, footer) => {
+    const c = clock()
+    const s = new StatusTracker('copilot', 'hooks', { now: c.now, quietAfterMs: 8000 })
+    s.onInput('fix it\r')
+    s.onScreen(input)
+    c.advance(8000)
+    expect(s.tick()).toMatchObject({ state: 'idle' })
+    s.onScreen(input.replace(/←.*/, footer))
+    expect(s.get().state).toBe('working')
+  })
+
+  it.each([
     'I was thinking about the parser',
     'The reasoning is in docs/notes.md',
     'The screen reads: esc to cancel',

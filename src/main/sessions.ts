@@ -179,6 +179,8 @@ interface Session {
   /** What the user is typing on the current line, and the last line they submitted that reached the agent. */
   typed: string
   heldKey: HeldKey
+  /** Consecutive Escape keypresses in a Copilot input. Two of them clear its line. */
+  copilotEscapes: number
   lastPrompt: string
   /** A checkpoint step is open (or its start is in flight) for this session. */
   stepOpen: boolean
@@ -451,6 +453,7 @@ export class SessionManager {
       screenTimer: null,
       typed: '',
       heldKey: { text: '', at: 0 },
+      copilotEscapes: 0,
       lastPrompt: '',
       stepOpen: false,
       stepUnnamed: false,
@@ -1001,6 +1004,7 @@ export class SessionManager {
     s.epoch++
     s.inputQueue.length = 0
     s.typed = ''
+    s.copilotEscapes = 0
     s.drafted = false
     s.edited = false
     s.heldKey = { text: '', at: 0 }
@@ -1062,10 +1066,26 @@ export class SessionManager {
     if (interrupt) this.cancelQueued(s)
     let submitted = ''
     // Keys and paste marks are left out of the label only. The terminal gets the data as it is.
-    const keys = typedText(s.heldKey, data.slice(interruptAt + 1), Date.now())
+    const keyEvents = { escapes: 0 }
+    const keys = typedText(s.heldKey, data.slice(interruptAt + 1), Date.now(), keyEvents)
     const typed = unsent ? keys.replace(/\r/g, '\n') : keys
+    if (s.info.agent === 'copilot') {
+      if (keyEvents.escapes > 0) {
+        s.copilotEscapes += keyEvents.escapes
+        if (s.copilotEscapes >= 2) {
+          s.typed = ''
+          s.drafted = false
+          s.copilotEscapes = 0
+        }
+      }
+      const moved = keyEvents.escapes === 0 && editsLine(data.slice(interruptAt + 1))
+      if (typed !== '' || moved) s.copilotEscapes = 0
+    }
     for (const ch of typed) {
-      if (ch === '\r') {
+      if (s.info.agent === 'copilot' && ch === '\x15') {
+        s.typed = ''
+        s.copilotEscapes = 0
+      } else if (ch === '\r') {
         if (s.typed.trim()) submitted = s.typed.trim().slice(0, MAX_PROMPT)
         s.typed = ''
       } else if (ch === '\x7f' || ch === '\b') s.typed = s.typed.slice(0, -1)

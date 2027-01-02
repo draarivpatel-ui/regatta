@@ -73,17 +73,31 @@ const copilotRule = (row: string | undefined): boolean =>
 const copilotInput = (row: string | undefined): boolean => row !== undefined && /^(?:❯|┃)(?:\s|$)/u.test(row.trim())
 const copilotBottomFrame = (row: string): boolean => row.trimStart().startsWith('╰')
 
-/** The rows the key hint stands on, or null. The wrap can split it inside a word. */
-function copilotKeys(rows: string[]): { start: number; end: number } | null {
+/** The rows a key hint stands on, or null. The wrap can split it inside a word. */
+function copilotJoinedKeys(rows: string[], compact: string): { start: number; end: number } | null {
   for (let end = 0; end < rows.length; end++) {
     let text = ''
     for (let start = end; start >= 0 && end - start < 3; start--) {
       text = copilotCompact(rows[start]!) + text
-      if (text === COPILOT_KEYS_COMPACT) return { start, end }
-      if (text.length >= COPILOT_KEYS_COMPACT.length) break
+      if (text === compact) return { start, end }
+      if (text.length >= compact.length) break
     }
   }
   return null
+}
+
+function copilotKeys(rows: string[]): { start: number; end: number } | null {
+  return copilotJoinedKeys(rows, COPILOT_KEYS_COMPACT)
+}
+
+/** Copilot's sign-in picker has no cancel hint. Its rows can wrap in a narrow pane, so join them before matching. */
+function copilotAccountPicker(rows: string[]): { rows: string[] } | null {
+  const keys = copilotJoinedKeys(rows, '↑/↓tonavigate·entertoselect')
+  if (!keys || keys.end !== rows.length - 1) return null
+  const before = rows.slice(0, keys.start).map(copilotCompact).join('').toLowerCase()
+  if (!before.includes('whataccountdoyouwanttologinto?')) return null
+  if (!before.includes('1.github.com') || !before.includes('2.githubenterprisecloud')) return null
+  return { rows: rows.slice(0, keys.end + 1) }
 }
 
 /**
@@ -346,9 +360,12 @@ export function openDialog(agent: AgentKind, rows: string[]): Dialog | null {
       if (open) {
         rows = open.rows
         label = QUESTION
-      } else if (last.trim() === '↑/↓ to navigate · enter to select' && rows.at(-4)?.trim() === 'What account do you want to log into?') {
-        rows = rows.slice(-4)
-        label = QUESTION
+      } else {
+        const account = copilotAccountPicker(rows)
+        if (account) {
+          rows = account.rows
+          label = QUESTION
+        }
       }
       break
     }

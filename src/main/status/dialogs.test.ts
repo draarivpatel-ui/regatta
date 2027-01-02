@@ -421,6 +421,17 @@ const copilotChromeAt = (width: number): string =>
     '← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab'
   ].flatMap((row) => hardWrap(row, width)).join('\n')
 
+const copilotAccountAt = (width: number): string => {
+  const inner = width - 4
+  const rows = [
+    'What account do you want to log into?',
+    '❯ 1. GitHub.com',
+    '2. GitHub Enterprise Cloud with data residency (*.ghe.com)',
+    '↑/↓ to navigate · enter to select'
+  ].flatMap((row) => hardWrap(row, inner))
+  return rows.map((row) => `│ ${row.padEnd(inner)} │`).join('\n')
+}
+
 const SIGNALS: Partial<Record<AgentKind, SignalSource>> = { codex: 'notify' }
 
 function tracker(agent: AgentKind): StatusTracker {
@@ -633,6 +644,10 @@ describe('open dialogs', () => {
 
   it.each([40, 60, 80, 120])('copilot reads the trust question in a %i column pane', (width) => {
     expect(read('copilot', `${copilotTrustAt(width)}\n${copilotChromeAt(width)}`)).toBe('waiting')
+  })
+
+  it.each([40, 50, 125])('copilot reads the account picker in a %i column pane', (width) => {
+    expect(read('copilot', copilotAccountAt(width))).toBe('waiting')
   })
 
   it('copilot reads the captured permission menu with its approval status on or under the frame', () => {
