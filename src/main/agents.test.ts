@@ -24,8 +24,9 @@ it('runs again after a task that failed', async () => {
 
 it.each([
   ['GitHub Copilot CLI 1.0.129.', null],
-  ['GitHub Copilot CLI 0.0.421', null],
-  ['GitHub Copilot CLI 0.0.420', 'too old'],
+  ['GitHub Copilot CLI 1.0.49', null],
+  ['GitHub Copilot CLI 1.0.48', 'too old'],
+  ['GitHub Copilot CLI 0.0.421', 'too old'],
   ['copilot version: v1.34.0', 'not GitHub Copilot CLI'],
   [null, 'did not answer']
 ])('checks the copilot command version %s', (version, problem) => {
