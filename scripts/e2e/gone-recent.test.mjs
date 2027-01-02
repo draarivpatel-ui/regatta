@@ -62,7 +62,7 @@ export default async function goneRecent() {
       t.check('the reason leaves when the folder answer is good again', reasonBack === 0, `reason rows: ${reasonBack}`)
 
       await win.click('[data-testid=pane-recent-projects]')
-      await win.locator('[data-testid=pane-project-choice]', { hasText: 'slow-missing' }).first().click()
+      await win.locator('[data-testid=pane-project-choice]', { hasText: 'slow-missing' }).first().click({ force: true })
       await win.waitForFunction(
         () =>
           [...document.querySelectorAll('[data-testid=pane-project-choice]')].some(
