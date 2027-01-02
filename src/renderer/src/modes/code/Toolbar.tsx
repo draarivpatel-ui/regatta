@@ -247,7 +247,6 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
           asking = false
         })
     }
-    look()
     const timer = setInterval(look, 2000)
     return () => {
       alive = false

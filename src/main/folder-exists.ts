@@ -33,6 +33,9 @@ interface Entry {
   resolve: (answer: FolderState) => void
   booleanPromise?: Promise<boolean>
   booleanSettled: boolean
+  /** Callers still waiting for this answer. A queued entry with none is stale and is dropped. */
+  waiters: number
+  queued: boolean
 }
 
 /**
@@ -48,6 +51,7 @@ export function createFolderExistsChecker(statFn: FolderStat = defaultStat, limi
   const pump = (): void => {
     while (active < limit && queue.length > 0) {
       const entry = queue.shift()!
+      entry.queued = false
       active++
       void folderStateAnswer(() => statFn(entry.path), (value) => value.isDirectory()).then(
         (answer) => {
@@ -74,28 +78,52 @@ export function createFolderExistsChecker(statFn: FolderStat = defaultStat, limi
     const raw = new Promise<FolderState>((resolve) => {
       resolveWith = resolve
     })
-    const entry: Entry = { path, raw, resolve: resolveWith, booleanSettled: true }
+    const entry: Entry = { path, raw, resolve: resolveWith, booleanSettled: true, waiters: 0, queued: true }
     pending.set(path, entry)
     queue.push(entry)
     pump()
     return entry
   }
 
+  const dropQueued = (entry: Entry): void => {
+    const index = queue.indexOf(entry)
+    if (index === -1) return
+    queue.splice(index, 1)
+    entry.queued = false
+    pending.delete(entry.path)
+    // Nothing has reached the disk for this entry, so ending its logical answer is safe.
+    entry.resolve('unknown')
+  }
+
+  const waiterDone = (entry: Entry): void => {
+    entry.waiters--
+    if (entry.queued && entry.waiters === 0) dropQueued(entry)
+  }
+
   const checkState = (path: string, timeoutMs?: number | null): Promise<FolderState> => {
     const entry = entryFor(path)
-    if (timeoutMs === null) return entry.raw
+    entry.waiters++
+    if (timeoutMs === null) {
+      void entry.raw.then(
+        () => waiterDone(entry),
+        () => waiterDone(entry)
+      )
+      return entry.raw
+    }
     const wait = timeoutMs ?? WAITING_ROW_MS
     return new Promise((resolve) => {
-      const timer = setTimeout(() => resolve('unknown'), wait)
-      entry.raw.then(
-        (answer) => {
-          clearTimeout(timer)
-          resolve(answer)
-        },
-        () => {
-          clearTimeout(timer)
-          resolve('unknown')
-        }
+      let settled = false
+      const settle = (answer: FolderState): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        waiterDone(entry)
+        resolve(answer)
+      }
+      const timer = setTimeout(() => settle('unknown'), wait)
+      void entry.raw.then(
+        (answer) => settle(answer),
+        () => settle('unknown')
       )
     })
   }

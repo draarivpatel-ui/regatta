@@ -28,6 +28,10 @@ function makeRepo(prefix) {
 
 const staged = (dir) => sh(['diff', '--cached', '--name-only'], dir).split('\n').filter(Boolean).sort()
 
+function invoke(win, channel, ...args) {
+  return win.evaluate(([c, a]) => window.regatta.invoke(c, ...a), [channel, args])
+}
+
 export default async function git() {
   const project = makeRepo('rg-e2e-git-')
   const other = makeRepo('rg-e2e-git-other-')
@@ -272,6 +276,8 @@ export default async function git() {
   })
 
   await t.step('a folder check that never answers keeps the last status and the window quick', async () => {
+    for (const session of await invoke(win, 'session:list')) await invoke(win, 'session:remove', session.id)
+    await win.waitForFunction(() => document.querySelectorAll('[data-testid=pane]').length === 0, undefined, { timeout: 10000 })
     const magic = makeRepo('regatta-stat-never-answers-git-')
     writeFileSync(join(magic, 'magic-file.txt'), 'magic\n')
     try {

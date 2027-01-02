@@ -73,3 +73,35 @@ it('counts a check over 3 seconds as unknown for that caller without freeing its
     vi.useRealTimers()
   }
 })
+
+
+it('drops a queued check after its waiting caller times out', async () => {
+  vi.useFakeTimers()
+  try {
+    const started: string[] = []
+    const gates = new Map<string, (value: { isDirectory: () => boolean }) => void>()
+    const stat: FolderStat = (path) => {
+      started.push(path)
+      return new Promise((resolve) => gates.set(path, resolve))
+    }
+    const checker = createFolderExistsChecker(stat, 2)
+    void checker.check('/one')
+    void checker.check('/two')
+    let stale: boolean | undefined
+    void checker.check('/three').then((answer) => {
+      stale = answer
+    })
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(stale).toBe(true)
+
+    gates.get('/one')!({ isDirectory: () => true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(started).toEqual(['/one', '/two'])
+
+    void checker.check('/three')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(started).toEqual(['/one', '/two', '/three'])
+  } finally {
+    vi.useRealTimers()
+  }
+})
