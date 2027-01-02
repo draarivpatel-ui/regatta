@@ -137,6 +137,14 @@ function LayoutMenu({ gridSize }: { gridSize: { width: number; height: number } 
   )
 }
 
+
+/** The version a menu row has room for: the whole answer while it fits the row, otherwise only its number. */
+function menuVersion(version: string): string {
+  const cleaned = version.replace(/^[^\d]*/, '')
+  const number = cleaned.split(/\s+/, 1)[0]
+  return number && cleaned.length > 14 ? number : cleaned
+}
+
 function NewPaneMenuItems({ close, preferredProject }: { close: () => void; preferredProject?: string }): React.JSX.Element {
   const agents = useSessions((s) => s.agents)
   const sessions = useSessions((s) => s.sessions)
@@ -260,7 +268,7 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
           key={a.kind}
           icon={<AgentBadge kind={a.kind} size={18} />}
           label={a.name}
-          hint={a.version ? a.version.replace(/^[^\d]*/, '').slice(0, 14) : undefined}
+          hint={a.version ? menuVersion(a.version) : undefined}
           onClick={() => start(a.kind)}
         />
       ))}
