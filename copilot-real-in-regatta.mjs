@@ -2,6 +2,7 @@
 // Not part of the app or its CI suite. COPILOT_REAL must name the real copilot executable.
 
 import { execFileSync } from 'node:child_process'
+import { createServer } from 'node:http'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
@@ -133,6 +134,71 @@ function envFor(home) {
   }
 }
 
+function writeProviderConfig(home, port) {
+  const dir = join(home, '.copilot')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'providers.json'), JSON.stringify({
+    providers: [{ name: 'probe-provider', type: 'openai', baseUrl: `http://127.0.0.1:${port}/v1` }],
+    models: [{ id: 'probe-model', provider: 'probe-provider', maxPromptTokens: 128000, maxOutputTokens: 512 }]
+  }, null, 2))
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ model: 'probe-provider/probe-model' }, null, 2))
+}
+
+function startProvider() {
+  const requests = []
+  const server = createServer((req, res) => {
+    if (req.method === 'GET' && req.url?.endsWith('/models')) {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ object: 'list', data: [{ id: 'probe-model', object: 'model' }] }))
+      return
+    }
+    if (req.method !== 'POST' || !req.url?.endsWith('/chat/completions')) {
+      res.writeHead(404, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ error: 'not found' }))
+      return
+    }
+    let body = ''
+    req.on('data', (chunk) => { body += chunk })
+    req.on('end', () => {
+      let parsed = null
+      try { parsed = JSON.parse(body) } catch { /* The count still proves that Copilot called the provider. */ }
+      requests.push({ url: req.url, model: parsed?.model ?? null, messages: parsed?.messages?.length ?? null, tools: Array.isArray(parsed?.tools) ? parsed.tools.length : null })
+      res.writeHead(200, {
+        'content-type': 'text/event-stream',
+        'cache-control': 'no-cache',
+        connection: 'keep-alive'
+      })
+      const chunk = (delta, finish = null) => `data: ${JSON.stringify({
+        id: 'chatcmpl-probe',
+        object: 'chat.completion.chunk',
+        created: 1780000000,
+        model: 'probe-model',
+        choices: [{ index: 0, delta, finish_reason: finish }]
+      })}\n\n`
+      const write = (text) => {
+        try { res.write(text) } catch { /* The CLI may cancel the request. */ }
+      }
+      write(chunk({ role: 'assistant' }))
+      const pieces = ['probe', ' answer']
+      pieces.forEach((piece, i) => {
+        setTimeout(() => write(chunk({ content: piece })), 1800 + i * 500)
+      })
+      setTimeout(() => {
+        write(chunk({}, 'stop'))
+        write('data: [DONE]\n\n')
+        try { res.end() } catch { /* The CLI may cancel the request. */ }
+      }, 3100)
+    })
+  })
+  return new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const port = server.address().port
+      resolve({ port, requests, close: () => new Promise((done) => server.close(done)) })
+    })
+  })
+}
+
 function versionIn(home) {
   return execFileSync(copilot, ['--version'], {
     encoding: 'utf8',
@@ -143,6 +209,63 @@ function versionIn(home) {
       SHELL: '/bin/bash'
     }
   }).trim().split('\n')[0]
+}
+
+async function providerTurnRun() {
+  const { base, home, profile, project } = makeBase('provider')
+  const provider = await startProvider()
+  writeProviderConfig(home, provider.port)
+  const version = versionIn(home)
+  note('provider run copilot version', version)
+  const env = envFor(home)
+  let t = await launch('copilot-real-provider', { cwd: project, profile, env })
+  try {
+    await t.step('a real copilot turn through an invented local provider', async () => {
+      await t.win.evaluate(() => window.regatta.invoke('prefs:set', { returnPanes: true }))
+      await t.startAgent('GitHub Copilot')
+      await waitForText(t, 'the provider run trust question', /Do you trust the files in this folder\?/, 25000)
+      await t.waitForState(0, 'waiting', 8000)
+      await pressInPane(t, 'Enter')
+      await waitFor(t, 'the provider input screen after trust', async () => {
+        const text = await textOf(t)
+        return !/Do you trust the files in this folder\?/.test(text) ? text : null
+      }, 20000)
+      await t.waitForState(0, 'idle', 20000)
+      await snapshot(t, 'provider-01-ready')
+      await t.typeInto(0, 'Say only probe answer.')
+      await sleep(t.win, 1400)
+      const workingText = await snapshot(t, 'provider-02-working')
+      check('the real pane stays working after the first prompt', await stateOf(t) === 'working', `state=${await stateOf(t)}`)
+      await waitForText(t, 'the local provider answer', /probe answer/i, 15000)
+      await snapshot(t, 'provider-03-answer')
+      await t.waitForState(0, 'idle', 20000)
+      await snapshot(t, 'provider-04-idle')
+      save('provider-requests', JSON.stringify(provider.requests, null, 2))
+      check('the real copilot called the invented provider once', provider.requests.length === 1, `${provider.requests.length} requests`)
+      check('the working screen was captured', workingText.length > 0, flatten(workingText).slice(0, 120))
+      await t.typeInto(0, '/exit')
+      const state = await waitFor(t, 'provider copilot done after /exit', async () => ['done', 'failed'].includes(await stateOf(t)) ? await stateOf(t) : null, 12000)
+      await snapshot(t, 'provider-05-exit')
+      check('the provider copilot quits cleanly', state === 'done', `state=${state}`)
+    })
+  } finally {
+    results.push(...await merge(t, 'provider'))
+  }
+
+  t = await launch('copilot-real-provider-restart', { cwd: project, profile, env })
+  try {
+    await t.step('the ended provider chat can be continued after restart', async () => {
+      await waitFor(t, 'a returned provider pane', async () => (await t.win.locator('[data-testid=returned-pane]').count()) === 1, 12000)
+      const text = await t.win.locator('[data-testid=returned-pane]').innerText()
+      save('provider-restart-returned-pane', text)
+      await t.shot('provider-restart-returned-pane').catch(() => undefined)
+      check('quitting keeps the ended copilot chat for Continue', /Continue chat/i.test(text), flatten(text).slice(0, 180))
+    })
+  } finally {
+    results.push(...await merge(t, 'provider-restart'))
+    await provider.close()
+    rmSync(base, { recursive: true, force: true })
+  }
 }
 
 async function escapeTrustRun() {
@@ -261,6 +384,7 @@ async function enterAndRestartRun() {
 try {
   await escapeTrustRun()
   await enterAndRestartRun()
+  await providerTurnRun()
 } catch (err) {
   check('the real in-app proof crashed', false, String(err?.message ?? err).split('\n')[0])
 }
