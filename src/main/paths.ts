@@ -44,19 +44,31 @@ async function canonicalLater(p: string): Promise<string> {
   }
 }
 
-/**
- * Device, inode and canonical path of a folder, answered asynchronously for folder comparisons in the UI.
- * Null means it is missing or not a folder; callers must keep their exact-path answer then, never fail.
- */
-export async function folderIdentity(p: string): Promise<{ key: string; path: string } | null> {
+type FolderIdentity = { key: string; path: string }
+const pendingIdentities = new Map<string, Promise<FolderIdentity | null>>()
+
+async function readIdentity(p: string): Promise<FolderIdentity | null> {
   const real = await canonicalLater(p)
-  try {
-    const info = await stat(real)
-    if (!info.isDirectory()) return null
-    return { key: `${info.dev}:${info.ino}`, path: real }
-  } catch {
-    return null
-  }
+  const info = await stat(real)
+  if (!info.isDirectory()) return null
+  return { key: `${info.dev}:${info.ino}`, path: real }
+}
+
+/** Fall back to the exact path if a folder is unavailable or the drive takes more than a second. */
+export function folderIdentity(p: string): Promise<FolderIdentity | null> {
+  const path = resolve(p)
+  const pending = pendingIdentities.get(path)
+  if (pending) return pending
+  const answer = new Promise<FolderIdentity | null>((done) => {
+    const timer = setTimeout(() => done(null), 1_000)
+    // The timeout cannot cancel disk I/O. Share even a timed-out answer until the real read finishes.
+    void readIdentity(path).finally(() => {
+      clearTimeout(timer)
+      pendingIdentities.delete(path)
+    }).then(done, () => done(null))
+  })
+  pendingIdentities.set(path, answer)
+  return answer
 }
 
 /**
