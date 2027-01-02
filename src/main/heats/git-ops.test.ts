@@ -13,6 +13,7 @@ import {
   branchName,
   branchTip,
   branchesWithPrefix,
+  captureTarget,
   commitAll,
   commitCount,
   countTestsAt,
@@ -241,6 +242,21 @@ describe('branches and history', () => {
     expect(sh(['rev-parse', 'target'], repo).trim()).toBe(targetTip)
     expect(sh(['symbolic-ref', 'refs/heads/regatta/racey'], repo).trim()).toBe('refs/heads/target')
   }, 30000)
+
+  it('reads the merge branch before asking Git about configuration', async () => {
+    const repo = makeRepo()
+    const trace = join(repo, 'trace')
+    const saved = process.env['GIT_TRACE2_EVENT']
+    process.env['GIT_TRACE2_EVENT'] = trace
+    try {
+      expect((await captureTarget(repo)).branch).toBe('main')
+    } finally {
+      if (saved === undefined) delete process.env['GIT_TRACE2_EVENT']
+      else process.env['GIT_TRACE2_EVENT'] = saved
+    }
+    const events = readFileSync(trace, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+    expect(events.find((event) => event.event === 'start').argv.slice(-3)).toEqual(['symbolic-ref', '-q', 'HEAD'])
+  })
 
   it('names the branch, and says null on a detached HEAD', async () => {
     const repo = makeRepo()

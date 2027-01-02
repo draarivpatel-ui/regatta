@@ -1,5 +1,7 @@
 // Types shared by the main process, the preload bridge and the renderer.
 
+import type { LayoutId } from './layouts'
+
 export type BuiltInAgentKind =
   | 'claude'
   | 'codex'
@@ -93,11 +95,19 @@ export interface ForegroundProgram {
   paused?: boolean
 }
 
+/** What makes two folder spellings the same physical folder, with the canonical path for display. */
+export interface FolderIdentity {
+  key: string
+  path: string
+}
+
 export interface SessionInfo {
   id: string
   agent: AgentKind
   title: string
   cwd: string
+  /** The project folder this pane belongs to. In a worktree this differs from cwd. */
+  project?: string
   command: string
   args: string[]
   createdAt: number
@@ -154,15 +164,25 @@ export interface LimitInfo {
   resumeScheduled: boolean
 }
 
+export interface PaneProject {
+  id: string
+  project: string
+  folder: string
+  repository: string
+}
+
 export interface CreateSessionOptions {
   agent: AgentKind
   cols: number
   rows: number
+  /** The folder the pane runs in. With `isolate`, the project folder the worktree is made from. */
   cwd?: string
+  /** The pane and repository confirmed when the menu chose its default. */
+  fromPane?: PaneProject
   title?: string
   /** Extra arguments appended after the agent's defaults. */
   args?: string[]
-  /** Run in a new git worktree of the workspace, on its own branch. */
+  /** Run in a new git worktree of the pane's project, on its own branch. */
   isolate?: boolean
   /** An AccountInfo id; absent means the default sign-in for that CLI. */
   account?: string | null
@@ -266,6 +286,11 @@ export interface GitOverview {
   hooks?: string[]
 }
 
+/** The Git overview, or a folder problem the panel can present without parsing an error sentence. */
+export type GitOverviewAnswer =
+  | { ok: true; overview: GitOverview | null }
+  | { ok: false; code: 'folder-missing' | 'path-not-folder'; message: string }
+
 export interface GitDiff {
   path: string
   staged: boolean
@@ -308,11 +333,58 @@ export interface Prefs {
   welcomeSeen: boolean
   /** One shell command per project folder, run in isolated panes before the agent starts. */
   projectSetupCommands?: Record<string, string>
+  /** Saves the open panes and shows them again when Regatta opens. Absent means off. */
+  returnPanes?: boolean
 }
 
 export interface MemorySample {
   id: string
   rssBytes: number
+}
+
+/** What can be done with a pane from before a restart. `chat` goes on with its chat, the last three wait for something. */
+export type ReturnedKind =
+  | 'chat'
+  | 'new' // the agent did not tell us which chat it was
+  | 'unused' // nothing was ever sent to the agent
+  | 'unsure' // the person may have left the chat, so they pick it in Codex
+  | 'unnamed' // Codex had not said yet which chat it was, so they pick it too
+  | 'open' // another pane has this chat open
+  | 'other-project' // the folder is not certainly in the project the chat was saved with
+  | 'terminal'
+  | 'sign-in' // the sign-in of the chat was removed
+  | 'setup' // the folder of an isolated pane was not finished
+  | 'no-folder'
+  | 'no-project' // the folder is there, but its worktree is no longer connected to its project
+  | 'unlooked' // the disk of the folder gave no answer
+  | 'no-agent' // removed from Settings
+  | 'not-installed'
+
+/** A pane from before a restart that nobody pressed yet. It is no session: nothing runs in it. */
+export interface ReturnedPane {
+  id: string
+  agent: AgentKind
+  cwd: string
+  /** The project it was saved with, when that is another folder. */
+  project?: string
+  /** Epoch ms, or null when it is not known. */
+  lastUsed: number | null
+  kind: ReturnedKind
+  /** Why it could not be started. */
+  error: string | null
+  /** The sign-in saved for it is gone, also when another state decides what the button does. */
+  signInMissing?: boolean
+}
+
+export interface ReturnedPanes {
+  panes: ReturnedPane[]
+  /** The ids of all panes in the order of the grid, those that run too. */
+  order: string[]
+  layout: { id: LayoutId; pinned: boolean } | null
+  /** Why panes did not come back. `again`: the person can ask for them once more. `older`: closing the note removes older saves. */
+  notice: { text: string; again: boolean; older: boolean } | null
+  /** Goes up each time panes are brought back, and the window answers once it has shown them. */
+  attempt: number
 }
 
 export interface WorkspaceInfo {
@@ -431,7 +503,7 @@ export interface LeftoverWorktree {
 
 export type TrashSelection = Pick<TrashEntry, 'entryPath' | 'confirmation'>
 
-export type WorktreeSelection = Pick<LeftoverWorktree, 'state' | 'repo' | 'identity'>
+export type WorktreeSelection = Pick<LeftoverWorktree, 'state' | 'repo' | 'identity' | 'branch'>
 
 /** One retired worktree inside <worktreesDir>/.regatta-trash/<entryId>/<name>. */
 export interface TrashEntry {

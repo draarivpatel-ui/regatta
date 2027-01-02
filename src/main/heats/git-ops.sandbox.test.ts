@@ -252,7 +252,8 @@ describe('2. No lazy fetch and no transport (P2)', () => {
       worktreesDir,
       checkpointsDir: join(box, 'cp'),
       accountsDir: join(box, 'acc'),
-      inUse: () => []
+      inUse: () => [],
+      inUseOriginal: () => []
     })
     expect(report.leftovers.length).toBe(1)
     expect(existsSync(marker)).toBe(false)

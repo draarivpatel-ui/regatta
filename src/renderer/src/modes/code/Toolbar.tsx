@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   BellRing,
   FolderOpen,
@@ -15,12 +15,15 @@ import {
   Users,
   Workflow
 } from 'lucide-react'
+import type { PaneProject } from '@shared/types'
 import { agentDefinition } from '@shared/agents'
 import { LAYOUTS, getLayout, layoutFits, layoutFitReason, type LayoutDef, type LayoutId } from '@shared/layouts'
 import { useSessions } from '../../store/sessions'
 import { useUi, type Density, type SidePanel } from '../../store/ui'
 import { AgentBadge } from '../../components/marks'
 import { toggleDictation } from '../../dictation/controller'
+import { projectLabel } from '../../lib/format'
+import { bridge } from '../../lib/bridge'
 import { Button, IconButton, MenuDivider, MenuItem, MenuLabel, Popover, cx } from '../../components/ui'
 
 const PANELS: { id: SidePanel; label: string; icon: React.JSX.Element }[] = [
@@ -135,22 +138,312 @@ function LayoutMenu({ gridSize }: { gridSize: { width: number; height: number } 
   )
 }
 
-export function NewPaneMenu({ compact = false }: { compact?: boolean }): React.JSX.Element {
+
+/** A version part of about 18 characters, cut only where a part ends, never through a word. */
+function capVersion(text: string, cap = 18): string {
+  if (text.length <= cap) return text
+  let boundary = -1
+  for (let i = 0; i < Math.min(text.length, cap); i++) if ('-+.'.includes(text.charAt(i))) boundary = i
+  return boundary > 0 ? `${text.slice(0, boundary)}…` : '…'
+}
+
+/** The version a menu row has room for: the whole answer while it fits the row, otherwise only its number. */
+function menuVersion(version: string): string {
+  const cleaned = version.replace(/^[^\d]*/, '')
+  const number = cleaned.split(/\s+/, 1)[0]
+  return capVersion(number && cleaned.length > 18 ? number : cleaned)
+}
+
+type SourcePane = { id: string; project?: string; cwd: string }
+
+function NewPaneMenuItems({ close, pane, starting, setStarting }: {
+  close: () => void
+  pane?: SourcePane
+  starting: boolean
+  setStarting: (value: boolean) => void
+}): React.JSX.Element {
+  const preferredProject = pane?.project ?? pane?.cwd
+  // Undefined while looking, null when the open workspace should be shown instead.
+  const [verified, setVerified] = useState<PaneProject | null>()
+  useEffect(() => {
+    if (!pane) return
+    let alive = true
+    const finish = (project: PaneProject | null): void => {
+      if (!alive) return
+      alive = false
+      clearTimeout(timer)
+      setVerified(project)
+    }
+    const timer = setTimeout(() => finish(null), 15_000)
+    void bridge.invoke('session:project', pane.id).then(finish, () => finish(null))
+    return () => {
+      alive = false
+      clearTimeout(timer)
+    }
+  }, [pane?.id])
   const agents = useSessions((s) => s.agents)
+  const sessions = useSessions((s) => s.sessions)
   const createSession = useSessions((s) => s.createSession)
   const workspace = useSessions((s) => s.workspace)
   const pickWorkspace = useSessions((s) => s.pickWorkspace)
+  const pickFolder = useSessions((s) => s.pickFolder)
+  const [choice, setChoice] = useState<{ path: string } | null>(null)
+  const folder = choice?.path
+  const inFlight = useRef(false)
+  const [isolate, setIsolate] = useState(false)
+  const [showRecents, setShowRecents] = useState(false)
+  const [missingFolders, setMissingFolders] = useState<Record<string, 'missing' | 'not-folder'>>({})
   const installed = agents.filter((a) => a.installed && a.kind !== 'shell')
   const missing = agents.filter((a) => !a.installed)
   const shell = agents.find((a) => a.kind === 'shell')
+  const projectRoot = workspace?.root ?? null
+  const recents = workspace?.recent ?? []
+  const openProjects = [
+    ...new Set([
+      ...(projectRoot ? [projectRoot] : []),
+      ...(preferredProject ? [preferredProject] : []),
+      ...Object.values(sessions).map((session) => session.project ?? session.cwd)
+    ])
+  ]
+  const severalProjects = openProjects.length > 1
+  const looking = pane && !choice && verified === undefined
+  const target = looking ? null : folder ?? verified?.project ?? projectRoot
+  const allChoices = [...new Set([...openProjects, ...recents, ...(folder ? [folder] : [])])]
+  const visibleChoices = [
+    ...new Set([
+      ...(projectRoot ? [projectRoot] : []),
+      ...(severalProjects && preferredProject ? [preferredProject] : []),
+      ...(severalProjects ? Object.values(sessions).map((session) => session.project ?? session.cwd) : []),
+      ...(severalProjects ? recents : []),
+      ...(folder ? [folder] : [])
+    ])
+  ]
+  const hiddenRecents = recents.filter((path) => path !== projectRoot && path !== folder)
+  const targetName = target ? projectLabel(target, allChoices) : 'this folder'
+  const targetProblem = target ? missingFolders[target] : undefined
+  const targetGone = targetProblem !== undefined
+  const checkedChoices = [...new Set([...visibleChoices, ...(showRecents ? hiddenRecents : [])])]
+  const checkedKey = checkedChoices.filter((path) => path !== target).join('\0')
+
+  // A timed-out check cannot confirm an old missing-folder warning.
+  const noteFolderAnswer = useCallback((path: string, answer: 'folder' | 'missing' | 'not-folder' | 'unknown'): void => {
+    setMissingFolders((now) => {
+      if (answer === 'missing' || answer === 'not-folder') {
+        if (now[path] === answer) return now
+        return { ...now, [path]: answer }
+      }
+      if (!(path in now)) return now
+      const next = { ...now }
+      delete next[path]
+      return next
+    })
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    for (const path of checkedKey.split('\0').filter(Boolean)) {
+      void bridge.invoke('folder:state', path).then((answer) => {
+        if (alive) noteFolderAnswer(path, answer)
+      }).catch(() => undefined)
+    }
+    return () => { alive = false }
+  }, [checkedKey, noteFolderAnswer])
+
+  // Look immediately on every choice, including another press on the same row.
+  useEffect(() => {
+    if (!target) return
+    let alive = true
+    let timer: ReturnType<typeof setTimeout>
+    const look = async (): Promise<void> => {
+      const answer = await bridge.invoke('folder:state', target, true).catch(() => 'unknown' as const)
+      if (!alive) return
+      noteFolderAnswer(target, answer)
+      timer = setTimeout(look, 2000)
+    }
+    void look()
+    return () => {
+      alive = false
+      clearTimeout(timer)
+    }
+  }, [target, choice, noteFolderAnswer])
+
+  const start = async (kind: Parameters<typeof createSession>[0]): Promise<void> => {
+    if (!target || starting || inFlight.current) return
+    inFlight.current = true
+    setStarting(true)
+    const fromPane = choice ? undefined : verified ?? undefined
+    try {
+      if (await createSession(kind, target, isolate, fromPane)) close()
+    } finally {
+      inFlight.current = false
+      setStarting(false)
+    }
+  }
+
+  const projectChoice = (path: string): React.JSX.Element => {
+    const gone = missingFolders[path] !== undefined
+    return (
+      <MenuItem
+        key={path}
+        testId="pane-project-choice"
+        icon={<FolderOpen size={14} />}
+        label={<span className="block truncate" title={path}>{projectLabel(path, allChoices)}</span>}
+        hint={gone ? (missingFolders[path] === 'not-folder' ? 'not a folder' : 'not there') : target === path ? 'chosen' : undefined}
+        pressed={target === path}
+        onClick={() => setChoice({ path })}
+      />
+    )
+  }
+
+  const projectSection = (
+    <>
+      <MenuLabel>Project for this pane</MenuLabel>
+      {visibleChoices.map(projectChoice)}
+      <MenuItem
+        testId="pane-project-browse"
+        icon={<FolderOpen size={14} />}
+        label="Choose a folder…"
+        onClick={() => {
+          void pickFolder().then((picked) => {
+            if (picked) setChoice({ path: picked })
+          })
+        }}
+      />
+      <MenuItem
+        testId="pane-isolate-choice"
+        icon={<GitBranch size={14} />}
+        label="Run in its own worktree"
+        hint={isolate ? 'on' : 'off'}
+        pressed={isolate}
+        onClick={() => setIsolate((on) => !on)}
+      />
+      {!severalProjects && hiddenRecents.length > 0 && (
+        <>
+          <MenuItem
+            testId="pane-recent-projects"
+            icon={<FolderOpen size={14} />}
+            label={showRecents ? 'Hide recent projects' : 'Show recent projects'}
+            hint={String(hiddenRecents.length)}
+            pressed={showRecents}
+            onClick={() => setShowRecents((on) => !on)}
+          />
+          {showRecents && hiddenRecents.map(projectChoice)}
+        </>
+      )}
+    </>
+  )
+
+  const action = isolate ? `Start an agent in a worktree of ${targetName}` : `Start an agent in ${targetName}`
+  const agentSection = (
+    <>
+      <MenuLabel>{starting ? 'Starting…' : looking ? "Looking for this pane's project…" : action}</MenuLabel>
+      {targetGone && (
+        <div data-testid="agent-folder-reason" className="px-2 pb-1 text-[11px] text-faint">
+          {targetProblem === 'not-folder' ? 'not a folder' : 'not there'}
+        </div>
+      )}
+      {installed.map((a) => (
+        <MenuItem
+          key={a.kind}
+          icon={<AgentBadge kind={a.kind} size={18} />}
+          label={a.name}
+          hint={a.version ? menuVersion(a.version) : undefined}
+          disabled={starting || !target}
+          onClick={() => start(a.kind)}
+        />
+      ))}
+      {shell && (
+        <MenuItem
+          icon={<AgentBadge kind="shell" size={18} />}
+          label="Terminal"
+          hint="your shell"
+          disabled={starting || !target}
+          onClick={() => start('shell')}
+        />
+      )}
+      {missing.length > 0 && (
+        <>
+          <MenuDivider />
+          <MenuLabel>Not found on this computer</MenuLabel>
+          <div className="flex flex-wrap gap-1 px-2 pb-1.5">
+            {missing.map((a) => (
+              <span key={a.kind} className="inline-flex items-center gap-1 rounded-md bg-panel px-1.5 py-0.5 text-[11px] text-faint" title={`Install "${a.command}" to use ${a.name}`}>
+                <AgentBadge kind={a.kind} size={13} />
+                {agentDefinition(a.kind).name}
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+    </>
+  )
+
+  return (
+    <div className="max-h-[calc(100vh-64px)] overflow-y-auto">
+      {severalProjects ? (
+        <>
+          {projectSection}
+          <MenuDivider />
+          {agentSection}
+        </>
+      ) : (
+        <>
+          {agentSection}
+          <MenuDivider />
+          {projectSection}
+        </>
+      )}
+      <MenuDivider />
+      <MenuItem
+        icon={<Users size={14} />}
+        label="Start a crew…"
+        hint="open project"
+        onClick={() => {
+          close()
+          useUi.getState().openOverlay('launchset')
+        }}
+      />
+      <MenuItem
+        icon={<FolderOpen size={14} />}
+        label="Change project folder"
+        hint={workspace?.name}
+        onClick={() => {
+          close()
+          void pickWorkspace()
+        }}
+      />
+    </div>
+  )
+}
+
+export function NewPaneMenu({
+  compact = false,
+  pane,
+  open,
+  onOpenChange,
+  buttonClassName,
+  focusFallback
+}: {
+  compact?: boolean
+  pane?: SourcePane
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  buttonClassName?: string
+  focusFallback?: () => HTMLElement | null
+}): React.JSX.Element {
+  // Keep the start locked even if the menu is closed and reopened.
+  const [starting, setStarting] = useState(false)
   return (
     <Popover
       align="end"
       width={290}
       testId="new-pane-menu"
+      open={open}
+      onOpenChange={onOpenChange}
+      focusFallback={focusFallback}
       button={({ open, toggle }) =>
         compact ? (
-          <IconButton onClick={toggle} active={open} title="Add a pane" aria-label="Add a pane" data-testid="pane-new-button">
+          <IconButton onClick={toggle} active={open} title="Add a pane" aria-label="Add a pane" data-testid="pane-new-button" className={buttonClassName ?? '@max-[20rem]:hidden'}>
             <Plus size={14} />
           </IconButton>
         ) : (
@@ -161,70 +454,11 @@ export function NewPaneMenu({ compact = false }: { compact?: boolean }): React.J
         )
       }
     >
-      {(close) => (
-        <div>
-          <MenuLabel>Start an agent in {workspace?.name ?? 'this folder'}</MenuLabel>
-          {installed.map((a) => (
-            <MenuItem
-              key={a.kind}
-              icon={<AgentBadge kind={a.kind} size={18} />}
-              label={a.name}
-              hint={a.version ? a.version.replace(/^[^\d]*/, '').slice(0, 14) : undefined}
-              onClick={() => {
-                close()
-                void createSession(a.kind)
-              }}
-            />
-          ))}
-          {shell && (
-            <MenuItem
-              icon={<AgentBadge kind="shell" size={18} />}
-              label="Terminal"
-              hint="your shell"
-              onClick={() => {
-                close()
-                void createSession('shell')
-              }}
-            />
-          )}
-          {missing.length > 0 && (
-            <>
-              <MenuDivider />
-              <MenuLabel>Not found on this computer</MenuLabel>
-              <div className="flex flex-wrap gap-1 px-2 pb-1.5">
-                {missing.map((a) => (
-                  <span key={a.kind} className="inline-flex items-center gap-1 rounded-md bg-panel px-1.5 py-0.5 text-[11px] text-faint" title={`Install "${a.command}" to use ${a.name}`}>
-                    <AgentBadge kind={a.kind} size={13} />
-                    {agentDefinition(a.kind).name}
-                  </span>
-                ))}
-              </div>
-            </>
-          )}
-          <MenuDivider />
-          <MenuItem
-            icon={<Users size={14} />}
-            label="Start a crew…"
-            hint="several at once"
-            onClick={() => {
-              close()
-              useUi.getState().openOverlay('launchset')
-            }}
-          />
-          <MenuItem
-            icon={<FolderOpen size={14} />}
-            label="Change project folder"
-            hint={workspace?.name}
-            onClick={() => {
-              close()
-              void pickWorkspace()
-            }}
-          />
-        </div>
-      )}
+      {(close) => <NewPaneMenuItems key={pane?.id} close={close} pane={pane} starting={starting} setStarting={setStarting} />}
     </Popover>
   )
 }
+
 
 export function Toolbar({ gridSize }: { gridSize: { width: number; height: number } }): React.JSX.Element {
   const { sidePanel, toggleSidePanel, openOverlay, sidebarOpen, sidebarTab, setSidebarTab, setSidebarOpen } = useUi()

@@ -254,6 +254,11 @@ export class AccountStore {
     return this.list()
   }
 
+  /** Whether this is a sign-in of this CLI. `resolve` takes any it knows, and the default for the rest. */
+  has(agent: string, account: string | null): boolean {
+    return account === `${agent}${SYSTEM_ID_SUFFIX}` || this.data.accounts.some((a) => a.cli === agent && a.id === account)
+  }
+
   resolve(agent: string, account: string | null): string | null {
     if (agent !== 'claude' && agent !== 'codex') return null
     const cli = agent

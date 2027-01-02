@@ -62,6 +62,11 @@ interface PopoverProps {
   align?: 'start' | 'end'
   width?: number
   testId?: string
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  /** Where Escape puts the keys when the opening button itself is not shown. */
+  focusFallback?: () => HTMLElement | null
+  className?: string
 }
 
 /**
@@ -69,8 +74,14 @@ interface PopoverProps {
  * pane cannot cut it off, and stays next to its button in the page, so Tab goes from one to the
  * other. Kept inside the window. Closes on outside click or Escape.
  */
-export function Popover({ button, children, align = 'start', width = 260, testId }: PopoverProps): React.JSX.Element {
-  const [open, setOpen] = useState(false)
+export function Popover({ button, children, align = 'start', width = 260, testId, open: controlledOpen, onOpenChange, focusFallback, className }: PopoverProps): React.JSX.Element {
+  const [innerOpen, setInnerOpen] = useState(false)
+  const open = controlledOpen ?? innerOpen
+  const setOpen = (next: boolean | ((now: boolean) => boolean)): void => {
+    const value = typeof next === 'function' ? next(open) : next
+    if (controlledOpen === undefined) setInnerOpen(value)
+    onOpenChange?.(value)
+  }
   const ref = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ top: 0, left: 0 })
@@ -110,7 +121,15 @@ export function Popover({ button, children, align = 'start', width = 260, testId
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
     }
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setOpen(false)
+      if (e.key !== 'Escape') return
+      setOpen(false)
+      // The top-layer panel is gone with the key, so give the keys back to the button that opened it.
+      window.setTimeout(() => {
+        const anchor = ref.current?.querySelector(':scope > button')
+        const shown = anchor instanceof HTMLElement && anchor.getClientRects().length > 0 && !(anchor instanceof HTMLButtonElement && anchor.disabled)
+        const target = shown ? anchor : focusFallback?.()
+        if (target instanceof HTMLElement) target.focus()
+      }, 0)
     }
     window.addEventListener('mousedown', onDown)
     window.addEventListener('keydown', onKey)
@@ -118,10 +137,10 @@ export function Popover({ button, children, align = 'start', width = 260, testId
       window.removeEventListener('mousedown', onDown)
       window.removeEventListener('keydown', onKey)
     }
-  }, [open])
+  }, [open, focusFallback])
 
   return (
-    <div ref={ref} className="relative no-drag">
+    <div ref={ref} className={cx('relative no-drag', className)}>
       {button({ open, toggle: () => setOpen((o) => !o) })}
       {open && (
         <div
@@ -148,7 +167,9 @@ export function MenuItem({
   hint,
   onClick,
   disabled,
-  danger
+  danger,
+  testId,
+  pressed
 }: {
   icon?: ReactNode
   label: ReactNode
@@ -156,10 +177,14 @@ export function MenuItem({
   onClick?: () => void
   disabled?: boolean
   danger?: boolean
+  testId?: string
+  pressed?: boolean
 }): React.JSX.Element {
   return (
     <button
       type="button"
+      data-testid={testId}
+      aria-pressed={pressed}
       disabled={disabled}
       onClick={onClick}
       className={cx(

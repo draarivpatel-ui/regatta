@@ -6,6 +6,7 @@ import type { Flow } from '@shared/flows'
 import { RECIPES } from '@shared/flows'
 import { Button } from '../../components/ui'
 import { Toggle } from '../../overlays/settings/Toggle'
+import { useSessions } from '../../store/sessions'
 
 interface FlowBriefProps {
   flow: Flow
@@ -19,6 +20,7 @@ interface FlowBriefProps {
 const BRIEF_MAX_HEIGHT = 200
 
 export function FlowBrief({ flow, briefRef, onBrief, onRecipe, onIsolate }: FlowBriefProps): React.JSX.Element {
+  const projectName = useSessions((s) => s.workspace?.name ?? 'the open project')
   // Starts two lines tall and grows with the text, so a long brief is not read through a slot.
   useLayoutEffect(() => {
     const box = briefRef.current
@@ -77,7 +79,7 @@ export function FlowBrief({ flow, briefRef, onBrief, onRecipe, onIsolate }: Flow
           <span className="min-w-0">
             <span className="block text-[12.5px] font-medium leading-5 text-fg">Run in its own worktree</span>
             <span className="mt-0.5 block text-[11.5px] leading-relaxed text-faint">
-              Works in a separate copy of the project. Your files stay as they are until you merge its changes.
+              Works in a separate copy of {projectName}, the open project. Your files stay as they are until you merge its changes.
             </span>
           </span>
         </label>

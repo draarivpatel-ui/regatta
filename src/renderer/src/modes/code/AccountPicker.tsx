@@ -1,7 +1,7 @@
 // Account picker in the pane header for Claude Code and Codex panes.
 
 import { useState } from 'react'
-import { ChevronDown, Check } from 'lucide-react'
+import { ChevronDown, Check, UserRound } from 'lucide-react'
 import type { SessionInfo } from '@shared/types'
 import { useAccounts } from '../../store/accounts'
 import { bridge } from '../../lib/bridge'
@@ -9,9 +9,14 @@ import { Popover, MenuItem, cx } from '../../components/ui'
 
 interface AccountPickerProps {
   session: SessionInfo
+  /** Container-query classes for the width where the whole account name has room. */
+  nameVisibleClass?: string
+  iconHiddenClass?: string
+  /** As a line of the menu of a pane that has no room for the button. */
+  inMenu?: boolean
 }
 
-export function AccountPicker({ session }: AccountPickerProps): React.JSX.Element | null {
+export function AccountPicker({ session, nameVisibleClass = '@[22rem]:inline', iconHiddenClass = '@[22rem]:hidden', inMenu }: AccountPickerProps): React.JSX.Element | null {
   if (session.agent !== 'claude' && session.agent !== 'codex') return null
 
   const { accounts } = useAccounts()
@@ -50,21 +55,25 @@ export function AccountPicker({ session }: AccountPickerProps): React.JSX.Elemen
     <Popover
       align="end"
       width={200}
-      button={({ toggle, open }: { toggle: () => void; open: boolean }) => (
+      className="min-w-0"
+      button={({ toggle, open }: { toggle: () => void; open: boolean }) => inMenu ? (
+        <MenuItem icon={<UserRound size={14} />} label="Switch sign-in" onClick={toggle} testId="pane-actions-account" />
+      ) : (
         <button
           type="button"
           onClick={toggle}
           data-testid="pane-account"
           className={cx(
-            'inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium',
+            'inline-flex min-w-0 max-w-full shrink items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium @max-[32rem]:gap-1 @max-[32rem]:px-1',
             'bg-panel/60 border border-line hover:bg-hover transition-colors duration-150',
             confirming && 'opacity-50',
             open && 'bg-hover'
           )}
-          title="Switch account"
+          title={`Switch account (${currentAccount?.name ?? 'Account'})`}
         >
-          <span className="truncate max-w-[120px]">{currentAccount?.name ?? 'Account'}</span>
-          <ChevronDown size={11} className={open ? 'rotate-180' : ''} />
+          <UserRound size={12} className={cx('shrink-0', iconHiddenClass)} />
+          <span className={cx('hidden min-w-0 max-w-[120px] truncate', nameVisibleClass)}>{currentAccount?.name ?? 'Account'}</span>
+          <ChevronDown size={11} className={cx('shrink-0', open && 'rotate-180')} />
         </button>
       )}
     >
