@@ -236,6 +236,15 @@ async function configuredCleanFilterDrivers(cwd: string): Promise<Set<string>> {
   return drivers
 }
 
+function gitFailureLine(stderr: string): string {
+  const lines = stderr
+    .trim()
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+  return lines.find((line) => /^(fatal|error):/i.test(line)) ?? lines[0] ?? ''
+}
+
 export interface GitOptions {
   input?: string
   /** Let git run the repository's hooks (for worktree creation and the fast-forward merge in the user's folder). */
@@ -258,13 +267,8 @@ export async function gitFull(args: string[], cwd: string, inputOrOpts?: string 
   return new Promise((done, fail) => {
     const child = execFile('git', [...settings, ...args], { cwd, env, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_BUFFER }, (err, stdout, stderr) => {
       if (err) {
-        const lines = String(stderr)
-          .trim()
-          .split('\n')
-          .map((line) => line.trim())
-          .filter((line) => line.length > 0)
         // Progress lines such as "Preparing worktree" come first; the reason is the fatal or error line.
-        const detail = lines.find((line) => /^(fatal|error):/i.test(line)) ?? lines[0]
+        const detail = gitFailureLine(String(stderr))
         const failure: Error & { stderr?: string; stdout?: string; code?: number | string | null } = new Error(detail || `git ${args[0]} failed`)
         // Callers that need more than the headline (the paths git lists under it) read the whole text.
         failure.stderr = String(stderr)
@@ -300,12 +304,12 @@ async function quietRef(root: string, args: string[], expected = /^(?:[0-9a-f]{4
   try {
     const { stdout, stderr } = await gitFull(args, root)
     const answer = stripGitNewline(stdout)
-    if (!expected.test(answer)) throw new Error(stderr.trim().split('\n')[0] || 'git did not give a clear ref answer')
+    if (!expected.test(answer)) throw new Error(gitFailureLine(stderr) || 'git did not give a clear ref answer')
     return answer
   } catch (err) {
     const failure = err as { code?: unknown; stdout?: string; stderr?: string }
     if (failure.code === 1 && failure.stdout === '' && failure.stderr === '') return null
-    const detail = failure.stderr?.trim().split('\n')[0]
+    const detail = failure.stderr ? gitFailureLine(failure.stderr) : undefined
     if (detail) throw new Error(detail)
     throw err
   }
@@ -735,6 +739,17 @@ function idsInLog(text: string): string[] {
     if (match) ids.push(match[1]!, match[2]!)
   }
   return ids
+}
+
+function newestIdInLog(text: string): string | null {
+  const lines = text.split('\n')
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const match = lines[index]!.match(/^([0-9a-f]{40,64}) ([0-9a-f]{40,64}) /)
+    if (!match) continue
+    if (!ZERO_ID.test(match[2]!)) return match[2]!
+    if (!ZERO_ID.test(match[1]!)) return match[1]!
+  }
+  return null
 }
 
 /** Root-level files of a worktree's git folder that hold object ids: ORIG_HEAD, FETCH_HEAD, MERGE_HEAD and the like. */
@@ -1970,6 +1985,10 @@ export async function keepWorktreeHistory(
   // An unborn or deleted branch has no tip. Its earlier commits still need parking.
   const head = await quietTip(gitDir, 'HEAD')
   const ids = head ? [head] : []
+  if (!head) {
+    const newest = newestIdInLog(readLogText(gitDir, 'HEAD'))
+    if (newest) ids.push(newest)
+  }
   // Every log the worktree owns, old and new id of every entry: HEAD's, and those of its own refs (refs/worktree,
   // refs/bisect, refs/rewritten and any other), where a ref that moved from A to B may be the only one remembering A.
   for (const file of filesUnder(join(gitDir, 'logs'))) ids.push(...idsInLog(readFileSync(file, 'utf8')))
@@ -3037,8 +3056,12 @@ export async function listTrash(worktreesDir: string, emptyErrors?: ReadonlyMap<
  */
 async function chainKeepRef(root: string, existingRef: string, latestKeepRef: string, folderName: string, firstParent: string): Promise<void> {
   if (!existingRef || existingRef === latestKeepRef || !existingRef.startsWith(PARKED_PREFIX)) return
-  const oldKeep = await requiredTip(root, existingRef)
+  const oldKeep = await quietTip(root, existingRef)
   const newKeep = await requiredTip(root, latestKeepRef)
+  if (!oldKeep) {
+    await git(['update-ref', '--no-deref', existingRef, newKeep, ''], root)
+    return
+  }
   if (oldKeep === newKeep) return
   const tree = (await git(['hash-object', '-w', '-t', 'tree', '/dev/null'], root)).trim()
   const chained = (

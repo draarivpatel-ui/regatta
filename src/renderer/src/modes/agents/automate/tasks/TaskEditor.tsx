@@ -129,7 +129,6 @@ export function TaskEditor({ task, agents, teammates: crew, saving, serverError,
   return (
     <Modal
       title={task ? `Edit ${task.title}` : 'New task'}
-      subtitle="A task is handed to an agent or a crew member, and comes back for you to review."
       onClose={onClose}
       testId="tasks-editor"
       width={560}

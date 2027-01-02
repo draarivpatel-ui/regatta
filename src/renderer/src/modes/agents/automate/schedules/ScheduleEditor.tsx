@@ -89,7 +89,6 @@ export function ScheduleEditor({ schedule, teammates, flows, saving, serverError
   return (
     <Modal
       title={schedule ? `Edit ${schedule.name}` : 'New schedule'}
-      subtitle="Run a crew member prompt or a flow on a timer while Regatta is open."
       onClose={onClose}
       testId="schedules-editor"
       width={520}

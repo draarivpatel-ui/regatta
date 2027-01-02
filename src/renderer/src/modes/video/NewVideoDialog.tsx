@@ -62,7 +62,6 @@ export function NewVideoDialog({ agents, onClose }: { agents: DetectedAgent[]; o
   return (
     <Modal
       title="New video"
-      subtitle="An agent writes it in code, then Regatta previews every frame."
       onClose={onClose}
       testId="video-new-dialog"
       footer={

@@ -379,7 +379,7 @@ async function streamGitZ(args: string[], cwd: string, timeout: number, onRow: (
         return
       }
       if (code !== 0) {
-        reject(new Error(`git exited with ${code === null ? `signal ${signal}` : `status ${code}`}${firstLine(stderr) ? ` (${firstLine(stderr)})` : ''}`))
+        reject(new Error(`git exited with ${code === null ? `signal ${signal}` : `status ${code}`}${gitFailureLine(stderr) ? ` (${gitFailureLine(stderr)})` : ''}`))
         return
       }
       if (rest.length > 0) {
@@ -400,8 +400,16 @@ function firstLine(text: string): string {
   )
 }
 
+function gitFailureLine(text: string): string {
+  const lines = text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+  return lines.find((line) => /^(fatal|error):/i.test(line)) ?? lines[0] ?? ''
+}
+
 function gitCheckError(message: string, stderr: string): Error {
-  const detail = firstLine(stderr)
+  const detail = gitFailureLine(stderr)
   return new Error(detail ? `${message} (${detail})` : message)
 }
 
@@ -477,7 +485,7 @@ type LaneHead = { branch: string | null; gitDir?: string; tip: string }
 async function readWorktreeList(repo: string, stopAt?: string): Promise<WorktreeList> {
   const listed = await runGit(['worktree', 'list', '--porcelain', '-z'], repo)
   if (listed.failed) {
-    const said = firstLine(listed.stderr)
+    const said = gitFailureLine(listed.stderr)
     return `Regatta could not ask its repository about it${said ? ` (${said})` : ''}, so it was kept.`
   }
   const reasons = new Map<string, string | null>()
@@ -509,7 +517,7 @@ async function findRepository(real: string, lists?: ScanLists, queueOnly = false
   if (lists) args.push('--git-dir', 'HEAD', '--symbolic-full-name', 'HEAD')
   const common = await runGit(args, real)
   let printed = common.failed ? '' : stripGitNewline(common.stdout)
-  if (!printed) return whyNoRepository(real, firstLine(common.stderr))
+  if (!printed) return whyNoRepository(real, gitFailureLine(common.stderr))
   let head: LaneHead | undefined
   if (lists) {
     // Only paths can contain newlines. Read the tip and full ref from the end, and ask
@@ -596,7 +604,7 @@ async function reallyIgnoredSet(real: string, paths: string[], deadline: number)
     const spelled = batch.map((path) => `./${path}`)
     const check = await runGit(['check-ignore', '-z', '--no-index', '--verbose', '--non-matching', '--stdin'], real, `${spelled.join('\u0000')}\0`, ignoredBudgetLeft(deadline))
     if (check.failed && (check.exitCode !== 1 || check.stderr)) {
-      throw new Error(`git could not check an ignore rule${firstLine(check.stderr) ? ` (${firstLine(check.stderr)})` : ''}`)
+      throw new Error(`git could not check an ignore rule${gitFailureLine(check.stderr) ? ` (${gitFailureLine(check.stderr)})` : ''}`)
     }
     // Each answer is source, line, pattern, pathname. Non-matches have three empty fields.
     const fields = check.stdout.split('\0')
@@ -802,7 +810,7 @@ async function hasClonedPackage(modules: string, deadline: number): Promise<bool
 async function ignoredWorkFiles(real: string): Promise<string[]> {
   const deadline = Date.now() + IGNORED_SCAN_BUDGET_MS
   const ignored = await runGit(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], real, '', ignoredBudgetLeft(deadline))
-  if (ignored.failed) throw new Error(`git could not list ignored files${firstLine(ignored.stderr) ? ` (${firstLine(ignored.stderr)})` : ''}`)
+  if (ignored.failed) throw new Error(`git could not list ignored files${gitFailureLine(ignored.stderr) ? ` (${gitFailureLine(ignored.stderr)})` : ''}`)
   const entries = splitZ(ignored.stdout).map(withoutDirectorySlash).filter((path) => path.length > 0)
   if (entries.length === 0) return []
 
@@ -875,7 +883,7 @@ async function worktreeFiles(real: string, checkOperation: boolean): Promise<Fil
   const notes = await indexNotes(real)
   if (await hasCheckedOutSubmodule(real, notes.submodules)) return null
   const status = await runGit(['--no-optional-locks', '-c', 'submodule.recurse=false', 'status', '--porcelain=v1', '--untracked-files=normal', '-z'], real)
-  if (status.failed) throw new Error(`git status could not answer${firstLine(status.stderr) ? ` (${firstLine(status.stderr)})` : ''}`)
+  if (status.failed) throw new Error(`git status could not answer${gitFailureLine(status.stderr) ? ` (${gitFailureLine(status.stderr)})` : ''}`)
   // git skips a folder it cannot open with only a warning, and then everything looks clean.
   if (status.stderr.includes('could not open directory')) throw new Error('git could not look into every folder')
   const unsaved = statusShowsWork(status.stdout) ||
