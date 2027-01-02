@@ -368,6 +368,14 @@ const COPILOT_CHROME = `Please use /login to sign in to use Copilot
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 ← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab`
 
+// Copilot's wide input frame, from the real in-app capture with the path and width shortened.
+const COPILOT_WIDE_CHROME = `Please use /login to sign in to use Copilot
+/tmp/project Run on: This computer ctrl+e change environment
+╻${'▄'.repeat(99)}
+┃
+╹${'▀'.repeat(99)}
+← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab`
+
 // The permission menu of the real Copilot 1.0.129 capture, with Copilot's approval note on the frame row.
 const COPILOT_PERMISSION_CAPTURED = `╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ Probe permission prompt│
@@ -613,12 +621,14 @@ describe('open dialogs', () => {
     for (const end of ['\n> ', '\nAll done.\n> ']) expect(read(agent, screen + end)).not.toBe('waiting')
   })
 
-  it('copilot reads the trust question above the live input rows', () => {
+  it('copilot reads the trust question above either live input frame', () => {
     expect(read('copilot', `${COPILOT_TRUST}\n${COPILOT_CHROME}`)).toBe('waiting')
+    expect(read('copilot', `${COPILOT_TRUST}\n${COPILOT_WIDE_CHROME}`)).toBe('waiting')
   })
 
   it('copilot does not read an answered trust question above the live input rows', () => {
     expect(read('copilot', `${COPILOT_TRUST}\nAll done.\n${COPILOT_CHROME}`)).not.toBe('waiting')
+    expect(read('copilot', `${COPILOT_TRUST}\nAll done.\n${COPILOT_WIDE_CHROME}`)).not.toBe('waiting')
   })
 
   it.each([40, 60, 80, 120])('copilot reads the trust question in a %i column pane', (width) => {

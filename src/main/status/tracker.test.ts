@@ -122,6 +122,7 @@ describe('StatusTracker: Claude Code with hooks', () => {
 describe('StatusTracker: GitHub Copilot with hooks', () => {
   const rule = '─'.repeat(80)
   const input = `${rule}\n❯\n${rule}\n← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab`
+  const wideInput = `╻${'▄'.repeat(145)}\n┃\n╹${'▀'.repeat(145)}\n← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab`
   const permission = `│ Do you want to run this command?\n│ ❯ 1. Yes\n│   2. Yes, and do not ask again\n│   3. No (Esc)\n│ ↑/↓ to navigate · enter to select · esc to cancel\n╰${'─'.repeat(78)}`
 
   it('lets the screen decide working, waiting and ready, and keeps only SessionEnd from hooks', () => {
@@ -160,6 +161,21 @@ describe('StatusTracker: GitHub Copilot with hooks', () => {
     c.advance(100)
     s.onOutput(' ● Operation cancelled by user\r\n')
     s.onScreen(input)
+    expect(s.get().state).toBe('working')
+    c.advance(8000)
+    expect(s.tick()).toMatchObject({ state: 'idle', reason: 'at its input box' })
+  })
+
+  it('rests at Copilot\'s wide input box after a dialog answer', () => {
+    const c = clock()
+    const s = new StatusTracker('copilot', 'hooks', { now: c.now, quietAfterMs: 8000 })
+    s.onInput('fix it\r')
+    s.onScreen(permission)
+    expect(s.get().state).toBe('waiting')
+    s.onInput('\x1b')
+    c.advance(100)
+    s.onOutput(' ● Operation cancelled by user\r\n')
+    s.onScreen(wideInput)
     expect(s.get().state).toBe('working')
     c.advance(8000)
     expect(s.tick()).toMatchObject({ state: 'idle', reason: 'at its input box' })

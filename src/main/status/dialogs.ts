@@ -68,8 +68,9 @@ const GEMINI_QUESTION = /^Enter to (?:select|submit)(?: · [^·]+)* · Esc to ca
 const COPILOT_KEYS_TEXT = '↑/↓ to navigate · enter to select · esc to cancel'
 const COPILOT_KEYS_COMPACT = COPILOT_KEYS_TEXT.replace(/\s+/gu, '')
 const copilotCompact = (row: string): string => unframed(row).replace(/\s+/gu, '')
-const copilotRule = (row: string | undefined): boolean => row !== undefined && /^[─━\s]+$/u.test(unframed(row).trim())
-const copilotInput = (row: string | undefined): boolean => row !== undefined && /^❯(?:\s|$)/u.test(unframed(row).trim())
+const copilotRule = (row: string | undefined): boolean =>
+  row !== undefined && (/^[─━\s]+$/u.test(unframed(row).trim()) || /^(?:╻▄+|╹▀+)$/u.test(row.trim()))
+const copilotInput = (row: string | undefined): boolean => row !== undefined && /^(?:❯|┃)(?:\s|$)/u.test(row.trim())
 const copilotBottomFrame = (row: string): boolean => row.trimStart().startsWith('╰')
 
 /** The rows the key hint stands on, or null. The wrap can split it inside a word. */
