@@ -173,6 +173,19 @@ describe('StatusTracker: GitHub Copilot with hooks', () => {
     s.onInput('4')
     expect(s.get().state).toBe('waiting')
   })
+
+  it('reads output after a copilot turn rested as work again, without a hook or key', () => {
+    const c = clock()
+    const s = new StatusTracker('copilot', 'hooks', { now: c.now, quietAfterMs: 8000 })
+    s.onInput('fix it\r')
+    s.onOutput('done\r\n')
+    s.onScreen(input)
+    c.advance(8000)
+    expect(s.tick()).toMatchObject({ state: 'idle' })
+    c.advance(1000)
+    s.onOutput('background answer\r\n')
+    expect(s.get()).toMatchObject({ state: 'working', reason: 'printing output' })
+  })
 })
 
 describe('StatusTracker: question words inside an answer', () => {

@@ -142,6 +142,9 @@ export class StatusTracker {
       this.echo = false
       return this.status
     }
+    // Copilot can wake itself when a background shell or helper finishes. Its hooks do not report that turn,
+    // so visible output that is not echo of a key is the only sign of it.
+    if (this.agent === 'copilot' && s === 'idle' && !answers) return this.set('working', 'printing output', 'output')
     if (answers && (s === 'quiet' || ((s === 'starting' || s === 'idle') && submittedRecently))) {
       this.set('working', 'printing output', 'output')
       this.echo = true
