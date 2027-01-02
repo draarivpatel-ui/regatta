@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   BellRing,
   FolderOpen,
@@ -213,16 +213,23 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
     })
   }, [])
 
+  const unknownRetried = useRef(new Set<string>())
   useEffect(() => {
     let alive = true
-    for (const path of checkedKey.split('\0').filter(Boolean)) {
+    const ask = (path: string, retry: boolean): void => {
       void bridge
         .invoke('folder:state', path)
         .then((answer) => {
-          if (alive) noteFolderAnswer(path, answer)
+          if (!alive) return
+          noteFolderAnswer(path, answer)
+          if (answer === 'unknown' && retry && !unknownRetried.current.has(path)) {
+            unknownRetried.current.add(path)
+            ask(path, false)
+          }
         })
         .catch(() => undefined)
     }
+    for (const path of checkedKey.split('\0').filter(Boolean)) ask(path, true)
     return () => {
       alive = false
     }
@@ -319,7 +326,7 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
       <MenuLabel>{isolate ? `Start an agent in a worktree of ${targetName}` : `Start an agent in ${targetName}`}</MenuLabel>
       {targetGone && (
         <div data-testid="agent-folder-reason" className="px-2 pb-1 text-[11px] text-faint">
-          {targetProblem === 'not-folder' ? 'file' : 'missing'}
+          {targetProblem === 'not-folder' ? 'not a folder' : 'not there'}
         </div>
       )}
       {installed.map((a) => (

@@ -45,7 +45,7 @@ export default async function goneRecent() {
         const terminalDisabledAway = await terminal.evaluate((button) => button instanceof HTMLButtonElement && button.disabled)
         t.check('agent rows disable by themselves when the chosen folder goes away', terminalDisabledAway, `Terminal disabled: ${terminalDisabledAway}`)
         const reasonAway = await win.locator('[data-testid=agent-folder-reason]').innerText().catch(() => '')
-        t.check('the disabled agent rows say why in one short word', reasonAway === 'missing', reasonAway || 'no reason shown')
+        t.check('the disabled agent rows use the folder row words', reasonAway === 'not there', reasonAway || 'no reason shown')
       } finally {
         renameSync(away, project)
       }
@@ -87,7 +87,7 @@ export default async function goneRecent() {
       const terminalDisabled = await terminal.evaluate((button) => button instanceof HTMLButtonElement && button.disabled)
       t.check('agent rows cannot start in a chosen folder that is known to be gone', terminalDisabled, `Terminal disabled: ${terminalDisabled}`)
       const reason = await win.locator('[data-testid=agent-folder-reason]').innerText().catch(() => '')
-      t.check('the disabled agent rows say why in one short word', reason === 'missing', reason || 'no reason shown')
+      t.check('the disabled agent rows use the folder row words', reason === 'not there', reason || 'no reason shown')
       const started = Date.now()
       await invoke(win, 'files:list', '.')
       const elapsed = Date.now() - started

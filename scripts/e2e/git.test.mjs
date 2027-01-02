@@ -289,6 +289,11 @@ export default async function git() {
       renameSync(magic, away)
       try {
         await win.click('[data-testid=git-refresh]')
+        await win.waitForFunction(
+          () => document.querySelector('[data-testid=git-refresh] svg')?.classList.contains('animate-spin'),
+          undefined,
+          { timeout: 3000 }
+        )
         await win.waitForTimeout(700)
         t.check(
           'the unanswered folder check does not replace the last status with an error',
