@@ -13,16 +13,17 @@ import { bridge } from '../../lib/bridge'
 import { AgentBadge } from '../../components/marks'
 import { Button, IconButton, MenuDivider, MenuItem, Popover, cx } from '../../components/ui'
 import { NewPaneMenu } from './Toolbar'
-import { openPaths, returnedText } from './returned'
+import { openCwds, openPaths, returnedText } from './returned'
 
 export function ReturnedPane({ pane, focused }: { pane: ReturnedPaneInfo; focused: boolean }): React.JSX.Element {
   const section = useRef<HTMLElement>(null)
+  const paneActions = useRef<HTMLButtonElement>(null)
   const { focus, removeSession, startReturned } = useSessions()
   const { maximizedId, toggleMaximize } = useUi()
   const [busy, setBusy] = useState(false)
   const [newPaneOpen, setNewPaneOpen] = useState(false)
   const { id, agent, cwd } = pane
-  const folder = useSessions((s) => paneFolder(pane, openPaths(s)))
+  const folder = useSessions((s) => paneFolder(pane, openPaths(s), openCwds(s), openPaths(s)))
   const { line, button, looks } = returnedText(pane, useNow())
 
   // The pane takes the keys away from the terminal that had them, but gives them to no button.
@@ -65,11 +66,12 @@ export function ReturnedPane({ pane, focused }: { pane: ReturnedPaneInfo; focuse
           {folder}
         </span>
         <div className="ml-auto flex shrink-0 items-center gap-0.5 opacity-70 transition-opacity group-hover:opacity-100">
-          <Popover
-            align="end"
-            testId="returned-pane-actions-menu"
+          <div className="@[12rem]:hidden">
+            <Popover
+              align="end"
+              testId="returned-pane-actions-menu"
             button={({ toggle, open }) => (
-              <IconButton onClick={toggle} active={open} title="More" aria-label="Pane actions">
+              <IconButton ref={paneActions} onClick={toggle} active={open} title="More" aria-label="Pane actions">
                 <Ellipsis size={15} />
               </IconButton>
             )}
@@ -104,16 +106,17 @@ export function ReturnedPane({ pane, focused }: { pane: ReturnedPaneInfo; focuse
                 />
               </div>
             )}
-          </Popover>
+            </Popover>
+          </div>
           <IconButton
             onClick={() => toggleMaximize(id)}
             title={maximizedId === id ? 'Restore' : 'Maximize'}
             aria-label={maximizedId === id ? 'Restore pane' : 'Maximize pane'}
-            className="@max-[20rem]:hidden"
+            className="@max-[12rem]:hidden"
           >
             {maximizedId === id ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
           </IconButton>
-          <NewPaneMenu compact preferredProject={pane.project ?? pane.cwd} open={newPaneOpen} onOpenChange={setNewPaneOpen} />
+          <NewPaneMenu compact preferredProject={pane.project ?? pane.cwd} open={newPaneOpen} onOpenChange={setNewPaneOpen} buttonClassName="@max-[12rem]:hidden" focusFallback={() => paneActions.current} />
           <IconButton onClick={() => void removeSession(id)} title="Close pane" aria-label="Close pane">
             <X size={14} />
           </IconButton>

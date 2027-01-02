@@ -64,6 +64,8 @@ interface PopoverProps {
   testId?: string
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  /** Where Escape puts the keys when the opening button itself is not shown. */
+  focusFallback?: () => HTMLElement | null
 }
 
 /**
@@ -71,7 +73,7 @@ interface PopoverProps {
  * pane cannot cut it off, and stays next to its button in the page, so Tab goes from one to the
  * other. Kept inside the window. Closes on outside click or Escape.
  */
-export function Popover({ button, children, align = 'start', width = 260, testId, open: controlledOpen, onOpenChange }: PopoverProps): React.JSX.Element {
+export function Popover({ button, children, align = 'start', width = 260, testId, open: controlledOpen, onOpenChange, focusFallback }: PopoverProps): React.JSX.Element {
   const [innerOpen, setInnerOpen] = useState(false)
   const open = controlledOpen ?? innerOpen
   const setOpen = (next: boolean | ((now: boolean) => boolean)): void => {
@@ -123,7 +125,9 @@ export function Popover({ button, children, align = 'start', width = 260, testId
       // The top-layer panel is gone with the key, so give the keys back to the button that opened it.
       window.setTimeout(() => {
         const anchor = ref.current?.querySelector(':scope > button')
-        if (anchor instanceof HTMLElement) anchor.focus()
+        const shown = anchor instanceof HTMLElement && anchor.getClientRects().length > 0 && !(anchor instanceof HTMLButtonElement && anchor.disabled)
+        const target = shown ? anchor : focusFallback?.()
+        if (target instanceof HTMLElement) target.focus()
       }, 0)
     }
     window.addEventListener('mousedown', onDown)
@@ -132,7 +136,7 @@ export function Popover({ button, children, align = 'start', width = 260, testId
       window.removeEventListener('mousedown', onDown)
       window.removeEventListener('keydown', onKey)
     }
-  }, [open])
+  }, [open, focusFallback])
 
   return (
     <div ref={ref} className="relative no-drag">
