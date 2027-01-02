@@ -156,6 +156,30 @@ describe('the list of panes', () => {
     expect(saved().map((p) => [p.agent, p.chat])).toEqual([['copilot', CHAT]])
   })
 
+  it('forgets a Copilot chat when Backspace removed a whole emoji before /clear', async () => {
+    const first = app()
+    const id = await first.start('copilot')
+    first.manager.onHook(id, 'UserPromptSubmit', { session_id: CHAT, prompt: 'x' })
+    first.manager.write(id, '\u{1f600}')
+    first.manager.write(id, '\x7f')
+    first.manager.write(id, '/clear')
+    first.manager.write(id, '\r')
+    first.quit()
+    expect(saved().map((p) => [p.agent, p.chat])).toEqual([['copilot', null]])
+  })
+
+  it('keeps the earlier pasted lines when Ctrl+U clears the current Copilot line', async () => {
+    const first = app()
+    const id = await first.start('copilot')
+    first.manager.onHook(id, 'UserPromptSubmit', { session_id: CHAT, prompt: 'x' })
+    first.manager.write(id, '\x1b[200~before\n\x1b[201~')
+    first.manager.write(id, '\x15')
+    first.manager.write(id, '/clear')
+    first.manager.write(id, '\r')
+    first.quit()
+    expect(saved().map((p) => [p.agent, p.chat])).toEqual([['copilot', CHAT]])
+  })
+
   it('keeps the draft note when double Escape interrupts working Copilot', async () => {
     const first = app()
     const id = await first.start('copilot')

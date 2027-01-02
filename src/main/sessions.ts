@@ -84,6 +84,15 @@ const LATE_ENDS = ['StopFailure', 'Interrupt']
 /** Claude Code tells itself in a prompt like this that a helper or a command in the background is done. Nobody typed it. */
 const isOwnNote = (prompt: unknown) => typeof prompt === 'string' && prompt.startsWith('<task-notification>')
 
+/** Unicode grapheme segmentation for Backspace: one press removes what the person saw as one character. */
+const graphemeSegments = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+function withoutLastGrapheme(text: string): string {
+  let start = text.length
+  for (const part of graphemeSegments.segment(text)) start = part.index
+  return text.slice(0, start)
+}
+
 /** Whether this end is known to be about another turn or a helper. */
 function isOfAnotherTurn(event: string, payload: Record<string, unknown>, promptId: unknown): boolean {
   if (!LATE_ENDS.includes(event)) return false
@@ -1066,13 +1075,13 @@ export class SessionManager {
     const typed = unsent ? keys.replace(/\r/g, '\n') : keys
     for (const ch of typed) {
       if (s.info.agent === 'copilot' && ch === '\x15') {
-        // Ctrl+U clears the line. Two Escapes can clear it too, or stop a turn and keep it, and the keys
-        // do not say which: the text then counts as still there.
-        s.typed = ''
+        // Ctrl+U clears the current line and keeps the earlier lines of a paste. Two Escapes can clear
+        // the line too, or stop a turn and keep it, and the keys do not say which: that text counts as still there.
+        s.typed = s.typed.slice(0, s.typed.lastIndexOf('\n') + 1)
       } else if (ch === '\r') {
         if (s.typed.trim()) submitted = s.typed.trim().slice(0, MAX_PROMPT)
         s.typed = ''
-      } else if (ch === '\x7f' || ch === '\b') s.typed = s.typed.slice(0, -1)
+      } else if (ch === '\x7f' || ch === '\b') s.typed = withoutLastGrapheme(s.typed)
       else if (ch >= ' ' || ch === '\n') {
         s.typed += ch
         if (s.state !== 'waiting') s.drafted = true
