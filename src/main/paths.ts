@@ -5,7 +5,6 @@
 import { realpathSync } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { runFolderRead } from './folder-exists'
 
 /**
  * The path with every symlink resolved, up to the deepest part that exists: a folder that is not there
@@ -35,7 +34,7 @@ async function canonicalLater(p: string): Promise<string> {
   let cur = abs
   for (;;) {
     try {
-      return join(await runFolderRead(() => realpath(cur)), ...rest.reverse())
+      return join(await realpath(cur), ...rest.reverse())
     } catch {
       const up = dirname(cur)
       if (up === cur) return abs
@@ -50,7 +49,7 @@ const pendingIdentities = new Map<string, Promise<FolderIdentity | null>>()
 
 async function readIdentity(p: string): Promise<FolderIdentity | null> {
   const real = await canonicalLater(p)
-  const info = await runFolderRead(() => stat(real))
+  const info = await stat(real)
   if (!info.isDirectory()) return null
   return { key: `${info.dev}:${info.ino}`, path: real }
 }

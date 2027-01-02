@@ -7,54 +7,6 @@ export type FolderState = 'folder' | 'missing' | 'not-folder' | 'unknown'
 
 const defaultStat: FolderStat = (path) => stat(path)
 const WAITING_ROW_MS = 3000
-const FOLDER_READS_AT_ONCE = 2
-
-interface FolderRead {
-  run: () => Promise<unknown>
-  resolve: (value: unknown) => void
-  reject: (err: unknown) => void
-}
-
-const waitingFolderReads: FolderRead[] = []
-let activeFolderReads = 0
-
-function pumpFolderReads(): void {
-  while (activeFolderReads < FOLDER_READS_AT_ONCE && waitingFolderReads.length > 0) {
-    const read = waitingFolderReads.shift()!
-    activeFolderReads++
-    let answer: Promise<unknown>
-    try {
-      answer = read.run()
-    } catch (err) {
-      activeFolderReads--
-      read.reject(err)
-      continue
-    }
-    void answer.then(
-      (value) => {
-        activeFolderReads--
-        read.resolve(value)
-        pumpFolderReads()
-      },
-      (err) => {
-        activeFolderReads--
-        read.reject(err)
-        pumpFolderReads()
-      }
-    )
-  }
-}
-
-/**
- * Runs one folder question behind the limit every such question shares. Two dead disks can hold their own
- * reads, never the file workers the Files panel and the editor need as well.
- */
-export function runFolderRead<T>(run: () => Promise<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    waitingFolderReads.push({ run: run as () => Promise<unknown>, resolve: (value) => resolve(value as T), reject })
-    pumpFolderReads()
-  })
-}
 
 /** The answer for one stat call. Only a missing path, a missing parent or a non-folder is "not there". */
 export function folderStateAnswer<T>(run: () => Promise<T>, isFolder: (value: T) => boolean): Promise<FolderState> {
@@ -89,8 +41,7 @@ interface Entry {
 /**
  * Shares one answer with every caller of the same path, and starts at most `limit` stats at once.
  * Queued paths keep their order; a caller of a queued or running path joins that same answer.
- * The disk reads share one limit of two with folder identities. Two dead disks stop later checks until
- * one answers: a timeout only ends the caller's wait, never the stat.
+ * Two dead disks stop later checks until one answers: a timeout only ends the caller's wait, never the stat.
  */
 export function createFolderExistsChecker(statFn: FolderStat = defaultStat, limit = 2): FolderExistsChecker {
   const pending = new Map<string, Entry>()
@@ -102,7 +53,7 @@ export function createFolderExistsChecker(statFn: FolderStat = defaultStat, limi
       const entry = queue.shift()!
       entry.queued = false
       active++
-      void runFolderRead(() => folderStateAnswer(() => statFn(entry.path), (value) => value.isDirectory())).then(
+      void folderStateAnswer(() => statFn(entry.path), (value) => value.isDirectory()).then(
         (answer) => {
           active--
           pending.delete(entry.path)

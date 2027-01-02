@@ -46,10 +46,9 @@ it('counts a check over 3 seconds as unknown for that caller without freeing its
   vi.useFakeTimers()
   try {
     const started: string[] = []
-    const gates = new Map<string, (value: { isDirectory: () => boolean }) => void>()
     const stat: FolderStat = (path) => {
       started.push(path)
-      return new Promise((resolve) => gates.set(path, resolve))
+      return new Promise(() => {})
     }
     const checker = createFolderExistsChecker(stat, 2)
     let first: boolean | undefined
@@ -70,13 +69,6 @@ it('counts a check over 3 seconds as unknown for that caller without freeing its
     void checker.check('/three')
     await vi.advanceTimersByTimeAsync(6100)
     expect(started).toEqual(['/one', '/two'])
-
-    // Let everything finish so the shared limiter is empty for the next test.
-    gates.get('/one')!({ isDirectory: () => true })
-    gates.get('/two')!({ isDirectory: () => true })
-    await vi.advanceTimersByTimeAsync(0)
-    gates.get('/three')?.({ isDirectory: () => true })
-    await vi.advanceTimersByTimeAsync(0)
   } finally {
     vi.useRealTimers()
   }
@@ -109,10 +101,6 @@ it('drops a queued check after its waiting caller times out', async () => {
     void checker.check('/three')
     await vi.advanceTimersByTimeAsync(0)
     expect(started).toEqual(['/one', '/two', '/three'])
-
-    gates.get('/two')!({ isDirectory: () => true })
-    gates.get('/three')!({ isDirectory: () => true })
-    await vi.advanceTimersByTimeAsync(0)
   } finally {
     vi.useRealTimers()
   }
