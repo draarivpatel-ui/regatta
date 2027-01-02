@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import '../../src/renderer/src/styles/theme.css'
+import './shots.css'
 
 ;(window as any).regatta = {
   invoke: async () => [],
