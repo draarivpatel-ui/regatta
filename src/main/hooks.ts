@@ -3,6 +3,9 @@
 
 import { createServer, type Server } from 'node:http'
 import { randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 /** May return a promise; for the events in AWAITED_EVENTS the server answers only once it settles. */
 export type HookListener = (sessionId: string, event: string, payload: unknown) => void | Promise<void>
@@ -37,6 +40,14 @@ function isSince(version: string | null, since: [number, number, number]): boole
 }
 
 const TOOL_EVENTS = new Set(['PreToolUse', 'PostToolUse'])
+
+/** The session hook events Copilot CLI shares with the shape Claude Code uses. */
+const COPILOT_EVENTS = ['SessionStart', 'UserPromptSubmit', 'Stop', 'SessionEnd'] as const
+
+export interface CopilotPlugin {
+  dir: string
+  cleanup: () => void
+}
 
 /**
  * Hooks the agent waits for: Claude Code does not start a turn until UserPromptSubmit returns, and does
@@ -133,5 +144,46 @@ export class HookServer {
   codexArgs(sessionId: string): string[] {
     const parts = ['curl', '-s', '-m', '2', '-X', 'POST', '-H', 'Content-Type: application/json', this.url(sessionId, 'notify'), '--data-binary']
     return ['-c', `notify=[${parts.map((p) => JSON.stringify(p)).join(',')}]`]
+  }
+
+  /**
+   * A hook plugin for one Copilot pane. It is a legacy plugin because that format reads a root hooks.json;
+   * nothing is written under COPILOT_HOME or ~/.copilot. Every event has a one second cap: Copilot never waits
+   * on Regatta for a checkpoint, and a timeout is fail-open by Copilot's own rules.
+   */
+  copilotPlugin(sessionId: string): CopilotPlugin {
+    const dir = mkdtempSync(join(tmpdir(), 'regatta-copilot-'))
+    try {
+      writeFileSync(join(dir, 'plugin.json'), JSON.stringify({
+        name: 'regatta-status',
+        version: '1.0.0',
+        description: 'Reports Copilot session events to this Regatta window.',
+        hooks: 'hooks.json'
+      }), { mode: 0o600 })
+      const hooks: Record<string, unknown[]> = {}
+      for (const event of COPILOT_EVENTS) {
+        hooks[event] = [{ type: 'http', url: this.url(sessionId, event), timeoutSec: 1 }]
+      }
+      // Background shell and subagent notifications are not useful pane states. The two user dialogs are.
+      hooks['notification'] = [{
+        type: 'http',
+        url: this.url(sessionId, 'Notification'),
+        timeoutSec: 1,
+        matcher: 'permission_prompt|elicitation_dialog'
+      }]
+      writeFileSync(join(dir, 'hooks.json'), JSON.stringify({ version: 1, hooks }), { mode: 0o600 })
+    } catch (err) {
+      rmSync(dir, { recursive: true, force: true })
+      throw err
+    }
+    let cleaned = false
+    return {
+      dir,
+      cleanup: () => {
+        if (cleaned) return
+        cleaned = true
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
   }
 }

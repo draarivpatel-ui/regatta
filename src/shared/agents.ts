@@ -29,6 +29,19 @@ export const AGENTS: Record<BuiltInAgentKind, AgentDefinition> = {
     // https://github.com/openai/codex
     install: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh'
   },
+  copilot: {
+    kind: 'copilot',
+    name: 'GitHub Copilot',
+    short: 'copilot',
+    command: 'copilot',
+    args: [],
+    monogram: 'Co',
+    color: '#38bdf8',
+    lightColor: '#075985',
+    signals: 'hooks',
+    // https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli
+    install: 'npm install -g @github/copilot'
+  },
   gemini: {
     kind: 'gemini',
     name: 'Gemini CLI',
@@ -210,6 +223,7 @@ export function customAgentDefinition(config: CustomAgentConfig): AgentDefinitio
 export const AGENT_ORDER: AgentKind[] = [
   'claude',
   'codex',
+  'copilot',
   'gemini',
   'grok',
   'cursor',

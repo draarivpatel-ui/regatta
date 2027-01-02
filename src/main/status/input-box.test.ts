@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentKind } from '../../shared/types'
 import { inputBoxOpen, knowsInputBox } from './input-box'
-import { CLAUDE, CODEX, GEMINI, OPENCODE, QWEN, AIDER, TEST_AGENT, READY } from './input-box.screens'
+import { CLAUDE, CODEX, COPILOT, GEMINI, OPENCODE, QWEN, AIDER, TEST_AGENT, READY } from './input-box.screens'
 
 const opens = (agent: AgentKind, screen: string): boolean => inputBoxOpen(agent, screen.split('\n'))
 
@@ -23,6 +23,7 @@ describe('the input box of a fresh agent', () => {
     ['codex', CODEX.replace('Ask Codex to do anything', 'fix the tests')],
     ['gemini', GEMINI.replace('  Type your message or @path/to/file', 'fix the tests')],
     ['qwen', QWEN.replace('  Type your message or @path/to/file', 'fix the tests')],
+    ['copilot', COPILOT.replace('\n❯\n', '\n❯ fix the tests\n')],
     ['aider', `${AIDER}fix the tests`],
     ['fake', `${TEST_AGENT}fix the tests`]
   ] as Array<[AgentKind, string]>)('%s: not open with something typed into it', (agent, screen) => {
