@@ -42,6 +42,8 @@ const IGNORED_NAMES_AT_MOST = 2
 const IGNORED_CHECK_BATCH = 1_000
 /** How many nested node_modules levels are looked through for a checkout before the scan says it cannot know. */
 const MODULES_LEVELS_AT_MOST = 4
+/** One limit across the whole lane, not another pool of workers for each nested install. */
+const PACKAGE_READS_AT_ONCE = 32
 
 const REPOSITORY_GONE = 'Its repository is gone, so git cannot check it. Delete it in Finder if you are sure.'
 const NOT_LISTED = 'Its repository does not list it as a worktree any more, so git cannot check it. Delete it in Finder if you are sure.'
@@ -747,25 +749,47 @@ async function hasTrackedFiles(real: string, path: string, deadline: number): Pr
  * becomes unknown rather than looking unchanged.
  */
 async function hasClonedPackage(modules: string, deadline: number): Promise<boolean> {
-  const scan = async (folder: string, level: number): Promise<boolean> => {
-    if (await pathExists(join(folder, '.git'))) return true
-    for (const name of await readdir(folder)) {
-      ignoredBudgetLeft(deadline)
-      const path = join(folder, name)
-      if (await pathExists(join(path, '.git'))) return true
-      if (!(await isRealFolder(path))) continue
-      if (name.startsWith('@') || name === '.pnpm') {
-        if (await scan(path, level)) return true
-        continue
+  type Visit = { path: string; level: number; kind: 'container' | 'package' | 'link' }
+  const pending: Visit[] = [{ path: modules, level: 0, kind: 'container' }]
+  const scan = async ({ path, level, kind }: Visit): Promise<boolean> => {
+    if (kind === 'link') {
+      // A linked checkout counts, but never walk the target's dependencies.
+      try {
+        await lstatLater(join(path, '.git'))
+        return true
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code
+        if (code === 'ENOENT' || code === 'ENOTDIR') return false
+        throw err
       }
-      const nested = join(path, 'node_modules')
-      if (!(await isRealFolder(nested))) continue
-      if (level >= MODULES_LEVELS_AT_MOST) throw new Error('git ignored-file scan reached its node_modules depth bound')
-      if (await scan(nested, level + 1)) return true
+    }
+    const store = basename(path) === '.pnpm'
+    for (const entry of await readdir(path, { withFileTypes: true })) {
+      ignoredBudgetLeft(deadline)
+      const name = entry.name.toLowerCase()
+      if (name === '.git') return true
+      if (kind === 'package' && name !== 'node_modules') continue
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
+      const child = join(path, entry.name)
+      if (entry.isSymbolicLink()) {
+        pending.push({ path: child, level, kind: 'link' })
+      } else if (kind === 'package') {
+        if (level >= MODULES_LEVELS_AT_MOST) throw new Error('git ignored-file scan reached its node_modules depth bound')
+        pending.push({ path: child, level: level + 1, kind: 'container' })
+      } else {
+        // In the pnpm store @scope+name@version is a package, not a scope.
+        const container = name === '.pnpm' || (!store && name.startsWith('@'))
+        pending.push({ path: child, level, kind: container ? 'container' : 'package' })
+      }
     }
     return false
   }
-  return scan(modules, 0)
+  while (pending.length) {
+    ignoredBudgetLeft(deadline)
+    const batch = pending.splice(-PACKAGE_READS_AT_ONCE)
+    if ((await Promise.all(batch.map(scan))).some(Boolean)) return true
+  }
+  return false
 }
 
 /**
