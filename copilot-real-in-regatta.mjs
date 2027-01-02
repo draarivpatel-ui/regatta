@@ -294,10 +294,10 @@ async function escapeTrustRun() {
 }
 
 async function typeSlash(t, command) {
-  await t.pane(0).locator('.xterm').click()
-  await t.win.keyboard.type(command, { delay: 90 })
-  await t.win.waitForTimeout(400)
-  await t.win.keyboard.press('Enter')
+  // The keyboard path can drop letters while Copilot opens its slash menu. This is the same IPC the pane's
+  // key handler uses, with the whole command in one write; what runs afterwards is still the real CLI.
+  const id = await t.sessionId(0)
+  await t.win.evaluate(([session, text]) => window.regatta.send('session:write', session, text), [id, `${command}\r`])
 }
 
 async function commandScreen(t, command, name, expectRe) {
