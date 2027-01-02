@@ -42,6 +42,8 @@ function writeLastAgent(kind: AgentKind): void {
 
 export interface SpotFixBoxProps {
   pick: SpotFixPick
+  /** The project a send will change, already made distinct among the open projects. */
+  projectName?: string
   anchor: SpotFixAnchor
   /** Installed agents that a Spot fix can use. */
   agents: DetectedAgent[]
@@ -52,7 +54,7 @@ export interface SpotFixBoxProps {
 }
 
 /** A small card anchored near the picked element. Escape or Cancel closes it. */
-export function SpotFixBox({ pick, anchor, agents, error, onSend, onCancel }: SpotFixBoxProps): React.JSX.Element {
+export function SpotFixBox({ pick, projectName, anchor, agents, error, onSend, onCancel }: SpotFixBoxProps): React.JSX.Element {
   const [note, setNote] = useState('')
   const [agent, setAgent] = useState<AgentKind>(readLastAgent() ?? agents[0]?.kind ?? 'claude')
 
@@ -92,6 +94,12 @@ export function SpotFixBox({ pick, anchor, agents, error, onSend, onCancel }: Sp
           <span className="text-[13px] leading-none">×</span>
         </IconButton>
       </div>
+
+      {projectName && (
+        <p data-testid="spotfix-box-project" className="mb-2 truncate text-[11px] text-faint" title={projectName}>
+          Will change {projectName}
+        </p>
+      )}
 
       <label className="block text-[11.5px] text-muted" htmlFor="spotfix-note">
         What should change?

@@ -2,6 +2,7 @@
 
 import { spawn, type ChildProcess } from 'node:child_process'
 import type { AgentKind } from '../../shared/types'
+import { agentDefinition, canRunTasks } from '../../shared/agents'
 import { promptArg } from '../chat/args'
 import { supervise } from './procgroup'
 import type { GroupSupervisor } from './procgroup'
@@ -232,6 +233,7 @@ function parseFakeCommandLine(line: string): ParsedCommand | null {
 
 /** Command line arguments for an agent in headless mode. Pure, unit tested. */
 export function headlessArgs(agent: AgentKind, prompt: string, cwd: string, allowCommands: boolean): string[] {
+  if (!canRunTasks(agent)) throw new Error(`${agentDefinition(agent).name} cannot race yet`)
   switch (agent) {
     case 'claude': {
       const permMode = allowCommands ? 'bypassPermissions' : 'acceptEdits'
@@ -273,6 +275,7 @@ export function headlessArgs(agent: AgentKind, prompt: string, cwd: string, allo
       const agentNames: Partial<Record<AgentKind, string>> = {
         claude: 'Claude Code',
         codex: 'Codex',
+        copilot: 'GitHub Copilot',
         gemini: 'Gemini CLI',
         grok: 'Grok',
         cursor: 'Cursor Agent',

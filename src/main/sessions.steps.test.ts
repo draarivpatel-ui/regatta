@@ -1,8 +1,13 @@
 // Tests for how SessionManager drives checkpoint steps: the opening snapshot comes before submitted input
 // reaches the agent (finding 8), and Claude Code steps follow hook events, not status changes (finding 16).
 
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { DetectedAgent } from '../shared/types'
+import { Checkpoints } from './checkpoints'
 
 interface FakePty {
   pid: number
@@ -53,7 +58,7 @@ function agent(kind: DetectedAgent['kind'], signals: DetectedAgent['signals']): 
     signals,
     installed: true,
     path: `/bin/${kind}`,
-    version: null
+    version: kind === 'copilot' ? 'GitHub Copilot CLI 1.0.129.' : null
   }
 }
 
@@ -90,7 +95,7 @@ function setup(a: DetectedAgent, start: (...args: unknown[]) => Promise<void> | 
   const manager = new SessionManager({
     env: () => ({}),
     agents: () => [a],
-    hooks: { claudeSettings: () => '{}', codexArgs: () => [] } as never,
+    hooks: { claudeSettings: () => '{}', codexArgs: () => [], copilotPlugin: () => ({ dir: '/tmp/regatta-copilot-test-plugin', cleanup: () => {} }) } as never,
     workspaceRoot: () => '/tmp',
     emit: (channel, payload) => {
       if (channel === 'session:data') output.push(payload)
@@ -677,8 +682,8 @@ describe('an Enter while the step of a prompt being typed still opens', () => {
 describe('recording the folder when a pane opens', () => {
   it('asks for it with the folder of an agent pane, never for a terminal', async () => {
     const { manager, steps, calls } = setup(agent('gemini', 'output'), () => {})
-    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, cwd: '/tmp/project' })
-    expect(steps.prepare.mock.calls).toEqual([[info.id, '/tmp/project']])
+    const info = await manager.create({ agent: 'gemini', cols: 80, rows: 24, cwd: '/tmp' })
+    expect(steps.prepare.mock.calls).toEqual([[info.id, '/tmp']])
     expect(calls).toEqual([])
     expect(steps.release).not.toHaveBeenCalled()
     manager.remove(info.id)
@@ -1534,13 +1539,13 @@ describe('the end of a turn of Codex (as 0.180.0 reports and paints it)', () => 
     'Generate a concise, single-line task title of at most 36 characters and under five words where possible. Start with an imperative verb. Do not answer the request.\n\nUser prompt:\n'
   const end = (messages: string[], client: object = { client: 'codex-tui' }) => ({ type: 'agent-turn-complete', ...client, 'input-messages': messages })
 
-  async function atWork() {
+  async function atWork(screen = BUSY) {
     const made = setup(agent('codex', 'notify'), () => {})
     const { id } = await made.manager.create({ agent: 'codex', cols: 80, rows: 24 })
     const pty = ptys[0]!
     made.manager.write(id, 'write a.txt\r')
     await flush()
-    pty.data(BUSY)
+    pty.data(screen)
     await vi.waitUntil(() => made.manager.get(id)!.status.reason.startsWith('busy'))
     return { ...made, id, pty, state: () => made.manager.get(id)!.status.state }
   }
@@ -1571,11 +1576,47 @@ describe('the end of a turn of Codex (as 0.180.0 reports and paints it)', () => 
     expect([state(), calls]).toEqual(['idle', ['start', 'end']])
   })
 
+  it('stays the end when a busy computer paints the last sign of work late, but not when the next turn counts from 0', async () => {
+    const at = (seconds: number) => BUSY.replace('2s', `${seconds}s`)
+    const { manager, calls, id, pty, state } = await atWork()
+    manager.onHook(id, 'notify', end(['write a.txt']))
+    await new Promise((r) => setTimeout(r, 600))
+    pty.data(at(3))
+    await new Promise((r) => setTimeout(r, 200))
+    pty.data(DONE)
+    await new Promise((r) => setTimeout(r, 200))
+    expect([state(), calls]).toEqual(['idle', ['start', 'end']])
+    pty.data(at(0))
+    await vi.waitUntil(() => state() === 'working')
+    expect(calls).toEqual(['start', 'end', 'start'])
+  })
+
+  it('does not read ready when a queued turn first appears at the seconds of the one before', async () => {
+    const one = BUSY.replace('2s', '1s')
+    const { manager, calls, id, pty, state } = await atWork(one)
+    manager.write(id, 'next\r')
+    manager.onHook(id, 'notify', end(['write a.txt']))
+    await new Promise((r) => setTimeout(r, 1100))
+    pty.data(one)
+    await vi.waitUntil(() => state() === 'working')
+    expect(calls).toEqual(['start', 'end', 'start'])
+  })
+
+  it('still ignores a late paint at the same seconds when no turn waited', async () => {
+    const one = BUSY.replace('2s', '1s')
+    const { manager, calls, id, pty, state } = await atWork(one)
+    manager.onHook(id, 'notify', end(['write a.txt']))
+    await new Promise((r) => setTimeout(r, 1100))
+    pty.data(one)
+    await new Promise((r) => setTimeout(r, 200))
+    expect([state(), calls]).toEqual(['idle', ['start', 'end']])
+  })
+
   it('is over when Codex goes on with a prompt that waited, or with the next one', async () => {
     const { manager, calls, id, pty, state } = await atWork()
     manager.onHook(id, 'notify', end(['write a.txt']))
     await new Promise((r) => setTimeout(r, 600))
-    pty.data(BUSY)
+    pty.data(BUSY.replace('2s', '0s')) // the next turn counts from 0
     await vi.waitUntil(() => state() === 'working')
     expect(calls).toEqual(['start', 'end', 'start'])
     manager.onHook(id, 'notify', end(['write a.txt', 'the one that waited']))
@@ -1584,3 +1625,102 @@ describe('the end of a turn of Codex (as 0.180.0 reports and paints it)', () => 
     expect(calls).toEqual(['start', 'end', 'start', 'end', 'start'])
   })
 })
+
+it('gives the next Copilot prompt its own step after an answer describing the interrupt key', async () => {
+  vi.useFakeTimers()
+  try {
+    const { manager, calls } = setup(agent('copilot', 'hooks'), () => {}, undefined, 8)
+    const info = await manager.create({ agent: 'copilot', cols: 80, rows: 24 })
+    manager.write(info.id, 'explain the shortcut\r')
+    await vi.advanceTimersByTimeAsync(200)
+    const box = `╻${'▄'.repeat(79)}\r\n┃\r\n╹${'▀'.repeat(79)}\r\n Interactive · Manual Approval`
+    ptys[0]!.data(`Press Ctrl+C to interrupt it when you are done\r\n${box}`)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(manager.get(info.id)?.status.state).toBe('idle')
+    manager.write(info.id, 'change a file\r')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(calls).toEqual(['start', 'end', 'start'])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('the first Copilot prompt makes one undo step that holds every edit', async () => {
+  const project = mkdtempSync(join(tmpdir(), 'regatta-copilot-step-'))
+  const base = mkdtempSync(join(tmpdir(), 'regatta-copilot-step-store-'))
+  onTestFinished(() => {
+    for (const dir of [project, base]) rmSync(dir, { recursive: true, force: true })
+  })
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: project, timeout: 5000 })
+  writeFileSync(join(project, 'a.txt'), 'before a\n')
+  writeFileSync(join(project, 'b.txt'), 'before b\n')
+  const store = new Checkpoints({ baseDir: () => base, emitChanged() {} })
+  const { manager, steps } = setup(agent('copilot', 'hooks'), () => {})
+  steps.prepare.mockImplementation((id: unknown, cwd: unknown) => void store.prepare(String(id), String(cwd)))
+  steps.release.mockImplementation((id: unknown) => store.release(String(id)))
+  steps.start.mockImplementation((id: unknown, kind: unknown, cwd: unknown, label: unknown) => store.stepStart(String(id), kind as DetectedAgent['kind'], String(cwd), String(label)))
+  steps.end.mockImplementation((id: unknown) => store.stepEnd(String(id)))
+  const info = await manager.create({ agent: 'copilot', cwd: project, cols: 80, rows: 24 })
+  const pty = ptys[0]!
+  manager.write(info.id, 'change both files\r')
+  await vi.waitUntil(() => pty.write.mock.calls.flat().includes('change both files\r'), { timeout: 5000 })
+
+  const chat = '550e8400-e29b-41d4-a716-446655440000'
+  await manager.onHook(info.id, 'SessionStart', { session_id: chat, source: 'new', initial_prompt: 'change both files' })
+  expect(manager.get(info.id)?.status.state).toBe('working')
+  await manager.onHook(info.id, 'UserPromptSubmit', { session_id: chat, prompt: 'change both files' })
+  expect(manager.get(info.id)?.status.state).toBe('working')
+  writeFileSync(join(project, 'a.txt'), 'agent a\n')
+  writeFileSync(join(project, 'b.txt'), 'agent b\n')
+  pty.data('Both files are changed.\r\n❯\r\n')
+  await vi.waitUntil(() => manager.get(info.id)?.status.state === 'idle', { timeout: 5000 })
+  await vi.waitUntil(() => store.list(info.id).length === 1, { timeout: 5000 })
+
+  expect(steps.start).toHaveBeenCalledTimes(1)
+  expect(steps.end).toHaveBeenCalledTimes(1)
+  const [step] = store.list(info.id)
+  expect(step?.files.map((file) => file.path).sort()).toEqual(['a.txt', 'b.txt'])
+  expect((await store.rollback(step!.id)).verified).toBe(true)
+  expect(readFileSync(join(project, 'a.txt'), 'utf8')).toBe('before a\n')
+  expect(readFileSync(join(project, 'b.txt'), 'utf8')).toBe('before b\n')
+}, 20_000)
+
+it('keeps hook-ended undo points in the repository of each project', async () => {
+  const projectA = mkdtempSync(join(tmpdir(), 'regatta-project-a-'))
+  const projectB = mkdtempSync(join(tmpdir(), 'regatta-project-b-'))
+  const base = mkdtempSync(join(tmpdir(), 'regatta-project-steps-'))
+  onTestFinished(() => {
+    for (const dir of [projectA, projectB, base]) rmSync(dir, { recursive: true, force: true })
+  })
+  for (const [dir, file, text] of [[projectA, 'a.txt', 'before a\n'], [projectB, 'b.txt', 'before b\n']] as const) {
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, timeout: 5000 })
+    writeFileSync(join(dir, file), text)
+  }
+  const store = new Checkpoints({ baseDir: () => base, emitChanged() {} })
+  const { manager, steps } = setup(agent('claude', 'hooks'), () => {})
+  steps.prepare.mockImplementation((id: unknown, cwd: unknown) => void store.prepare(String(id), String(cwd)))
+  steps.release.mockImplementation((id: unknown) => store.release(String(id)))
+  steps.start.mockImplementation((id: unknown, _kind: unknown, cwd: unknown, label: unknown) => store.stepStart(String(id), 'claude', String(cwd), String(label)))
+  steps.end.mockImplementation((id: unknown) => store.stepEnd(String(id)))
+  const first = await manager.create({ agent: 'claude', cwd: projectA, cols: 80, rows: 24 })
+  const second = await manager.create({ agent: 'claude', cwd: projectB, cols: 80, rows: 24 })
+  expect(manager.get(first.id)?.project).toBe(projectA)
+  expect(manager.get(second.id)?.project).toBe(projectB)
+
+  await manager.onHook(first.id, 'UserPromptSubmit', { prompt: 'change project a', prompt_id: 'a' })
+  writeFileSync(join(projectA, 'a.txt'), 'agent a\n')
+  await manager.onHook(first.id, 'Stop', { prompt_id: 'a' })
+  await manager.onHook(second.id, 'UserPromptSubmit', { prompt: 'change project b', prompt_id: 'b' })
+  writeFileSync(join(projectB, 'b.txt'), 'agent b\n')
+  await manager.onHook(second.id, 'Stop', { prompt_id: 'b' })
+
+  const stepA = store.list(first.id)[0]
+  const stepB = store.list(second.id)[0]
+  expect(stepA?.files.map((file) => file.path)).toEqual(['a.txt'])
+  expect(stepB?.files.map((file) => file.path)).toEqual(['b.txt'])
+  expect((await store.rollback(stepA!.id)).verified).toBe(true)
+  expect(readFileSync(join(projectA, 'a.txt'), 'utf8')).toBe('before a\n')
+  expect(readFileSync(join(projectB, 'b.txt'), 'utf8')).toBe('agent b\n')
+  expect((await store.rollback(stepB!.id)).verified).toBe(true)
+  expect(readFileSync(join(projectB, 'b.txt'), 'utf8')).toBe('before b\n')
+}, 20_000)

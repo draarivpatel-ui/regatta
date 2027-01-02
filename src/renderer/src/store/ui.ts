@@ -27,6 +27,8 @@ interface UiState {
   maximizedId: string | null
   sidebarOpen: boolean
   sidebarTab: 'preview' | 'fleet'
+  /** True once the person chose the tab, so a restored layout must not replace it. */
+  sidebarTabChosen: boolean
   sidePanel: SidePanel | null
   overlay: Overlay
   density: Density
@@ -40,6 +42,8 @@ interface UiState {
   toggleMaximize: (id: string) => void
   setSidebarOpen: (open: boolean) => void
   setSidebarTab: (tab: 'preview' | 'fleet') => void
+  /** Used when a layout comes back at the start: it does not count as the person's own choice. */
+  restoreSidebarTab: (tab: 'preview' | 'fleet') => void
   toggleSidePanel: (panel: SidePanel) => void
   openOverlay: (overlay: Overlay) => void
   setDensity: (density: Density) => void
@@ -53,6 +57,7 @@ export const useUi = create<UiState>((set) => ({
   maximizedId: null,
   sidebarOpen: true,
   sidebarTab: 'fleet',
+  sidebarTabChosen: false,
   sidePanel: null,
   overlay: null,
   density: 'auto',
@@ -63,7 +68,8 @@ export const useUi = create<UiState>((set) => ({
   setLayout: (layoutId, pinned = true) => set({ layoutId, layoutPinned: pinned, maximizedId: null }),
   toggleMaximize: (id) => set((s) => ({ maximizedId: s.maximizedId === id ? null : id })),
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
-  setSidebarTab: (sidebarTab) => set({ sidebarTab, sidebarOpen: true }),
+  setSidebarTab: (sidebarTab) => set({ sidebarTab, sidebarOpen: true, sidebarTabChosen: true }),
+  restoreSidebarTab: (sidebarTab) => set((s) => (s.sidebarTabChosen ? {} : { sidebarTab })),
   toggleSidePanel: (panel) => set((s) => ({ sidePanel: s.sidePanel === panel ? null : panel })),
   openOverlay: (overlay) => set({ overlay }),
   setDensity: (density) => set({ density }),

@@ -8,6 +8,7 @@ import {
   cpSync,
   existsSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -23,6 +24,7 @@ import {
   writeSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { performance } from 'node:perf_hooks'
 import { basename, dirname, join, resolve } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { emptyConfirmedTrash as emptyTrash } from '../../../test/confirm-trash'
@@ -30,12 +32,13 @@ import { supportsRelativeWorktrees } from '../../../test/git-features'
 
 // Hooks on rmSync and openSync, so a test can make something happen at the exact moment Empty trash deletes a
 // path or writes a file, and on renameSync and rmdirSync (`other`) so a crash sweep can stop at any step. They pass
-// every call through untouched unless a test sets `rmHook.fire`, `rmHook.open`, `rmHook.other` or `rmHook.readDir`.
+// every call through untouched unless a test sets `rmHook.fire`, `rmHook.open`, `rmHook.other`, `rmHook.readDir` or `rmHook.openDir`.
 const rmHook = vi.hoisted(() => ({
   fire: null as null | ((path: string) => void),
   open: null as null | ((path: string, flags: unknown) => void),
   other: null as null | ((op: 'rename' | 'rmdir', path: string) => void),
-  readDir: null as null | ((path: string) => void)
+  readDir: null as null | ((path: string) => void),
+  openDir: null as null | ((path: string) => void)
 }))
 vi.mock('node:fs', async (orig) => {
   const actual = await orig<typeof import('node:fs')>()
@@ -53,6 +56,11 @@ vi.mock('node:fs', async (orig) => {
       rmHook.readDir?.(String(args[0]))
       return Reflect.apply(actual.readdirSync, undefined, args)
     }) as typeof actual.readdirSync,
+    opendirSync: ((...args: unknown[]) => {
+      const handle = Reflect.apply(actual.opendirSync, undefined, args)
+      rmHook.openDir?.(String(args[0]))
+      return handle
+    }) as typeof actual.opendirSync,
     openSync: (path: Parameters<typeof actual.openSync>[0], flags?: Parameters<typeof actual.openSync>[1], mode?: Parameters<typeof actual.openSync>[2]) => {
       rmHook.open?.(String(path), flags)
       return actual.openSync(path, flags ?? 'r', mode)
@@ -85,7 +93,7 @@ import {
   addDetachedWorktree,
   addWorktree,
   commitAll,
-  emptyTrash as emptyWithoutConfirming,
+  emptyTrash as emptySelected,
   listTrash,
   LOST_ENTRY_RECORD,
   provideModules,
@@ -137,7 +145,7 @@ afterAll(() => {
     }
     rmSync(dir, { recursive: true, force: true })
   }
-})
+}, 60000)
 
 function makeRepo(): string {
   const dir = temp('regatta-trash-repo-')
@@ -824,6 +832,95 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
     expect(sh(['rev-list', 'refs/regatta/discarded/corrupt-meta-lane'], repo)).toContain(laneCommit)
   })
 
+  it('keeps the app responsive while listing a large trashed lane', async () => {
+    const { worktreesDir, path, record } = await makeLane('large-trash-lane')
+    const many = join(path, 'many')
+    mkdirSync(many)
+    writeFileSync(join(many, 'f000000'), 'x')
+    for (let index = 1; index < 100_000; index++) {
+      const target = join(many, `f${String(index).padStart(6, '0')}`)
+      if (index % 50_000 === 0) {
+        writeFileSync(target, 'x')
+      } else {
+        const source = join(many, `f${String(Math.floor(index / 50_000) * 50_000).padStart(6, '0')}`)
+        linkSync(source, target)
+      }
+    }
+    const moved = await trashOwnedWorktree(record)
+    expect(moved.status, moved.reason ?? undefined).toBe('trashed')
+
+    const started = performance.now()
+    let longestMs = 0
+    let lastProbe = started
+    let probing = true
+    const probe = (async () => {
+      while (probing) {
+        await new Promise((resolve) => setImmediate(resolve))
+        const now = performance.now()
+        longestMs = Math.max(longestMs, now - lastProbe)
+        lastProbe = now
+      }
+    })()
+    const listed = await listTrash(worktreesDir)
+    const ended = performance.now()
+    const elapsedMs = ended - started
+    longestMs = Math.max(longestMs, ended - lastProbe)
+    probing = false
+    await probe
+    console.log(`large trash list: longest pause ${longestMs.toFixed(1)} ms, list ${elapsedMs.toFixed(1)} ms`)
+
+    expect(listed).toHaveLength(1)
+    expect(listed[0]!.changedSinceMoved).toBe('unknown')
+    // One uninterrupted scan took about 2,000 ms. Shared test machines add pauses of their own.
+    expect(longestMs).toBeLessThan(500)
+  }, 180000)
+
+  it('says unknown when a folder inside the trashed lane cannot be read', async () => {
+    const { worktreesDir, path, record } = await makeLane('unreadable-trash-lane')
+    const closed = join(path, 'closed')
+    mkdirSync(closed)
+    writeFileSync(join(closed, 'work.txt'), 'work\n')
+    const moved = await trashOwnedWorktree(record)
+    expect(moved.status, moved.reason ?? undefined).toBe('trashed')
+    const closedNow = join(moved.trashPath!, 'closed')
+    chmodSync(closedNow, 0)
+    try {
+      const listed = await listTrash(worktreesDir)
+      expect(listed).toHaveLength(1)
+      expect(listed[0]!.changedSinceMoved).toBe('unknown')
+    } finally {
+      chmodSync(closedNow, 0o700)
+    }
+  }, 30000)
+
+  it('does not call a trashed lane unchanged when it disappears during the check', async () => {
+    const { worktreesDir, path, record } = await makeLane('vanishing-trash-lane')
+    const many = join(path, 'many')
+    mkdirSync(many)
+    for (let index = 0; index < 200; index++) writeFileSync(join(many, `f${index}`), 'x')
+    const moved = await trashOwnedWorktree(record)
+    expect(moved.status, moved.reason ?? undefined).toBe('trashed')
+    const trashed = moved.trashPath!
+    const away = join(temp('regatta-trash-vanished-'), 'away')
+    let opens = 0
+    rmHook.openDir = (dir) => {
+      if (dir !== join(trashed, 'many')) return
+      opens++
+      if (opens === 2) {
+        rmHook.openDir = null
+        renameSync(trashed, away)
+      }
+    }
+    try {
+      const listed = await listTrash(worktreesDir)
+      expect(opens).toBe(2)
+      expect(listed).toHaveLength(1)
+      expect(listed[0]!.changedSinceMoved).toBe('unknown')
+    } finally {
+      rmHook.openDir = null
+    }
+  }, 30000)
+
   it.skipIf(process.platform !== 'darwin')('skips the provided node_modules copy when checking changedSinceMoved', async () => {
     const { repo, worktreesDir, path, record } = await makeLane('modules-skip-lane')
     mkdirSync(join(repo, 'node_modules', 'pkg'), { recursive: true })
@@ -1007,7 +1104,7 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
 
     try {
       // The window does not send an entry that is in use. The person still reads why it stays.
-      const unsent = (await emptyWithoutConfirming(worktreesDir)).outcomes
+      const unsent = (await emptySelected(worktreesDir)).outcomes
       expect(unsent.find((o) => o.branch === branchB)?.reason).toContain('in use by')
       expect(unsent.find((o) => o.branch === branchA)?.reason).toContain('not selected for deletion')
       expect(existsSync(trashedA.trashPath!)).toBe(true)
@@ -1419,7 +1516,8 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
       worktreesDir,
       checkpointsDir: temp('regatta-trash-cp-'),
       accountsDir: temp('regatta-trash-acc-'),
-      inUse: () => []
+      inUse: () => [],
+      inUseOriginal: () => []
     }
     const afterRemove = await removeWorktrees(storageDeps, [wtPath2])
     expect(afterRemove.trash).toHaveLength(1)
@@ -1817,7 +1915,7 @@ describe('trash: the git folder, re-attached worktrees, the last check, keep ref
     expect(listed).toHaveLength(1)
     expect(listed[0]!.note).toBe(REATTACHED)
     // The window does not send this entry. The person still reads why it stays.
-    const unsent = await emptyWithoutConfirming(worktreesDir, withRepoLock)
+    const unsent = await emptySelected(worktreesDir, withRepoLock)
     expect(unsent.outcomes.map((o) => o.status)).toEqual(['skipped'])
     expect(unsent.outcomes[0]!.reason).toContain(REATTACHED)
     const { outcomes } = await emptyTrash(worktreesDir, withRepoLock)
@@ -2886,4 +2984,59 @@ describe('trash: the git folder, re-attached worktrees, the last check, keep ref
     }
     expect(imageHolds(img!, 'precious.txt')).toBe('on another volume\n')
   }, 60000)
+})
+
+describe('Empty trash confirmation', { timeout: 30_000 }, () => {
+  it('keeps a second project that arrived after the first window listed trash', async () => {
+    const { worktreesDir, record } = await makeLane('shown')
+    const first = await trashOwnedWorktree(record)
+    expect(first.status).toBe('trashed')
+    const shown = await listTrash(worktreesDir)
+    expect(shown.map((entry) => entry.trashPath)).toEqual([first.trashPath])
+
+    const repo = makeRepo()
+    const path = join(worktreesDir, 'late')
+    const branch = 'regatta/late'
+    await addWorktree(repo, path, branch, 'main')
+    writeFileSync(join(path, 'draft.txt'), 'uncommitted')
+    const late = await trashOwnedWorktree({ root: repo, path, branch, identity: worktreeIdentity(path), dir: worktreesDir })
+    expect(late.status).toBe('trashed')
+    const otherWindow = await listTrash(worktreesDir)
+    expect(otherWindow).toHaveLength(2)
+
+    const { outcomes } = await emptySelected(worktreesDir, withRepoLock, shown)
+    expect(existsSync(first.trashPath!)).toBe(false)
+    expect(readFileSync(join(late.trashPath!, 'draft.txt'), 'utf8')).toBe('uncommitted')
+    expect(outcomes.find((entry) => entry.trashPath === late.trashPath)).toMatchObject({ status: 'skipped', reason: expect.stringContaining('not selected') })
+  })
+
+  it('keeps a folder shown as in use even when the viewer exits before confirmation', async () => {
+    const { worktreesDir, record } = await makeLane('viewer')
+    const moved = await trashOwnedWorktree(record)
+    expect(moved.status).toBe('trashed')
+    const viewer = spawn('sleep', ['60'], { cwd: moved.trashPath!, stdio: 'ignore' })
+    const closed = new Promise<void>((resolve) => viewer.once('close', () => resolve()))
+    const shown = await listTrash(worktreesDir).finally(async () => {
+      viewer.kill()
+      await closed
+    })
+    expect(shown[0]?.inUse.some((name) => name.includes(String(viewer.pid)))).toBe(true)
+    const { outcomes } = await emptySelected(worktreesDir, withRepoLock, shown.filter((entry) => !entry.inUse.length))
+    expect(existsSync(moved.trashPath!)).toBe(true)
+    expect(outcomes[0]?.status).toBe('skipped')
+  })
+
+  it('rejects a different move recorded at the same place', async () => {
+    const { worktreesDir, record } = await makeLane('reused')
+    const moved = await trashOwnedWorktree(record)
+    expect(moved.status).toBe('trashed')
+    const shown = await listTrash(worktreesDir)
+    const file = join(shown[0]!.entryPath, 'entry.json')
+    const meta = JSON.parse(readFileSync(file, 'utf8')) as TrashEntryMeta
+    meta.movedAt = new Date(Date.parse(meta.movedAt) + 1000).toISOString()
+    writeFileSync(file, JSON.stringify(meta))
+    const { outcomes } = await emptySelected(worktreesDir, withRepoLock, shown)
+    expect(existsSync(moved.trashPath!)).toBe(true)
+    expect(outcomes[0]?.status).toBe('skipped')
+  })
 })

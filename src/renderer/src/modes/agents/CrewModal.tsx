@@ -93,7 +93,6 @@ export function CrewModal({ initialTeammate, onClose, onSave }: CrewModalProps):
   return (
     <Modal
       title={isEditing ? `Edit ${initialTeammate?.name}` : 'New crew member'}
-      subtitle="Crew members keep instructions and memory across conversations."
       onClose={onClose}
       testId="crew-modal"
       width={520}

@@ -11,7 +11,7 @@ import type { AgentKind, DetectedAgent } from '../shared/types'
 import { Checkpoints } from './checkpoints'
 import { RelayService } from './relay-service'
 import { SessionManager } from './sessions'
-import { CODEX, GEMINI, GEMINI_API_KEY, GEMINI_SIGN_IN, QWEN, QWEN_SIGN_IN, READY, UNKNOWN_MENU } from './status/input-box.screens'
+import { CODEX, COPILOT, COPILOT_TRUST, GEMINI, GEMINI_API_KEY, GEMINI_SIGN_IN, QWEN, QWEN_SIGN_IN, READY, UNKNOWN_MENU } from './status/input-box.screens'
 
 vi.setConfig({ testTimeout: 60_000 })
 
@@ -86,7 +86,7 @@ async function handover(kind: AgentKind, screens: string[], opts: { pasteDelay?:
     return env['AGENT_LOG']!
   }
   const agent = (of: AgentKind): DetectedAgent =>
-    ({ kind: of, name: of, short: of, command: of, args: [script], monogram: 'T', color: '#000000', signals: 'output', installed: true, path: process.execPath, version: null }) as DetectedAgent
+    ({ kind: of, name: of, short: of, command: of, args: [script], monogram: 'T', color: '#000000', signals: 'output', installed: true, path: process.execPath, version: of === 'copilot' ? 'GitHub Copilot CLI 1.0.129.' : null }) as DetectedAgent
   const checkpoints = new Checkpoints({ baseDir: () => join(base, 'checkpoints'), emitChanged: () => undefined, log: () => undefined })
   const manager = new SessionManager({
     env: () => ({ ...(process.env as Record<string, string>), ...env }),
@@ -194,6 +194,10 @@ describe.concurrent('a handover', () => {
 
   it('is left to the person when a question was there first', async () => {
     await offered(await handover('codex', ['Do you trust the files in this folder?\nPress enter to continue']), 'asked something first')
+  })
+
+  it('is never typed into the Copilot trust question above the empty box', async () => {
+    await offered(await handover('copilot', [`${COPILOT_TRUST}\n${COPILOT}`]), 'asked something first')
   })
 
   it('is left to the person when a narrow pane breaks the row of the input box', async () => {

@@ -1,4 +1,7 @@
 import type { SessionState } from '@shared/types'
+import { projectLabel } from '@shared/projects'
+
+export { projectLabel }
 
 /** "4 s", "3 m", "2 h" since `since`. */
 export function ago(since: number, now: number): string {
@@ -32,6 +35,29 @@ export const STATE_COLOR: Record<SessionState, string> = {
 export function basename(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean)
   return parts[parts.length - 1] ?? path
+}
+
+/** Where a pane works in the words of 0.1.16, before any disambiguation. */
+function shortPaneFolder(pane: { cwd: string; project?: string }, projects: string[]): string {
+  const project = pane.project ?? pane.cwd
+  if (pane.cwd === project) return projectLabel(project, projects)
+  const folder = basename(pane.cwd)
+  return new Set(projects).size > 1 ? `${projectLabel(project, projects)} · ${folder}` : folder
+}
+
+/** Where a pane works, with more of its folder path only when another whole row would read the same. */
+export function paneFolder(pane: { cwd: string; project?: string }, projects: string[], folders: string[] = [pane.cwd], folderProjects?: string[]): string {
+  const project = pane.project ?? pane.cwd
+  const short = shortPaneFolder(pane, projects)
+  if (pane.cwd === project) return short
+  const colliding = folders.filter((other, index) => {
+    if (other === pane.cwd) return false
+    const otherProject = folderProjects?.[index] ?? other
+    return shortPaneFolder({ cwd: other, project: otherProject }, projects) === short
+  })
+  if (colliding.length === 0) return short
+  const folder = projectLabel(pane.cwd, [pane.cwd, ...colliding])
+  return new Set(projects).size > 1 ? `${projectLabel(project, projects)} · ${folder}` : folder
 }
 
 /**

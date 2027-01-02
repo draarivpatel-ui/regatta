@@ -1,6 +1,6 @@
 // MCP tools for tasks: list them and create one. A client may never start a task.
 
-import { AGENTS, isBuiltInAgentKind } from '../../shared/agents'
+import { AGENTS, agentDefinition, canRunTasks, isBuiltInAgentKind } from '../../shared/agents'
 import type { AgentKind } from '../../shared/types'
 import type { Task, TaskStatus } from '../../shared/tasks'
 import { TASK_STATUS_LABEL } from '../../shared/tasks'
@@ -82,7 +82,7 @@ export function taskTools(store: TaskStore): McpTool[] {
           prompt: { type: 'string', description: 'What the agent is told to do, 4,000 characters or fewer.' },
           agent: {
             type: 'string',
-            enum: Object.keys(AGENTS),
+            enum: Object.keys(AGENTS).filter((kind) => canRunTasks(kind as AgentKind)),
             description: 'Which agent CLI leads the work, for example "claude" or "codex".'
           }
         },
@@ -97,6 +97,10 @@ export function taskTools(store: TaskStore): McpTool[] {
         if (typeof prompt !== 'string' || !prompt.trim()) return { text: 'Write what the task is for.', isError: true }
         if (typeof agent !== 'string' || !isBuiltInAgentKind(agent)) {
           return { text: `Pick an agent Regatta knows: ${Object.keys(AGENTS).join(', ')}.`, isError: true }
+        }
+        if (!canRunTasks(agent)) {
+          const choices = Object.keys(AGENTS).filter((kind) => canRunTasks(kind as AgentKind)).join(', ')
+          return { text: `${agentDefinition(agent).name} cannot run tasks. Pick an agent that can: ${choices}.`, isError: true }
         }
         try {
           const tasks = store.create(

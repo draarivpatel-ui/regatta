@@ -15,9 +15,12 @@ import type { CheckResult, CheckSpec } from '../shared/heats'
 import { isLocalUrl, SPOTFIX_AGENTS } from '../shared/spotfix'
 import type { SpotFix, SpotFixCheck, SpotFixRequest, SpotFixRound, SpotFixStatus } from '../shared/spotfix'
 import type { AgentKind, DetectedAgent } from '../shared/types'
+import { projectLabel } from '../shared/projects'
+import { inWorkTree, projectOf, repoTop } from './git'
 import { writeFileAtomic } from './atomic'
 import type { RunHandle, RunOptions, RunResult } from './heats/runner'
-import { related } from './paths'
+import type { ServingPane } from './ports'
+import { canonical, related, within } from './paths'
 
 /**
  * Extra arguments per agent that keep it from running commands. Restricted mode removes every Claude Code
@@ -105,7 +108,51 @@ export interface SpotFixDeps {
   runChecks: (specs: CheckSpec[], cwd: string, env: Record<string, string>, opts?: { signal?: AbortSignal }) => Promise<CheckResult[]>
   /** Names of panes or runs already working in that folder; the coordinator wires it in index.ts. */
   othersWorking?: (cwd: string) => string[]
+  /** Live panes whose process tree serves this page's port, when the system can say. */
+  servingPanes?: (url: string) => Promise<ServingPane[]>
+  /** Every open project, used only to make same named projects distinct in the refusal. */
+  projects?: () => string[]
   emit: (fix: SpotFix) => void
+}
+
+interface ProjectKey {
+  path: string
+  key: string
+}
+
+/** Open projects keyed canonically, keeping the first spelling the app already uses for each one. */
+function projectKeys(paths: string[]): ProjectKey[] {
+  const seen = new Set<string>()
+  const out: ProjectKey[] = []
+  for (const path of paths) {
+    const key = canonical(path)
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ path, key })
+  }
+  return out
+}
+
+/**
+ * The project whose files a server in `serverCwd` shows. The deepest open project holding the folder wins,
+ * but a git boundary inside it means the folder is a project of its own. Outside the open projects, git
+ * decides whether the folder belongs to one of them or to a repository of its own. A folder in no open
+ * project and no git repository says nothing about the page: a server can run from home, / or a tool
+ * folder while its arguments name the project it serves.
+ */
+async function serverProject(serverCwd: string, openProjects: ProjectKey[]): Promise<ProjectKey | null> {
+  const holding = openProjects.filter((project) => within(project.path, serverCwd)).sort((a, b) => b.key.length - a.key.length)
+  for (const project of holding) {
+    if (canonical(await projectOf(serverCwd, project.path)) === project.key || !(await inWorkTree(serverCwd))) return project
+  }
+  for (const project of openProjects) {
+    if (canonical(await projectOf(serverCwd, project.path)) === project.key) return project
+  }
+  if (!(await inWorkTree(serverCwd))) return null
+  const top = await repoTop(serverCwd)
+  const key = canonical(top)
+  const known = openProjects.find((project) => project.key === key)
+  return known ?? { path: top, key }
 }
 
 const PNG_PREFIX = 'data:image/png;base64,'
@@ -323,6 +370,19 @@ export class SpotFixEngine {
       throw new Error('This agent cannot be used for a Spot fix.')
     }
     const cwd = resolve(this.deps.root())
+    const serving = (await this.deps.servingPanes?.(url)) ?? []
+    const openProjects = projectKeys([cwd, ...(this.deps.projects?.() ?? []), ...serving.map((pane) => pane.project ?? pane.cwd)])
+    const wrong: { pane: ServingPane; owner: ProjectKey }[] = []
+    for (const pane of serving) {
+      const paneProject = pane.project ?? pane.cwd
+      const paneOwner = openProjects.find((project) => project.key === canonical(paneProject)) ?? { path: paneProject, key: canonical(paneProject) }
+      const owner = pane.serverCwd ? (await serverProject(pane.serverCwd, openProjects)) ?? paneOwner : paneOwner
+      if (owner.key !== canonical(cwd)) wrong.push({ pane, owner })
+    }
+    if (wrong.length > 0) {
+      const names = openProjects.map((project) => project.path)
+      throw new Error(`This page is served by a pane in ${projectLabel(wrong[0]!.owner.path, names)}, so a Spot fix would have to change that project.`)
+    }
     if (this.activeFor(cwd)) {
       throw new Error('A Spot fix is already running for this project folder.')
     }

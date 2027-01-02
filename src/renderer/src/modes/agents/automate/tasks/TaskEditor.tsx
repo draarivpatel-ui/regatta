@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
-import { agentDefinition, isCustomAgentKind } from '@shared/agents'
+import { agentDefinition, canRunTasks, isCustomAgentKind } from '@shared/agents'
 import type { CheckSpec } from '@shared/heats'
 import type { Teammate } from '@shared/chat'
 import type { AgentKind, DetectedAgent } from '@shared/types'
@@ -31,16 +31,16 @@ interface TaskDraft {
   note: string
 }
 
-function draftOf(task: Task | null, agents: DetectedAgent[], teammates: Teammate[]): TaskDraft {
-  const installed = agents.filter((agent) => agent.installed && !isCustomAgentKind(agent.kind)).map((agent) => agent.kind)
+function draftOf(task: Task | null, installed: DetectedAgent[], teammates: Teammate[]): TaskDraft {
+  const first = installed[0]?.kind ?? 'claude'
   if (task) {
     return {
       title: task.title,
       prompt: task.prompt,
       kind: task.assignee.kind,
-      agent: task.assignee.kind === 'agent' ? task.assignee.agent : (installed[0] ?? 'claude'),
+      agent: task.assignee.kind === 'agent' ? task.assignee.agent : first,
       teammateId: task.assignee.kind === 'crew' ? task.assignee.teammateId : (teammates[0]?.id ?? ''),
-      backups: [...task.backups],
+      backups: task.backups.filter(canRunTasks),
       checks: task.checks.map((check) => ({ ...check })),
       note: task.note
     }
@@ -49,7 +49,7 @@ function draftOf(task: Task | null, agents: DetectedAgent[], teammates: Teammate
     title: '',
     prompt: '',
     kind: 'agent',
-    agent: installed[0] ?? 'claude',
+    agent: first,
     teammateId: teammates[0]?.id ?? '',
     backups: [],
     checks: [{ name: 'test', command: PRESETS.Test, kind: 'required' }],
@@ -67,8 +67,10 @@ interface TaskEditorProps {
   onClose: () => void
 }
 
-export function TaskEditor({ task, agents, teammates, saving, serverError, onSave, onClose }: TaskEditorProps): React.JSX.Element {
-  const [draft, setDraft] = useState<TaskDraft>(() => draftOf(task, agents, teammates))
+export function TaskEditor({ task, agents, teammates: crew, saving, serverError, onSave, onClose }: TaskEditorProps): React.JSX.Element {
+  const installed = agents.filter((agent) => agent.installed && !isCustomAgentKind(agent.kind) && canRunTasks(agent.kind))
+  const teammates = crew.filter((mate) => canRunTasks(mate.agent))
+  const [draft, setDraft] = useState<TaskDraft>(() => draftOf(task, installed, teammates))
   const [localError, setLocalError] = useState<string | null>(null)
 
   const set = (patch: Partial<TaskDraft>): void => {
@@ -76,12 +78,17 @@ export function TaskEditor({ task, agents, teammates, saving, serverError, onSav
     setLocalError(null)
   }
 
-  const installed = agents.filter((agent) => agent.installed && !isCustomAgentKind(agent.kind))
   const lead = draft.kind === 'agent' ? draft.agent : (teammates.find((mate) => mate.id === draft.teammateId)?.agent ?? null)
   const backupChoices = installed.filter((agent) => agent.kind !== lead).map((agent) => agent.kind)
   const agentChoices = installed.length > 0
     ? installed.map((agent) => ({ kind: agent.kind, name: agent.name }))
     : [{ kind: draft.agent, name: agentDefinition(draft.agent).name ?? draft.agent }]
+  if (draft.kind === 'agent' && !canRunTasks(draft.agent)) {
+    const marked = { kind: draft.agent, name: `${agentDefinition(draft.agent).name ?? draft.agent} (cannot run tasks)` }
+    const at = agentChoices.findIndex((agent) => agent.kind === draft.agent)
+    if (at === -1) agentChoices.unshift(marked)
+    else agentChoices[at] = marked
+  }
   const patchCheck = (index: number, patch: Partial<CheckSpec>): void =>
     set({ checks: draft.checks.map((check, i) => (i === index ? { ...check, ...patch } : check)) })
 
@@ -94,7 +101,7 @@ export function TaskEditor({ task, agents, teammates, saving, serverError, onSav
       setLocalError('Write what the task is for.')
       return
     }
-    if (draft.kind === 'crew' && !draft.teammateId) {
+    if (draft.kind === 'crew' && !lead) {
       setLocalError('Pick a crew member.')
       return
     }
@@ -122,7 +129,6 @@ export function TaskEditor({ task, agents, teammates, saving, serverError, onSav
   return (
     <Modal
       title={task ? `Edit ${task.title}` : 'New task'}
-      subtitle="A task is handed to an agent or a crew member, and comes back for you to review."
       onClose={onClose}
       testId="tasks-editor"
       width={560}
@@ -216,11 +222,12 @@ export function TaskEditor({ task, agents, teammates, saving, serverError, onSav
             <select
               data-testid="tasks-teammate"
               aria-label="Crew member"
-              value={draft.teammateId}
+              value={lead ? draft.teammateId : ''}
               onChange={(e) => set({ teammateId: e.target.value })}
               className="mt-2 w-full rounded-lg border border-line-strong bg-panel px-3 py-1.5 text-[12.5px] text-fg outline-none focus:border-accent/60"
             >
               {teammates.length === 0 && <option value="">No crew members yet</option>}
+              {teammates.length > 0 && !lead && <option value="">Pick a crew member</option>}
               {teammates.map((mate) => (
                 <option key={mate.id} value={mate.id}>
                   {mate.name}

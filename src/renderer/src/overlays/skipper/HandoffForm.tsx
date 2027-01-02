@@ -84,7 +84,7 @@ export function HandoffForm(): React.JSX.Element {
     <div data-testid="handoff-form" className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-[700px] space-y-5 px-6 py-6">
         <div><h2 className="text-[16px] font-semibold tracking-[-0.01em]">Hand off a goal</h2>
-          <p className="mt-1 text-[12.5px] text-muted">One agent leads. A backup continues the same work when checks fail.</p></div>
+          <p className="mt-1 text-[12.5px] text-muted">One agent leads in {workspace?.name ?? 'the open project'}. A backup continues the same work when checks fail.</p></div>
         <label className="block text-[12.5px] font-medium">Goal
           <textarea data-testid="handoff-goal" value={goal} onChange={(e) => setGoal(e.target.value)} rows={3}
             placeholder="What should the agents finish?" className={`${INPUT} mt-1.5 h-auto w-full resize-none py-2 font-normal`} />

@@ -63,6 +63,13 @@ export default async function tasks() {
     await t.step('the form writes a task for the Test Agent', async () => {
       await win.click(q('tasks-new'))
       await win.waitForSelector(q('tasks-editor'))
+      const choices = await win.locator(`${q('tasks-agent')} option`).evaluateAll((options) => options.map((o) => o.value))
+      const backups = await win.locator(q('tasks-backup')).evaluateAll((boxes) => boxes.map((b) => b.dataset.agent))
+      const lead = await win.locator(q('tasks-agent')).inputValue()
+      const runnable = ['claude', 'codex', 'gemini', 'grok', 'opencode', 'fake']
+      const paneOnly = ['copilot', 'cursor', 'qwen', 'amp', 'aider', 'shell']
+      t.check('only agents that can run tasks are offered', runnable.every((k) => choices.includes(k)) && paneOnly.every((k) => !choices.includes(k)), choices.join(', '))
+      t.check('only agents that can run tasks are backup choices', runnable.filter((k) => k !== lead).every((k) => backups.includes(k)) && paneOnly.every((k) => !backups.includes(k)), backups.join(', '))
       await win.locator(q('tasks-title')).fill('Add the welcome banner')
       await win.locator(q('tasks-prompt')).fill('Put a welcome banner in src/app.js')
       await win.locator(q('tasks-agent')).selectOption('fake')

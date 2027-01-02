@@ -17,6 +17,7 @@ import { movedLabel, upToBytesLabel, upToTotalLabel } from './labels'
 function specialEntryState(entry: TrashEntry): string | null {
   const reason = entry.repairError ?? null
   if (reason === ALTERED_ENTRY_STATE || reason === MOVED_OUT_ENTRY_STATE || reason === REATTACHED_ENTRY_STATE) return reason
+  if (!entry.confirmation) return 'Regatta could not identify this folder. Scan again.'
   return null
 }
 

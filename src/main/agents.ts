@@ -21,6 +21,24 @@ function firstLine(text: string | null): string | null {
   return line ? line.slice(0, 60) : null
 }
 
+const COPILOT_VERSION = /^GitHub Copilot CLI(?: version)? (\d+)\.(\d+)\.(\d+)(?:\D|$)/
+const COPILOT_MINIMUM: [number, number, number] = [1, 0, 49]
+
+/** Why this `copilot` command cannot be used as GitHub Copilot CLI, or null when it can. */
+export function copilotVersionProblem(version: string | null): string | null {
+  if (version === null) return 'The copilot command did not answer. Check copilot --version in a terminal, then detect agents again.'
+  const found = COPILOT_VERSION.exec(version)?.slice(1).map(Number)
+  if (!found) {
+    return 'The copilot command on PATH is not GitHub Copilot CLI. Install GitHub Copilot CLI with npm install -g @github/copilot, or remove the other copilot command from PATH.'
+  }
+  const at = found.findIndex((part, i) => part !== COPILOT_MINIMUM[i])
+  const tooOld = at !== -1 && found[at]! < COPILOT_MINIMUM[at]!
+  if (tooOld) {
+    return `GitHub Copilot CLI ${found.join('.')} is too old for Regatta. Update it with npm install -g @github/copilot; version 1.0.49 or newer is needed.`
+  }
+  return null
+}
+
 /** Wraps a task so that a call while it runs gets the answer of that run instead of starting another. */
 export function oneAtATime<T>(task: () => Promise<T>): () => Promise<T> {
   let running: Promise<T> | null = null

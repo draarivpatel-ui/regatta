@@ -266,6 +266,8 @@ interface StoredStep extends CheckpointStep {
   noticeOnly?: boolean
   /** When that folder was made. With the inode it says that this is the folder, whatever number its disk has now. */
   rootMade?: number
+  /** Repositories inside this folder another agent worked in at the same time, relative to `cwd`. */
+  innerRepositories?: string[]
 }
 
 class ShadowQueue {
@@ -609,6 +611,45 @@ function markOf(file: string): string | null {
 
 function related(a: string, b: string): boolean {
   return isInside(a, b) || isInside(b, a)
+}
+
+/**
+ * The repository of its own below `outer` that `inner` is in, the outermost when there are several. No roll back of `outer` writes there while that lasts. A snapshot
+ * of `outer` leaves its files out as well, except those it held before, or when git takes the `.git` for a broken one.
+ */
+function repositoryBetween(outer: string, inner: string): string | null {
+  if (outer === inner || !isInside(outer, inner)) return null
+  let found: string | null = null
+  for (let at = inner; at !== outer;) {
+    let marker: Stats | undefined
+    try {
+      marker = lstatSync(join(at, '.git'), { throwIfNoEntry: false })
+    } catch {
+      return null
+    }
+    if (marker) found = at
+    const parent = dirname(at)
+    if (parent === at) return null
+    at = parent
+  }
+  return found
+}
+
+/** The repository at `root`, or null when there is none. Another folder in its place has another id. */
+function repositoryAt(root: string): string | null {
+  try {
+    if (!lstatSync(join(root, '.git'), { throwIfNoEntry: false })) return null
+    const st = lstatSync(root)
+    return `${st.dev}:${st.ino}`
+  } catch {
+    return null
+  }
+}
+
+function separateRepositories(a: string, b: string): boolean {
+  if (isInside(a, b)) return repositoryBetween(a, b) !== null
+  if (isInside(b, a)) return repositoryBetween(b, a) !== null
+  return false
 }
 
 /** The name in folder `to` of the file `path` of folder `from`, or null when it is not in there. */
@@ -1274,6 +1315,12 @@ interface Registration extends OpenStep {
   unanswered?: boolean
   /** The steps of other sessions it would share the folder with, or that would share it with them. */
   met: Set<Registration>
+  /** Repositories inside its folder in which another session had a step at the same time, with what `repositoryAt` said then. */
+  apart?: Map<string, { id: string | null; keys?: Set<string> }>
+  /** Steps on the other side of such a border that began when this turn was over, while its last snapshot was still to come. */
+  followed?: Set<Registration>
+  /** Steps whose last snapshot listed this one in `followed`. */
+  followedBy?: Set<Registration>
 }
 
 /** A line in op.applied: a rollback is about to write this path or, with `refused`, did not write it after all. */
@@ -2498,9 +2545,11 @@ export class Checkpoints {
     label: string,
     ref: string,
     opening?: Registration,
-    noticeIgnored = false
+    noticeIgnored = false,
+    filesRead?: () => void
   ): Promise<{ sha: string; files: number; skipped: LeftOut[]; ignoredComplete?: boolean }> {
     return this.writeFolder(ctx, undefined, async (locked, { tree, files, skipped }) => {
+      filesRead?.()
       const sha = (await this.gitText(locked, ['commit-tree', tree, '-m', label])).trim()
       if (!HEX.test(sha)) throw new Error('git did not return a commit id')
       await this.git(locked, ['update-ref', ref, sha])
@@ -2663,6 +2712,10 @@ export class Checkpoints {
     if (Number.isSafeInteger(r['skippedChanged']) && (r['skippedChanged'] as number) > 0) step.skippedChanged = r['skippedChanged'] as number
     if (r['noticeOnly'] === true) step.noticeOnly = true
     if (Array.isArray(r['leftOutPaths'])) step.leftOutPaths = r['leftOutPaths'].filter(isSafeRelativePath)
+    if (Array.isArray(r['innerRepositories'])) {
+      const inner = r['innerRepositories'].filter(isSafeRelativePath).slice(0, 20)
+      if (inner.length > 0) step.innerRepositories = inner
+    }
     return { step }
   }
 
@@ -2929,7 +2982,12 @@ export class Checkpoints {
     const track = (reg: Registration): Registration => {
       if (!reg.root) return reg
       for (const other of this.regs) {
-        if (other.sessionId !== sessionId && related(other.root, reg.root)) this.overlap(other, reg)
+        if (other.sessionId === sessionId || !related(other.root, reg.root)) continue
+        // Its agent is done, and only its last snapshot is still to come.
+        if (other.over && !other.maybe && separateRepositories(other.root, reg.root)) {
+          ;(other.followed ??= new Set()).add(reg)
+          ;(reg.followedBy ??= new Set()).add(other)
+        } else this.overlap(other, reg)
       }
       this.regs.add(reg)
       return reg
@@ -2974,17 +3032,37 @@ export class Checkpoints {
     return track(make(root, shadowDir, rootId))
   }
 
-  /** Two steps ran in related folders at the same time. Once both are known to be steps, nobody can tell whose changes are whose. */
+  /**
+   * Two steps ran in related folders at the same time. Once both are known to be steps, nobody can tell whose changes are whose.
+   * With a repository of its own between them that is so for the inner one only: the agent of the outer folder can write in
+   * there too, but the step of the outer folder has none of those files.
+   */
   private overlap(a: Registration, b: Registration): void {
     if (a.maybe || b.maybe) {
+      for (const [reg, other] of [[a, b], [b, a]] as const) {
+        const between = repositoryBetween(reg.root, other.root)
+        if (between) this.setApart(reg, between, other)
+      }
       a.met.add(b)
       b.met.add(a)
       return
     }
-    for (const reg of [a, b]) {
-      reg.shared = true
+    for (const [reg, other] of [[a, b], [b, a]] as const) {
       // One that ended while the other was not known to be a step yet.
       const step = this.allSteps.get(reg.id)
+      // All of it and not only the folder of the other agent, which can write beside that folder as well.
+      const between = repositoryBetween(reg.root, other.root)
+      if (between) {
+        this.setApart(reg, between, other)
+        if (!step || !this.holdsApart(reg, step.files)) {
+          if (step?.unsettled && reg.met.size === 0) {
+            delete step.unsettled
+            if (!this.saveSteps(step.shadowDir)) this.unsaved.add(step.id)
+          }
+          continue
+        }
+      }
+      reg.shared = true
       if (!step || step.shared) continue
       delete step.unsettled
       step.shared = true
@@ -2994,15 +3072,65 @@ export class Checkpoints {
     }
   }
 
+  private setApart(reg: Registration, root: string, other: Registration): void {
+    reg.apart ??= new Map()
+    if (!reg.apart.has(root)) reg.apart.set(root, { id: repositoryAt(root), keys: new Set() })
+    // Until a real turn overlaps, remember which keys alone account for the warning.
+    const entry = reg.apart.get(root)!
+    if (other.unanswered) return
+    if (other.maybe) entry.keys?.add(other.id)
+    else delete entry.keys
+  }
+
+  /** Takes back the part of an inner-work notice one unanswered key caused, including in a step already saved. */
+  private clearApartKey(other: Registration, id: string): void {
+    let removed = false
+    for (const entry of other.apart?.values() ?? []) removed = entry.keys?.delete(id) === true || removed
+    if (!removed) return
+    const step = this.allSteps.get(other.id)
+    if (!step) return
+    const names = this.apartFolderNames(other)
+    if (names.length > 0) step.innerRepositories = names
+    else delete step.innerRepositories
+    if (!this.saveSteps(step.shadowDir)) this.unsaved.add(step.id)
+    this.deps.emitChanged(step.sessionId)
+  }
+
+  /** Whether a repository another agent worked in was moved or taken apart meanwhile. Its files can be anywhere in the folder now. */
+  private lostApart(reg: Registration): boolean {
+    return [...(reg.apart ?? [])].some(([root, { id }]) => id === null || repositoryAt(root) !== id)
+  }
+
+  /** Whether a step has files of a repository inside its folder after all, in which another agent worked meanwhile. */
+  private holdsApart(reg: Registration, files: StepFile[]): boolean {
+    return [...(reg.apart?.keys() ?? [])].some((root) => files.some((f) => nameIn(root, reg.root, f.path) !== null))
+  }
+
   /** It is known now whether this was a step. If so, it shared its folder all along. */
   private settle(reg: Registration, answered: boolean): void {
     if (!reg.maybe) return
     reg.maybe = false
+    if (!answered && reg.unanswered) {
+      for (const other of reg.followedBy ?? []) {
+        other.followed?.delete(reg)
+        this.clearApartKey(other, reg.id)
+      }
+      reg.followedBy?.clear()
+    }
     const met = [...reg.met]
     reg.met.clear()
     for (const other of met) {
       other.met.delete(reg)
       const step = this.allSteps.get(other.id)
+      if (!answered && reg.unanswered) {
+        // Remove only the notice. The original repository identity still guards the rollback.
+        this.clearApartKey(other, reg.id)
+        if (step?.unsettled) {
+          const names = this.apartFolderNames(other)
+          if (names.length > 0) step.innerRepositories = names
+          else delete step.innerRepositories
+        }
+      }
       if (answered) this.overlap(reg, other)
       else if (step?.unsettled && other.met.size === 0) {
         delete step.unsettled
@@ -3445,10 +3573,13 @@ export class Checkpoints {
       let after: LeftOut[]
       let endIgnoredComplete = false
       let replaced = 0
+      let begun: Registration[] = []
+      // An agent waits for its first snapshot, so before that it wrote nothing this one can hold.
+      const filesRead = (): void => void (begun = [...(open.followed ?? [])].filter((next) => next.start !== null || next.unprotected))
       try {
         const done = await this.withRetries(
           async () => {
-            const snap = await this.snapshot(ctx, 'step end', refOf(open.id, 'end'), undefined, true)
+            const snap = await this.snapshot(ctx, 'step end', refOf(open.id, 'end'), undefined, true, filesRead)
             const diff = await this.gitText(ctx, ['diff', '--numstat', '--no-renames', '-z', open.start!, snap.sha])
             return { snap, files: mergeFiles(parseNumstat(diff)) }
           },
@@ -3466,6 +3597,11 @@ export class Checkpoints {
         this.recordBroken(open, 'failed', errText(err))
         await this.addGarbage(ctx, replaced)
         throw err
+      }
+      for (const next of open.followed ?? []) {
+        const between = repositoryBetween(open.root, next.root)
+        if (between) this.setApart(open, between, next)
+        else if (begun.includes(next)) open.shared = true
       }
       close()
       await this.addGarbage(ctx, replaced)
@@ -3514,7 +3650,9 @@ export class Checkpoints {
         ...(open.rootMade ? { rootMade: open.rootMade } : {}),
         ...leftOut
       }
-      if (open.shared) {
+      const innerRepositories = this.apartFolderNames(open)
+      if (innerRepositories.length > 0) step.innerRepositories = innerRepositories
+      if (open.shared || this.holdsApart(open, files) || this.lostApart(open)) {
         step.shared = true
         step.blockedReason = SHARED_REASON
       } else if (open.met.size > 0) step.unsettled = true
@@ -3704,7 +3842,7 @@ export class Checkpoints {
 
   /** Whether an agent works in `root`, or in a folder around or inside it. */
   private anyActive(root: string): boolean {
-    for (const reg of this.regs) if (related(reg.root, root)) return true
+    for (const reg of this.regs) if (related(reg.root, root) && !separateRepositories(reg.root, root)) return true
     return false
   }
 
@@ -3984,6 +4122,31 @@ export class Checkpoints {
       }
     }
     return found
+  }
+
+  /** The nested repositories of overlapping independent steps, as relative paths fit for the history file. */
+  private apartFolderNames(open: Registration): string[] {
+    const names: string[] = []
+    for (const [root, entry] of open.apart ?? []) {
+      if (entry.keys?.size === 0) continue
+      const name = relative(open.root, root).split(sep).join('/')
+      if (isSafeRelativePath(name)) names.push(name)
+    }
+    return [...new Set(names)].sort()
+  }
+
+  /** A build inside another repository can leave output outside it. The file list cannot prove who wrote it. */
+  private innerWorkNotice(step: StoredStep, preview: boolean): string | undefined {
+    const names = step.innerRepositories ?? []
+    if (names.length === 0) return undefined
+    const shown = names.length > 3 ? [...names.slice(0, 3), `${names.length - 3} more`] : [...names]
+    const withSlash = shown.map((name) => (name.endsWith('/') || name.endsWith(' more') ? name : `${name}/`))
+    const last = withSlash.pop()!
+    const all = withSlash.length === 0 ? last : `${withSlash.join(', ')} and ${last}`
+    const plural = names.length > 1
+    return preview
+      ? `${plural ? 'Other agents' : 'Another agent'} worked in ${all} at the same time. Some files below may be ${plural ? 'their' : 'its'} work, such as build output. Check the file list before you roll back.`
+      : `Some of these files may have been the work of the ${plural ? 'agents' : 'agent'} in ${all}, and Redo brings them back.`
   }
 
   /** One sentence about later turns that nobody can compare with, since what they changed was not recorded. */
@@ -4766,13 +4929,14 @@ export class Checkpoints {
       const changes = new Map(eligible.map((i) => [i.file.path, i]))
       const unrecorded = changes.size > 0 ? this.unrecordedLater(step, dir) : undefined
       if (look) {
+        const innerWork = changes.size > 0 ? this.innerWorkNotice(step, true) : undefined
         const files = step.files.map((f): RollbackFile => {
           const item = changes.get(f.path)
           if (item) return { ...f, action: verb, note: item.to.kind === 'absent' && item.cur.kind !== 'absent' ? 'will be deleted' : 'goes back' }
           const known = outcome.get(f.path)!
           return known.action === verb ? { ...known, action: 'kept', note: 'rolled back already' } : known
         })
-        return { stepId: step.id, files, verified: false, summary: '', direction: dir, ...(unrecorded ? { unrecorded } : {}) }
+        return { stepId: step.id, files, verified: false, summary: '', direction: dir, ...(unrecorded ? { unrecorded } : {}), ...(innerWork ? { innerWork } : {}) }
       }
       const seen = agreed && new Set(agreed)
       if (seen && [...changes.keys()].some((path) => !seen.has(path))) return refuse(OUT_OF_DATE)
@@ -4992,6 +5156,10 @@ export class Checkpoints {
       if (!saved) summary += ' (the history could not be saved; Regatta tries again after the next step)'
       const result: RollbackResult = { stepId: step.id, files: results, verified: !partialNow && waits.length === 0 && saved, summary, direction: dir }
       if (unrecorded && applied.length > 0) result.unrecorded = unrecorded
+      if (dir === 'rollback' && applied.length > 0) {
+        const innerWork = this.innerWorkNotice(step, false)
+        if (innerWork) result.innerWork = innerWork
+      }
       if (onlyHeld && saved) result.heldBack = stays
       return result
     } finally {

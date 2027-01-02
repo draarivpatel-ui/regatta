@@ -1,6 +1,7 @@
 // A git repository inside the folder of an agent. Checkpoints never record its files, so a step that changed them says so.
 
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -178,6 +179,324 @@ describe('a git repository in the folder', () => {
     expect(contents(inner)).toEqual(before)
     expect(leftOutFiles(step!)).toEqual(INNER)
   })
+
+  /** Both agents work at the same time: `first` begins. What each step left. */
+  async function together(c: Checkpoints, cwd: string, inner: string, work: () => void, first: 'outer' | 'inner' = 'outer') {
+    const begin = { outer: () => c.stepStart('outer', 'fake', cwd, 'outer work'), inner: () => c.stepStart('inner', 'fake', inner, 'inner work') }
+    await begin[first]()
+    await begin[first === 'outer' ? 'inner' : 'outer']()
+    work()
+    await c.stepEnd('inner')
+    await c.stepEnd('outer')
+    const step = (id: string, label: string): CheckpointStep => c.list(id).find((s) => s.label === label)!
+    return { outer: step('outer', 'outer work'), inner: step('inner', 'inner work') }
+  }
+
+  it('rolls the folder back while an agent works in its repository, and leaves that work alone', async () => {
+    const { cwd, inner } = project()
+    const c = make()
+    const steps = await together(c, cwd, inner, () => {
+      writeFileSync(join(cwd, 'page.txt'), 'outer agent\n')
+      writeFileSync(join(inner, 'draft.txt'), 'inner agent\n')
+    })
+    expect(steps.outer.shared).not.toBe(true)
+    await c.stepStart('inner', 'fake', inner, 'inner keeps working')
+    expect((await c.rollback(steps.outer.id)).verified).toBe(true)
+    await c.stepEnd('inner')
+    expect(readFileSync(join(cwd, 'page.txt'), 'utf8')).toBe('before\n')
+    expect(readFileSync(join(inner, 'draft.txt'), 'utf8')).toBe('inner agent\n')
+  })
+
+  it('warns in preview and result when overlapping inner work leaves outside files hard to attribute', async () => {
+    const { cwd, inner } = project()
+    const base = temp()
+    const c = make(base)
+    const steps = await together(c, cwd, inner, () => {
+      writeFileSync(join(cwd, 'page.txt'), 'outer agent\n')
+      mkdirSync(join(cwd, 'public'), { recursive: true })
+      writeFileSync(join(cwd, 'public', 'widget.js'), 'perhaps the inner build\n')
+      writeFileSync(join(inner, 'draft.txt'), 'inner agent\n')
+    })
+    expect(steps.outer.shared).not.toBe(true)
+    const reloaded = make(base)
+    const preview = await reloaded.preview(steps.outer.id)
+    expect.soft(preview.innerWork).toBe('Another agent worked in inner/ at the same time. Some files below may be its work, such as build output. Check the file list before you roll back.')
+    expect(preview.files.find((f) => f.path === 'public/widget.js')).toMatchObject({ action: 'rewound', note: 'will be deleted' })
+    const refused = await reloaded.rollback(steps.outer.id, false, false, [])
+    expect(refused.refused).toBeTruthy()
+    expect.soft(refused.innerWork).toBeUndefined()
+    const result = await reloaded.rollback(steps.outer.id)
+    expect.soft(result.innerWork).toBe('Some of these files may have been the work of the agent in inner/, and Redo brings them back.')
+    expect(result.verified).toBe(true)
+    expect(existsSync(join(cwd, 'public', 'widget.js'))).toBe(false)
+    expect(readFileSync(join(inner, 'draft.txt'), 'utf8')).toBe('inner agent\n')
+    const redo = await reloaded.redo(steps.outer.id)
+    expect(redo.innerWork).toBeUndefined()
+    expect(readFileSync(join(cwd, 'public', 'widget.js'), 'utf8')).toBe('perhaps the inner build\n')
+  })
+
+  it.each([false, true])('does not count an unanswered key as inner work (outer ended first: %s)', async (outerFirst) => {
+    const { cwd, inner } = project()
+    const base = temp()
+    const c = make(base)
+    await c.stepStart('outer', 'fake', cwd, 'outer work')
+    await c.stepStart('inner', 'fake', inner, 'key', true)
+    writeFileSync(join(cwd, 'page.txt'), 'outer agent\n')
+    if (outerFirst) await c.stepEnd('outer')
+    await c.stepEnd('inner', true)
+    if (!outerFirst) await c.stepEnd('outer')
+    const preview = await make(base).preview(c.list('outer')[0]!.id)
+    expect(preview.refused).toBeUndefined()
+    expect(preview.innerWork).toBeUndefined()
+  })
+
+  it('does not count an unanswered key that arrived while the outer end snapshot was pending', async () => {
+    const { cwd, inner } = project()
+    const base = temp()
+    const c = make(base)
+    await c.stepStart('outer', 'fake', cwd, 'outer work')
+    writeFileSync(join(cwd, 'page.txt'), 'outer agent\n')
+    const key = (path: string): string => createHash('sha1').update(path).digest('hex').slice(0, 12)
+    const queues = c as unknown as { queueFor(store: string): { enqueue(task: () => Promise<void>): Promise<void> } }
+    let go = (): void => undefined
+    const blocker = queues.queueFor(join(realpathSync(base), key(cwd))).enqueue(() => new Promise<void>((done) => (go = done)))
+    const ending = c.stepEnd('outer')
+    await c.stepStart('inner', 'fake', inner, 'key', true)
+    go()
+    await blocker
+    await ending
+    await c.stepEnd('inner', true)
+
+    const preview = await make(base).preview(c.list('outer')[0]!.id)
+    expect(preview.refused).toBeUndefined()
+    expect(preview.innerWork).toBeUndefined()
+  })
+
+  it('keeps a confirmed inner warning when a later key in the same repository is no answer', async () => {
+    const { cwd, inner } = project()
+    const c = make()
+    await c.stepStart('outer', 'fake', cwd, 'outer work')
+    await c.stepStart('inner', 'fake', inner, 'answer', true)
+    c.stepAnswered('inner')
+    writeFileSync(join(inner, 'draft.txt'), 'inner agent\n')
+    await c.stepEnd('inner')
+    await c.stepStart('inner', 'fake', inner, 'key', true)
+    await c.stepEnd('inner', true)
+    writeFileSync(join(cwd, 'page.txt'), 'outer agent\n')
+    await c.stepEnd('outer')
+    expect((await c.preview(c.list('outer')[0]!.id)).innerWork).toContain('inner/')
+  })
+
+  it('uses the plural when agents in several inner repositories overlapped', async () => {
+    const { cwd, inner } = project()
+    const other = repository(join(cwd, 'other'))
+    const c = make()
+    await c.stepStart('outer', 'fake', cwd, 'outer work')
+    await c.stepStart('inner', 'fake', inner, 'inner work')
+    await c.stepStart('other', 'fake', other, 'other work')
+    writeFileSync(join(cwd, 'page.txt'), 'outer agent\n')
+    writeFileSync(join(inner, 'draft.txt'), 'inner agent\n')
+    writeFileSync(join(other, 'draft.txt'), 'other agent\n')
+    await c.stepEnd('inner')
+    await c.stepEnd('other')
+    await c.stepEnd('outer')
+
+    const step = c.list('outer')[0]!
+    expect((await c.preview(step.id)).innerWork).toBe('Other agents worked in inner/ and other/ at the same time. Some files below may be their work, such as build output. Check the file list before you roll back.')
+    expect((await c.rollback(step.id)).innerWork).toBe('Some of these files may have been the work of the agents in inner/ and other/, and Redo brings them back.')
+  })
+
+  it('rolls the repository back while the agent of the folder works on something new', async () => {
+    const { cwd, inner } = project()
+    const c = make()
+    await c.stepStart('inner', 'fake', inner, 'inner work')
+    writeFileSync(join(inner, 'draft.txt'), 'inner agent\n')
+    await c.stepEnd('inner')
+    await c.stepStart('outer', 'fake', cwd, 'outer work')
+    expect((await c.rollback(c.list('inner')[0]!.id)).verified).toBe(true)
+    await c.stepEnd('outer')
+    expect(readFileSync(join(inner, 'draft.txt'), 'utf8')).toBe('only copy\n')
+  })
+
+  it.each(['outer', 'inner'] as const)('does not take back what the agent of the folder wrote in the repository meanwhile (%s began first)', async (first) => {
+    const { cwd, inner } = project()
+    const base = temp()
+    const c = make(base)
+    const steps = await together(c, cwd, inner, () => {
+      writeFileSync(join(inner, 'src', 'a.txt'), 'inner agent\n')
+      writeFileSync(join(inner, 'draft.txt'), 'outer agent\n')
+    }, first)
+    expect((await c.rollback(steps.inner.id)).refused).toContain('cannot tell whose changes are whose')
+    expect((await make(base).rollback(steps.inner.id)).refused).toContain('cannot tell whose changes are whose')
+    expect(readFileSync(join(inner, 'draft.txt'), 'utf8')).toBe('outer agent\n')
+  })
+
+  it.each<[string, (inner: string) => void]>([
+    ['was made one after the folder was recorded', (inner) => { git(inner, 'init', '-q'); git(inner, 'add', '.'); git(inner, 'commit', '-q', '-m', 'one') }],
+    ['only has an empty .git folder', (inner) => mkdirSync(join(inner, '.git'))],
+    ['only has a .git file that leads nowhere', (inner) => writeFileSync(join(inner, '.git'), 'gitdir: /nowhere/at/all\n')]
+  ])('shares its files with the folder when it %s', async (_, mark) => {
+    const cwd = temp()
+    const inner = join(cwd, 'inner')
+    mkdirSync(inner)
+    writeFileSync(join(cwd, 'page.txt'), 'before\n')
+    writeFileSync(join(inner, 'draft.txt'), 'before\n')
+    const c = make()
+    await turn(c, cwd, () => writeFileSync(join(cwd, 'page.txt'), 'first\n'))
+    mark(inner)
+    const steps = await together(c, cwd, inner, () => {
+      writeFileSync(join(cwd, 'page.txt'), 'outer agent\n')
+      writeFileSync(join(inner, 'draft.txt'), 'inner agent\n')
+    }, 'inner')
+    rmSync(join(inner, '.git'), { recursive: true })
+    expect((await c.rollback(steps.outer.id)).refused).toContain('cannot tell whose changes are whose')
+    expect(readFileSync(join(inner, 'draft.txt'), 'utf8')).toBe('inner agent\n')
+  })
+
+  it('shares what an agent in a folder of the repository writes beside that folder, when the folder around it holds those files', async () => {
+    const cwd = temp()
+    const inner = join(cwd, 'inner')
+    mkdirSync(join(inner, 'web'), { recursive: true })
+    writeFileSync(join(cwd, 'page.txt'), 'before\n')
+    writeFileSync(join(inner, 'draft.txt'), 'before\n')
+    const c = make()
+    await turn(c, cwd, () => writeFileSync(join(cwd, 'page.txt'), 'first\n'))
+    git(inner, 'init', '-q')
+    const steps = await together(c, cwd, join(inner, 'web'), () => {
+      writeFileSync(join(cwd, 'page.txt'), 'outer agent\n')
+      writeFileSync(join(inner, 'draft.txt'), 'inner agent\n')
+    })
+    rmSync(join(inner, '.git'), { recursive: true })
+    expect((await c.rollback(steps.outer.id)).refused).toContain('cannot tell whose changes are whose')
+    expect(readFileSync(join(inner, 'draft.txt'), 'utf8')).toBe('inner agent\n')
+  })
+
+  it('does not count an agent that was done, or had not begun, while a last snapshot is taken', async () => {
+    const { cwd, inner } = project()
+    const c = make()
+    await c.stepStart('outer', 'fake', cwd, 'outer work')
+    writeFileSync(join(cwd, 'page.txt'), 'outer agent\n')
+    const outerEnds = c.stepEnd('outer')
+    await c.stepStart('inner', 'fake', inner, 'inner work')
+    writeFileSync(join(inner, 'draft.txt'), 'inner agent\n')
+    await outerEnds
+    const innerEnds = c.stepEnd('inner')
+    const outerStarts = c.stepStart('outer', 'fake', cwd, 'outer again')
+    await innerEnds
+    await outerStarts
+    expect((await c.rollback(c.list('inner')[0]!.id)).verified).toBe(true)
+    await c.stepEnd('outer')
+    expect((await c.rollback(c.list('outer').find((s) => s.label === 'outer work')!.id)).verified).toBe(true)
+  })
+
+  it('counts an agent that was let run before a last snapshot was taken', async () => {
+    const { cwd, inner } = project()
+    const c = make()
+    await c.stepStart('inner', 'fake', inner, 'inner work')
+    writeFileSync(join(inner, 'draft.txt'), 'inner agent\n')
+    const ends = c.stepEnd('inner')
+    const starts = c.stepStart('outer', 'fake', cwd, 'outer work')
+    c.markUnprotected('outer', 'let run')
+    writeFileSync(join(inner, 'draft.txt'), 'outer agent\n')
+    await ends
+    await starts
+    expect((await c.rollback(c.list('inner')[0]!.id)).refused).toContain('cannot tell whose changes are whose')
+    await c.stepEnd('outer')
+    expect(readFileSync(join(inner, 'draft.txt'), 'utf8')).toBe('outer agent\n')
+  })
+
+  it('settles a key that may have been an answer the same way', async () => {
+    const { cwd, inner } = project()
+    const base = temp()
+    const c = make(base)
+    await c.stepStart('inner', 'fake', inner, 'an answer?', true)
+    await c.stepStart('outer', 'fake', cwd, 'outer work')
+    writeFileSync(join(cwd, 'page.txt'), 'outer agent\n')
+    writeFileSync(join(inner, 'draft.txt'), 'inner agent\n')
+    await c.stepEnd('outer')
+    c.stepAnswered('inner')
+    await c.stepEnd('inner')
+    expect(c.list('inner')[0]!.shared).toBe(true)
+    // Also after a restart: nothing is left open about it.
+    expect((await make(base).rollback(c.list('outer')[0]!.id)).verified).toBe(true)
+    expect(readFileSync(join(inner, 'draft.txt'), 'utf8')).toBe('inner agent\n')
+  })
+
+  // A repository that was folded into the project, or moved away: its files can be anywhere by now.
+  it.each<[string, (inner: string) => string]>([
+    ['its .git taken away and the folder renamed', (inner) => { renameSync(join(inner, '.git'), join(temp(), 'history')); renameSync(inner, join(inner, '..', 'library')); return join(inner, '..', 'library') }],
+    ['only its .git taken away', (inner) => { renameSync(join(inner, '.git'), join(temp(), 'history')); return inner }],
+    ['its folder renamed, .git and all', (inner) => { renameSync(inner, join(inner, '..', 'library')); return join(inner, '..', 'library') }],
+    ['its folder renamed and a new repository in its place', (inner) => {
+      const library = join(inner, '..', 'library')
+      renameSync(join(inner, '.git'), join(temp(), 'history'))
+      renameSync(inner, library)
+      repository(inner)
+      return library
+    }],
+    ['its folder moved out of the project', (inner) => { const away = join(temp(), 'inner'); renameSync(inner, away); return away }]
+  ])('shares the step of the folder when the repository of the other agent is not where it was: %s', async (_, move) => {
+    const { cwd, inner } = project()
+    const base = temp()
+    const c = make(base)
+    let now = inner
+    await c.stepStart('outer', 'fake', cwd, 'outer work')
+    await c.stepStart('inner', 'fake', inner, 'inner work')
+    writeFileSync(join(cwd, 'page.txt'), 'outer agent\n')
+    writeFileSync(join(inner, 'note.txt'), 'inner agent\n')
+    await c.stepEnd('inner')
+    now = move(inner)
+    await c.stepEnd('outer')
+    const step = c.list('outer').find((s) => s.label === 'outer work')!
+    expect(step.shared).toBe(true)
+    for (const one of [c, make(base)]) expect((await one.rollback(step.id)).refused).toContain('cannot tell whose changes are whose')
+    expect(readFileSync(join(cwd, 'page.txt'), 'utf8')).toBe('outer agent\n')
+    expect(readFileSync(join(now, 'note.txt'), 'utf8')).toBe('inner agent\n')
+  })
+
+  it('still rolls the step of the folder back and redoes it when the repository moves later, or has a new history', async () => {
+    const { cwd, inner } = project()
+    const c = make()
+    await c.stepStart('outer', 'fake', cwd, 'outer work')
+    await c.stepStart('inner', 'fake', inner, 'inner work')
+    writeFileSync(join(cwd, 'page.txt'), 'outer agent\n')
+    writeFileSync(join(inner, 'note.txt'), 'inner agent\n')
+    await c.stepEnd('inner')
+    rmSync(join(inner, '.git'), { recursive: true })
+    git(inner, 'init', '-q')
+    await c.stepEnd('outer')
+    const step = c.list('outer').find((s) => s.label === 'outer work')!
+    expect(step.shared).not.toBe(true)
+    const library = join(cwd, 'library')
+    renameSync(inner, library)
+    expect((await c.rollback(step.id)).verified).toBe(true)
+    expect(readFileSync(join(cwd, 'page.txt'), 'utf8')).toBe('before\n')
+    expect((await c.redo(step.id)).verified).toBe(true)
+    expect(readFileSync(join(cwd, 'page.txt'), 'utf8')).toBe('outer agent\n')
+    expect(readFileSync(join(library, 'note.txt'), 'utf8')).toBe('inner agent\n')
+  })
+
+  it('still keeps overlapping steps shared in a plain folder inside it', async () => {
+    const { cwd } = project()
+    const plain = join(cwd, 'plain')
+    mkdirSync(plain)
+    writeFileSync(join(cwd, 'same.txt'), 'outer before\n')
+    writeFileSync(join(plain, 'same.txt'), 'plain before\n')
+    const c = make()
+    await c.stepStart('outer-pane', 'fake', cwd, 'outer work')
+    writeFileSync(join(cwd, 'same.txt'), 'outer after\n')
+    await c.stepStart('plain-pane', 'fake', plain, 'plain work')
+    writeFileSync(join(plain, 'same.txt'), 'plain after\n')
+    await c.stepEnd('plain-pane')
+    await c.stepEnd('outer-pane')
+    const outerStep = c.list('outer-pane').find((step) => step.label === 'outer work')!
+    const plainStep = c.list('plain-pane').find((step) => step.label === 'plain work')!
+    expect(outerStep.shared).toBe(true)
+    expect(plainStep.shared).toBe(true)
+    expect((await c.rollback(plainStep.id)).refused).toContain('cannot tell whose changes are whose')
+    expect(readFileSync(join(plain, 'same.txt'), 'utf8')).toBe('plain after\n')
+  })
+
 })
 
 describe('a repository in the folder that takes too long to look into', () => {

@@ -3,25 +3,29 @@
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell, systemPreferences } from 'electron'
 import { spawn } from 'node:child_process'
 import { readlinkSync, symlinkSync, unlinkSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { stat } from 'node:fs/promises'
+import { basename, join, resolve } from 'node:path'
 import { INVOKE_CHANNELS, type EventChannels, type InvokeChannels, type SendChannels } from '../shared/ipc'
 import type { DetectedAgent, SessionStatus } from '../shared/types'
 import { isCustomAgentKind } from '../shared/agents'
 import { detectAgents, oneAtATime } from './agents'
 import { cleanEnv, findOnPath, loadShellEnv, stripRepoRoutingFromProcess } from './env'
 import { listDir, readFile, writeFile } from './files'
-import { createWorktree, gitStatus, worktreesDir } from './git'
+import { createWorktree, gitStatus, projectOf, repositoryIdentity, worktreesDir } from './git'
 import { detectChecks, runChecks } from './heats/checks'
 import { stopAllGroups } from './heats/procgroup'
 import { setGitOpsHooksSandbox } from './heats/git-ops'
-import { gitCommit, gitDiff, gitLog, gitOverview, gitStage, gitUnstage, gitWorktrees, setHooksSandbox } from './gitview'
+import { GitFolderError, gitCommit, gitDiff, gitLog, gitOverview, gitStage, gitUnstage, gitWorktrees, setGitFolderChecker, setHooksSandbox } from './gitview'
+import { createFolderExistsChecker, type FolderStat } from './folder-exists'
 import { ServerStore } from './servers'
 import { AccountStore } from './accounts'
+import { removeAccountAndMark } from './account-removal'
 import { AgentToolStore } from './agent-tools'
 import { BudgetGuard } from './budgets'
 import { SpotFixEngine } from './spotfix'
-import { related } from './paths'
+import { folderIdentity, related } from './paths'
 import { closeStorage, emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, type StorageDeps } from './storage'
+import { originalPaneFoldersInUse, storageInUse } from './storage-in-use'
 import { countCommitsOnlyOnBranch } from './heats/git-ops'
 import type { StorageReport } from '../shared/types'
 import type { RunOptions } from './heats/runner'
@@ -53,7 +57,10 @@ import { NightWatch } from './nightwatch/engine'
 import { bootDevice, listDevices, openSimulator, screenshotDevice, shutdownDevice } from './device'
 import { readThread } from './thread'
 import { Notifier } from './notifier'
+import { panesServingUrl } from './ports'
 import { runSearch } from './search'
+import { PaneReturn } from './pane-return'
+import { PaneList, savedFolders } from './saved-panes'
 import { SessionManager } from './sessions'
 import { SettingsStore } from './settings'
 import { inTurn } from './start-turn'
@@ -71,12 +78,6 @@ if (isTest) {
 if (process.env['REGATTA_USER_DATA']) app.setPath('userData', process.env['REGATTA_USER_DATA'])
 // A render process (see src/main/video/render-child.ts) renders one video and exits; it never opens
 // the app window.
-/** The folders an engine reports as owned or held (`busyPaths()`), or none when it has no such report. */
-function busyPathsOf(engine: object): string[] {
-  const report = (engine as { busyPaths?: () => string[] }).busyPaths
-  return typeof report === 'function' ? report.call(engine) : []
-}
-
 /** Tells an engine to start no new work, when it can be told. */
 function quitEngine(engine: object): Promise<void> {
   const quit = (engine as { quit?: () => Promise<void> | void }).quit
@@ -130,6 +131,8 @@ let shellEnv: Record<string, string> = cleanEnv(process.env)
 let agents: DetectedAgent[] = []
 /** Set once main is ready; prefs changes turn Dictate anywhere's shortcut on or off. */
 let anywhereRef: Anywhere | null = null
+/** Hears from the window when it crashes. */
+let returnedRef: PaneReturn | null = null
 
 function send<K extends keyof EventChannels>(channel: K, payload: EventChannels[K]): void {
   for (const w of BrowserWindow.getAllWindows()) {
@@ -192,6 +195,9 @@ function createWindow(): void {
   if (!hidden) win.once('ready-to-show', () => win?.show())
   // A closed window takes its Storage section with it and never says so.
   win.once('closed', closeStorage)
+  win.webContents.on('render-process-gone', () => returnedRef?.windowFailed())
+  win.on('unresponsive', () => returnedRef?.windowFailed())
+  win.on('responsive', () => returnedRef?.windowAnswers())
   if (process.env['ELECTRON_RENDERER_URL']) win.loadURL(process.env['ELECTRON_RENDERER_URL'])
   else win.loadFile(join(__dirname, '../renderer/index.html'))
 }
@@ -225,7 +231,10 @@ else if (!isFirst) {
   const defaultRoot = process.env['REGATTA_CWD'] || app.getPath('home')
   if (process.env['REGATTA_CWD']) settings.setWorkspace(process.env['REGATTA_CWD'])
   const root = (): string => settings.root(defaultRoot)
-  const detectAll = (): Promise<DetectedAgent[]> => detectAgents(shellEnv, { includeFake: isTest, appPath: app.getAppPath(), customAgents: settings.customAgents() })
+  const detectAll = async (): Promise<void> => {
+    agents = await detectAgents(shellEnv, { includeFake: isTest, appPath: app.getAppPath(), customAgents: settings.customAgents() })
+    returnedRef?.changed()
+  }
 
   // The theme is known already: without it a light window would open dark.
   handle('prefs:get', () => settings.prefs())
@@ -256,7 +265,7 @@ else if (!isFirst) {
   })
 
   shellEnv = await loadShellEnv()
-  agents = await detectAll()
+  await detectAll()
 
   let sessions: SessionManager | null = null
   const hooks = new HookServer((id, event, payload) => sessions?.onHook(id, event, payload))
@@ -266,6 +275,8 @@ else if (!isFirst) {
   const notifier = new Notifier({
     prefs: () => settings.prefs(),
     session: (id) => sessions?.get(id),
+    sessions: () => sessions?.list() ?? [],
+    openProject: () => settings.openFolder(defaultRoot),
     windowFocused: () => Boolean(win && !win.isDestroyed() && win.isFocused()),
     focusSession: (id) => {
       if (win && !win.isDestroyed()) {
@@ -301,7 +312,10 @@ else if (!isFirst) {
     accountsDir: process.env['REGATTA_ACCOUNTS_DIR'] || undefined,
     // Tests point the computer's own sign-in at a temp folder, so they never read the real one.
     home: isTest ? process.env['REGATTA_TEST_HOME'] || undefined : undefined,
-    emit: (list) => send('accounts:changed', list)
+    emit: (list) => {
+      send('accounts:changed', list)
+      returnedRef?.changed()
+    }
   })
   const agentTools = new AgentToolStore({
     dataDir: app.getPath('userData'),
@@ -316,7 +330,15 @@ else if (!isFirst) {
   // and video: the budget guard around a run that also gets the agent tools that are on.
   const runWithAccount = (opts: RunOptions): ReturnType<typeof runAgent> =>
     runAgent({ ...opts, env: { ...opts.env, ...accounts.envFor(opts.agent, null) } })
+  const dataDir = app.getPath('userData')
+  const panes = new PaneList({
+    dir: dataDir,
+    codexHome: (account) => accounts.envFor('codex', account)['CODEX_HOME'] ?? shellEnv['CODEX_HOME'] ?? join(app.getPath('home'), '.codex'),
+    changed: () => returned.changed(),
+    log: (message) => console.error(`[panes] ${message}`)
+  })
   sessions = new SessionManager({
+    panes,
     extraArgs: (agent) => agentTools.argsFor(agent),
     accounts: { resolve: (agent, account) => accounts.resolve(agent, account), envFor: (agent, account) => accounts.envFor(agent, account) },
     env: () => shellEnv,
@@ -326,10 +348,9 @@ else if (!isFirst) {
     emit,
     quietAfterSec: () => settings.prefs().quietAfterSec,
     createWorktree: (name, project) => createWorktree(project, name),
-    projectSetup: (project) => {
-      const command: unknown = settings.prefs().projectSetupCommands?.[project]
-      return typeof command === 'string' ? command : ''
-    },
+    projectOf,
+    repositoryIdentity,
+    projectSetup: (project) => settings.projectSetup(project),
     steps: {
       prepare: (id, cwd) => void checkpoints.prepare(id, cwd),
       release: (id) => checkpoints.release(id),
@@ -344,6 +365,15 @@ else if (!isFirst) {
     }
   })
   const s = sessions
+  const returned: PaneReturn = (returnedRef = new PaneReturn({
+    dir: dataDir,
+    list: panes,
+    locked: () => app.hasSingleInstanceLock(),
+    agents: () => agents,
+    hasAccount: (agent, account) => accounts.has(agent, account),
+    create: (...args) => s.create(...args),
+    emit: (state) => send('panes:changed', state)
+  }))
 
   // The budget guard needs the sessions (for Usage), so it comes after them, and before every engine that runs
   // agents headless. Usage is read lazily, when a run starts or states are asked for.
@@ -436,6 +466,8 @@ else if (!isFirst) {
     detectChecks: (cwd) => detectChecks(cwd),
     runChecks: (specs, cwd, env, opts) => runChecks(specs, cwd, env, opts),
     emit: (fix) => send('spotfix:changed', fix),
+    servingPanes: (url) => panesServingUrl(url, s.list()),
+    projects: () => [...new Set([root(), ...s.list().map((pane) => pane.project ?? pane.cwd)])],
     // A Spot fix refuses to start while another agent may be changing the same folder: a pane there that is
     // working, waiting or quiet, a running Chat turn there, or a flow run that works in the project itself.
     // Folders are compared canonically (realpath, same/inside/holding), so a pane in a subfolder of the
@@ -467,13 +499,13 @@ else if (!isFirst) {
   handle('agents:list', () => agents)
   handle('agents:saveCustom', async (draft) => {
     settings.saveCustomAgent(draft)
-    agents = await detectAll()
+    await detectAll()
     return agents
   })
   handle('agents:removeCustom', async (id) => {
     if (!isCustomAgentKind(id)) throw new Error('That is not a custom agent.')
     settings.removeCustomAgent(id)
-    agents = await detectAll()
+    await detectAll()
     return agents
   })
   handle(
@@ -484,23 +516,33 @@ else if (!isFirst) {
       shellEnv = await loadShellEnv(shellEnv, () => {
         problem = 'Your login shell could not be read, so an agent you just installed can be missing here.'
       })
-      agents = await detectAll()
+      await detectAll()
       return { agents, problem }
     })
   )
+  handle('session:project', (id) => s.paneProject(id))
   handle('session:create', (opts) => s.create(opts))
   handle('session:list', () => s.list())
   handle('session:snapshot', (id) => s.snapshot(id))
   handle('session:kill', (id) => s.kill(id))
-  handle('session:remove', (id) => s.remove(id))
+  handle('session:remove', (id) => {
+    if (!returned.close(id)) s.remove(id)
+  })
   handle('session:foreground', (id) => s.foreground(id))
   handle('session:restart', (id) => s.restart(id))
   handle('session:broadcast', (ids, text) => s.broadcast(ids, text))
   handle('session:setAccount', (id, account) => s.setAccount(id, account))
   handle('session:notice', (id, notice) => (notice === null ? relay.closeNotice(id) : s.notify(id, notice)))
+  handle('panes:returned', () => returned.state())
+  handle('panes:drawn', () => returned.drawn())
+  handle('panes:start', (id, kind, cols, rows) => returned.start(id, kind, cols, rows))
+  handle('panes:look', (id) => returned.lookAgain(id))
+  handle('panes:tryAgain', () => returned.tryAgain())
+  handle('panes:dismiss', () => returned.dismiss())
+  listen('panes:layout', (layout) => returned.setLayout(layout))
   handle('accounts:list', async () => accounts.list())
   handle('accounts:add', async (cli, name) => accounts.add(cli, name))
-  handle('accounts:remove', async (id) => accounts.remove(id))
+  handle('accounts:remove', async (id) => removeAccountAndMark(accounts, id, (removed) => returned.accountRemoved(removed)))
   handle('accounts:setDefault', async (cli, id) => accounts.setDefault(cli, id))
   handle('launchset:start', (opts) => s.launchSet(opts))
   handle('workspace:get', () => settings.workspace(defaultRoot))
@@ -520,6 +562,40 @@ else if (!isFirst) {
     send('workspace:changed', ws)
     return ws
   })
+  handle('folder:pick', async () => {
+    const result = win
+      ? await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Choose a folder for this pane' })
+      : await dialog.showOpenDialog({ properties: ['openDirectory'] })
+    const picked = result.canceled ? null : (result.filePaths[0] ?? null)
+    if (picked) {
+      settings.rememberFolder(picked)
+      send('workspace:changed', settings.workspace(defaultRoot))
+    }
+    return picked
+  })
+  handle('folders:identities', async (paths) => {
+    const known = new Set([resolve(root()), ...s.list().map((pane) => resolve(pane.cwd))])
+    for (const path of paths) {
+      if (!known.has(resolve(path))) throw new Error('Folder identities are only answered for the project and pane folders')
+    }
+    return Object.fromEntries(await Promise.all(paths.map(async (path) => [path, await folderIdentity(path)] as const)))
+  })
+  // fs.promises uses worker threads, so folder checks are shared and capped: two dead disks cannot take every worker.
+  const statForTest: FolderStat = (path) => {
+    if (path.includes('regatta-stat-never-answers')) return new Promise<never>(() => {})
+    if (path.includes('regatta-stat-slow-missing')) {
+      return new Promise<{ isDirectory: () => boolean }>((resolve, reject) => setTimeout(() => stat(path).then(resolve, reject), 2900))
+    }
+    return stat(path)
+  }
+  // Reserve one of the two places for the selection, even when a recent folder never answers.
+  const folderExists = createFolderExistsChecker(isTest ? statForTest : undefined, 1)
+  const selectedFolder = createFolderExistsChecker(isTest ? statForTest : undefined, 1)
+  setGitFolderChecker(folderExists)
+  handle('folder:state', (path, selected) => {
+    if (typeof path !== 'string' || path.length === 0 || path.length > 4096) return 'unknown'
+    return (selected ? selectedFolder : folderExists).checkState(path)
+  })
   handle('files:list', (dir) => listDir(root(), dir))
   handle('files:read', (path) => readFile(root(), path))
   handle('files:write', (path, content, openedIn, opened) => writeFile(root(), path, content, openedIn, opened))
@@ -527,17 +603,27 @@ else if (!isFirst) {
   handle('git:status', () => gitStatus(root()))
   // The Git panel opens the project folder or a folder a pane runs in (its worktree), nothing else.
   const gitCwd = (cwd: string | null): string => {
-    if (!cwd) return root()
+    // The shown project path stays known when its folder is gone; git then says that plainly instead of
+    // the longer refusal that keeps work from starting in a moved project.
+    const project = settings.workspace(defaultRoot).root
+    if (!cwd) return project
     const target = resolve(cwd)
-    if (s.list().some((x) => resolve(x.cwd) === target) || target === resolve(root())) return target
+    if (s.list().some((x) => resolve(x.cwd) === target) || target === resolve(project)) return target
     throw new Error('The Git panel only opens the project folder or a folder a pane runs in')
   }
-  // The Git panel and git-ops run git with this empty folder as its hooks folder, so a hook added
-  // while git runs can never run during preservation, removal or Git panel operations.
+  // The Git panel and git-ops check this legacy folder, then run git with a hooks path no hook can be
+  // reached through, so a hook added while git runs can never run during preservation, removal or Git panel operations.
   const emptyHooks = join(app.getPath('userData'), 'git-empty-hooks')
   setHooksSandbox(emptyHooks)
   setGitOpsHooksSandbox(emptyHooks)
-  handle('git:overview', (cwd) => gitOverview(gitCwd(cwd)))
+  handle('git:overview', async (cwd) => {
+    try {
+      return { ok: true as const, overview: await gitOverview(gitCwd(cwd)) }
+    } catch (err) {
+      if (err instanceof GitFolderError) return { ok: false as const, code: err.problem, message: err.message }
+      throw err
+    }
+  })
   handle('git:diff', (cwd, path, staged) => gitDiff(gitCwd(cwd), path, staged))
   handle('git:stage', async (cwd, paths) => {
     const dir = gitCwd(cwd)
@@ -554,7 +640,9 @@ else if (!isFirst) {
   handle('git:worktrees', (cwd) => gitWorktrees(gitCwd(cwd)))
   handle('worktree:create', (name) => createWorktree(root(), name))
   handle('prefs:set', (patch) => {
+    const before = settings.prefs().returnPanes === true
     const prefs = settings.setPrefs(patch)
+    if (before !== (prefs.returnPanes === true)) returned.set(!before)
     anywhereRef?.apply(prefs)
     send('prefs:changed', prefs)
     return prefs
@@ -616,18 +704,17 @@ else if (!isFirst) {
     checkpointsDir: ownCheckpoints ?? join(app.getPath('home'), '.regatta', 'checkpoints'),
     accountsDir: accounts.root(),
     inUse: () =>
-      [
-        // A pane's folder, not only the worktree it was made with: one opened from the Git panel, or
-        // restarted, runs in a worktree without that field.
-        ...s.list().flatMap((x) => [x.worktree, x.cwd]),
-        // A heat that finished and kept something (its leftovers flag) runs nothing in its lanes any
-        // more, so they are not claimed: Storage may list what was kept, and its own checks decide.
-        ...heats.list().filter((h) => !h.leftovers).flatMap((h) => h.lanes.map((l) => l.worktree)),
-        ...night.state().nights.flatMap((n) => n.runs.map((r) => r.worktree)),
-        ...flows.runs().map((r) => r.worktree),
-        // Every folder an engine owns or holds right now, temporary ones included (baselines, checks).
-        ...[heats, night, flows, spotfix].flatMap((engine) => busyPathsOf(engine))
-      ].filter((p): p is string => typeof p === 'string' && p.length > 0)
+      storageInUse({
+        openPanes: s.list(),
+        savedPaneFolders: settings.prefs().returnPanes === true ? savedFolders(dataDir) : [],
+        waitingPanes: panes.list(),
+        engines: [heats, night, flows, spotfix]
+      }),
+    inUseOriginal: () =>
+      originalPaneFoldersInUse({
+        savedPaneFolders: settings.prefs().returnPanes === true ? savedFolders(dataDir) : [],
+        waitingPanes: panes.list()
+      })
   }
   let lastScan: StorageReport | null = null
   const scanOptions = { background: true, onMeasured: (measurement: EventChannels['storage:measured']) => send('storage:measured', measurement) }
@@ -804,7 +891,10 @@ else if (!isFirst) {
   handle('board:sendBack', (id, note) => board.sendBack(id, note))
   const mcpTools = [
     ...regattaTools({
-      workspace: () => settings.workspace(defaultRoot),
+      workspace: () => {
+        const folder = settings.openFolder(defaultRoot)
+        return { root: folder, name: basename(folder) || folder }
+      },
       gitStatus: () => gitStatus(root()),
       sessions: () => s.list(),
       output: (id) => s.snapshot(id).data,
@@ -878,6 +968,8 @@ else if (!isFirst) {
     void mcp.stop()
     memory.stop()
     agentTools.dispose()
+    // Before the panes are closed, or the list would be saved empty.
+    returned.finish()
     s.disposeAll()
     hooks.stop()
     // First the engines stop starting new work (a check begun now would outlive the app). Then their
@@ -893,6 +985,7 @@ else if (!isFirst) {
     })
   })
 
+  if (settings.prefs().returnPanes === true) returned.open()
   started()
 }).catch(startFailed)
 

@@ -14,6 +14,7 @@ import type { SpotFix, SpotFixRequest } from './spotfix'
 import type { NewSchedule, Schedule } from './schedules'
 import type { NewTask, Task, TaskPatch } from './tasks'
 import type { BoardData } from './board'
+import type { LayoutId } from './layouts'
 import type { DictationModelId, DictationStatus } from './dictation'
 import type { NewVideo, PointNote, VideoProject } from './video'
 import type {
@@ -33,12 +34,14 @@ import type {
   CustomAgentDraft,
   CustomAgentKind,
   DetectedAgent,
+  FolderIdentity,
   ForegroundProgram,
   FileContent,
   FileEntry,
   GitCommit,
   GitDiff,
   GitOverview,
+  GitOverviewAnswer,
   GitStatus,
   GitWorktree,
   HostKeyScan,
@@ -48,7 +51,10 @@ import type {
   LaunchSetOptions,
   MemorySample,
   PaneNotice,
+  PaneProject,
   Prefs,
+  ReturnedKind,
+  ReturnedPanes,
   SearchQuery,
   SearchResult,
   SessionInfo,
@@ -66,6 +72,7 @@ export interface InvokeChannels {
   'agents:removeCustom': (id: CustomAgentKind) => DetectedAgent[]
   /** `problem` says what kept the search from being complete. */
   'agents:rescan': () => { agents: DetectedAgent[]; problem: string | null }
+  'session:project': (id: string) => PaneProject | null
   'session:create': (opts: CreateSessionOptions) => SessionInfo
   'session:list': () => SessionInfo[]
   'session:snapshot': (id: string) => { data: string; end: number }
@@ -79,6 +86,16 @@ export interface InvokeChannels {
   'session:setAccount': (id: string, account: string) => SessionInfo
   /** Shows a notice in the pane, or clears it with null (the pane's Close button). */
   'session:notice': (id: string, notice: PaneNotice | null) => void
+  /** The panes from before a restart. Asked for only while the setting is on. */
+  'panes:returned': () => ReturnedPanes
+  /** The window has shown them. */
+  'panes:drawn': () => void
+  /** The person pressed the button of a pane. Starts it if it is still of this kind. */
+  'panes:start': (id: string, kind: ReturnedKind, cols: number, rows: number) => void
+  /** Looks for its folder again. Starts nothing. */
+  'panes:look': (id: string) => void
+  'panes:tryAgain': () => void
+  'panes:dismiss': () => void
   'accounts:list': () => AccountInfo[]
   'accounts:add': (cli: AccountInfo['cli'], name: string) => AccountInfo
   'accounts:remove': (id: string) => AccountInfo[]
@@ -87,6 +104,11 @@ export interface InvokeChannels {
   'workspace:get': () => WorkspaceInfo
   'workspace:pick': () => WorkspaceInfo | null
   'workspace:set': (root: string) => WorkspaceInfo
+  'folder:pick': () => string | null
+  /** Device and canonical path of each folder, keyed by the path it was given; null when missing. */
+  'folders:identities': (paths: string[]) => Record<string, FolderIdentity | null>
+  /** The detailed folder answer. A wait over 3 seconds is 'unknown' for that caller without freeing the running stat. */
+  'folder:state': (path: string, selected?: boolean) => 'folder' | 'missing' | 'not-folder' | 'unknown'
   'files:list': (dir: string) => FileEntry[]
   'files:read': (path: string) => FileContent
   /** `opened` is the text the editor started from; leave it out to replace the file whatever it holds now. */
@@ -94,7 +116,7 @@ export interface InvokeChannels {
   'search:run': (query: SearchQuery) => SearchResult
   'git:status': () => GitStatus | null
   /** Git panel. `cwd` null means the project folder; otherwise a folder a pane runs in. */
-  'git:overview': (cwd: string | null) => GitOverview | null
+  'git:overview': (cwd: string | null) => GitOverviewAnswer
   'git:diff': (cwd: string | null, path: string, staged: boolean) => GitDiff
   'git:stage': (cwd: string | null, paths: string[]) => GitOverview | null
   'git:unstage': (cwd: string | null, paths: string[]) => GitOverview | null
@@ -289,6 +311,7 @@ export interface MergeResult {
 export interface SendChannels {
   'session:write': (id: string, data: string) => void
   'session:resize': (id: string, cols: number, rows: number) => void
+  'panes:layout': (layout: { id: LayoutId; pinned: boolean }) => void
 }
 
 /** Commands the application menu sends to the renderer. */
@@ -319,6 +342,7 @@ export interface EventChannels {
   'session:removed': { id: string }
   'session:memory': MemorySample[]
   'session:focus': { id: string }
+  'panes:changed': ReturnedPanes
   'workspace:changed': WorkspaceInfo
   'prefs:changed': Prefs
   'heats:update': HeatState
@@ -354,6 +378,7 @@ export const INVOKE_CHANNELS = [
   'agents:saveCustom',
   'agents:removeCustom',
   'agents:rescan',
+  'session:project',
   'session:create',
   'session:list',
   'session:snapshot',
@@ -364,6 +389,12 @@ export const INVOKE_CHANNELS = [
   'session:broadcast',
   'session:setAccount',
   'session:notice',
+  'panes:returned',
+  'panes:drawn',
+  'panes:start',
+  'panes:look',
+  'panes:tryAgain',
+  'panes:dismiss',
   'accounts:list',
   'accounts:add',
   'accounts:remove',
@@ -372,6 +403,9 @@ export const INVOKE_CHANNELS = [
   'workspace:get',
   'workspace:pick',
   'workspace:set',
+  'folder:pick',
+  'folders:identities',
+  'folder:state',
   'files:list',
   'files:read',
   'files:write',
@@ -520,7 +554,7 @@ export const INVOKE_CHANNELS = [
   'test:hook'
 ] as const satisfies readonly (keyof InvokeChannels)[]
 
-export const SEND_CHANNELS = ['session:write', 'session:resize'] as const satisfies readonly (keyof SendChannels)[]
+export const SEND_CHANNELS = ['session:write', 'session:resize', 'panes:layout'] as const satisfies readonly (keyof SendChannels)[]
 
 export const EVENT_CHANNELS = [
   'app:command',
@@ -534,6 +568,7 @@ export const EVENT_CHANNELS = [
   'session:removed',
   'session:memory',
   'session:focus',
+  'panes:changed',
   'workspace:changed',
   'prefs:changed',
   'heats:update',

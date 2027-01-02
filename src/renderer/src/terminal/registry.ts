@@ -4,6 +4,7 @@
 import { Terminal, type ITheme } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { bridge } from '../lib/bridge'
+import { FirstClick } from './first-click'
 
 export const TERM_THEME: ITheme = {
   background: '#0b0f15',
@@ -33,6 +34,7 @@ interface Entry {
   term: Terminal
   fit: FitAddon
   host: HTMLDivElement
+  click: FirstClick
   end: number
   opened: boolean
   cols: number
@@ -42,6 +44,7 @@ interface Entry {
 const entries = new Map<string, Entry>()
 let fontSize = 12.5
 let theme: ITheme = TERM_THEME
+let keepsFirstClick: (id: string) => boolean = () => false
 
 function create(id: string): Entry {
   const term = new Terminal({
@@ -59,10 +62,19 @@ function create(id: string): Entry {
   const host = document.createElement('div')
   host.className = 'term-host'
   host.dataset['session'] = id
-  term.onData((data) => bridge.send('session:write', id, data))
-  const entry: Entry = { term, fit, host, end: 0, opened: false, cols: 0, rows: 0 }
+  const click = new FirstClick()
+  term.onData((typed) => {
+    const data = click.passes(typed)
+    if (data) bridge.send('session:write', id, data)
+  })
+  const entry: Entry = { term, fit, host, click, end: 0, opened: false, cols: 0, rows: 0 }
   entries.set(id, entry)
   return entry
+}
+
+/** In which panes the click that only gives them the keys is not sent to the agent. */
+export function setKeepsFirstClick(keeps: (id: string) => boolean): void {
+  keepsFirstClick = keeps
 }
 
 export function ensureTerminal(id: string): Entry {
@@ -82,6 +94,8 @@ export function attachTerminal(id: string, container: HTMLElement): void {
   if (e.host.parentElement !== container) container.appendChild(e.host)
   if (!e.opened) {
     e.term.open(e.host)
+    // Before the terminal takes the keys.
+    e.host.addEventListener('mousedown', ({ button }) => button === 0 && e.click.down(keepsFirstClick(id) && document.activeElement !== e.term.textarea), true)
     e.opened = true
   }
   fitTerminal(id)

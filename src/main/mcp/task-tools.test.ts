@@ -55,7 +55,11 @@ function storeFor(dataDir: string): { store: TaskStore; started: number; night: 
 describe('taskTools', () => {
   it('offers only list and create, so a client cannot start a task', () => {
     const { store } = storeFor(tempDir())
-    expect(taskTools(store).map((tool) => tool.name)).toEqual(['regatta_list_tasks', 'regatta_create_task'])
+    const tools = taskTools(store)
+    expect(tools.map((tool) => tool.name)).toEqual(['regatta_list_tasks', 'regatta_create_task'])
+    const agents = (tools[1]!.inputSchema as { properties: { agent: { enum: string[] } } }).properties.agent.enum
+    expect(agents).not.toContain('copilot')
+    expect(agents).toEqual(expect.arrayContaining(['claude', 'codex', 'gemini', 'grok', 'opencode']))
   })
 
   it('creates a task in To do with createdBy mcp, with nothing run', async () => {
@@ -114,6 +118,9 @@ describe('taskTools', () => {
     expect((await create!.run({ prompt: 'Do it', agent: 'claude' })).isError).toBe(true)
     expect((await create!.run({ title: 'Do it', agent: 'claude' })).isError).toBe(true)
     expect((await create!.run({ title: 'Do it', prompt: 'Do it', agent: 'nope' })).isError).toBe(true)
+    const paneOnly = await create!.run({ title: 'Do it', prompt: 'Do it', agent: 'copilot' })
+    expect(paneOnly.isError).toBe(true)
+    expect(paneOnly.text).toContain('cannot run tasks')
     const blankTitle = await create!.run({ title: '   ', prompt: 'Do it', agent: 'claude' })
     expect(blankTitle.isError).toBe(true)
     expect(blankTitle.text).toContain('title')
