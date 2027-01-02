@@ -161,6 +161,7 @@ export function GitPanel({ onScope }: { onScope?: (scope: { text: string; title:
         if (overviewGate.current.isCurrent(ticket, folderRef.current)) {
           setShown((prev) => ({ folder: target, data, head: prev && prev.folder === target ? prev.head : null, at: Date.now() }))
           setLoadError(null)
+          setFolderProblem(null)
         }
       } catch (err) {
         if (folderRef.current === target) setActionError(cleanError(err, `Could not ${kind} the file`))

@@ -31,6 +31,7 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, posix, resolve, sep } from 'node:path'
 import { withoutRepoRouting } from './env'
+import { createFolderExistsChecker, type FolderExistsChecker } from './folder-exists'
 import type {
   GitOverview,
   GitDiff,
@@ -52,13 +53,19 @@ export class GitFolderError extends Error {
   }
 }
 
-/** The folder problem spawn would otherwise hide behind ENOENT or ENOTDIR, or null when the path is a folder. */
-export function gitFolderProblem(cwd: string): GitFolderProblem | null {
-  try {
-    return statSync(cwd).isDirectory() ? null : 'path-not-folder'
-  } catch (err) {
-    return ['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '') ? 'folder-missing' : null
-  }
+let gitFolderChecker: FolderExistsChecker = createFolderExistsChecker()
+
+/** Gives the Git panel the app's shared bounded folder checker (tests can replace it; null restores the default). */
+export function setGitFolderChecker(checker: FolderExistsChecker | null): void {
+  gitFolderChecker = checker ?? createFolderExistsChecker()
+}
+
+/** The folder problem spawn or a negative rev-parse can hide, or null when the path is a folder or unknown. */
+async function gitFolderProblemAsync(cwd: string): Promise<GitFolderProblem | null> {
+  const state = await gitFolderChecker.checkState(cwd, null)
+  if (state === 'not-folder') return 'path-not-folder'
+  if (state === 'missing') return 'folder-missing'
+  return null
 }
 
 const TIMEOUT_MS = 15_000
@@ -162,6 +169,8 @@ interface RunResult {
   timedOut: boolean
   /** Git was stopped but a process of its group could not be confirmed gone. */
   stuck?: boolean
+  /** The asynchronous folder answer when a spawn failure came from the working folder. */
+  folderProblem?: GitFolderProblem
 }
 
 interface RunOptions {
@@ -212,6 +221,8 @@ function run(args: string[], cwd: string, opts: RunOptions = {}): Promise<RunRes
     let exitCode: number | null = null
     let stopping = false
     let stuck = false
+    let waitingForFolder = false
+    let spawnFolderProblem: GitFolderProblem | null = null
     let poll: NodeJS.Timeout | null = null
     const timers: NodeJS.Timeout[] = []
     const finish = (code: number | null): void => {
@@ -220,7 +231,15 @@ function run(args: string[], cwd: string, opts: RunOptions = {}): Promise<RunRes
       clearTimeout(timer)
       for (const t of timers) clearTimeout(t)
       if (poll) clearInterval(poll)
-      done({ stdout: Buffer.concat(chunks), stderr, code, truncated, timedOut, ...(stuck ? { stuck } : {}) })
+      done({
+        stdout: Buffer.concat(chunks),
+        stderr,
+        code,
+        truncated,
+        timedOut,
+        ...(stuck ? { stuck } : {}),
+        ...(spawnFolderProblem ? { folderProblem: spawnFolderProblem } : {})
+      })
     }
     const closePipes = (): void => {
       child.stdout.destroy()
@@ -268,23 +287,36 @@ function run(args: string[], cwd: string, opts: RunOptions = {}): Promise<RunRes
       if (stderr.length < MAX_ERROR_BYTES) stderr += chunk.toString('utf8')
     })
     child.on('error', (err) => {
-      // ENOENT is also how spawn reports a missing working folder. Look before blaming git itself.
+      // ENOENT is also how spawn reports a missing working folder. The folder answer is asynchronous:
+      // a disk that never answers must never block the main thread or turn into a plain git error.
       const code = (err as NodeJS.ErrnoException).code
       if (code === 'ENOENT' || code === 'ENOTDIR') {
-        const problem = gitFolderProblem(cwd)
-        stderr += problem === 'path-not-folder'
-          ? `The path ${cwd} is not a folder.`
-          : problem === 'folder-missing'
-            ? `The folder ${cwd} is not there.`
-            : 'The git program is not there.'
+        waitingForFolder = true
+        clearTimeout(timer)
+        void gitFolderChecker.checkState(cwd, null).then(
+          (state) => {
+            const problem: GitFolderProblem | null = state === 'not-folder' ? 'path-not-folder' : state === 'missing' ? 'folder-missing' : null
+            spawnFolderProblem = problem
+            stderr += problem === 'path-not-folder'
+              ? `The path ${cwd} is not a folder.`
+              : problem === 'folder-missing'
+                ? `The folder ${cwd} is not there.`
+                : 'The git program is not there.'
+            finish(null)
+          },
+          () => {
+            stderr += 'The git program is not there.'
+            finish(null)
+          }
+        )
       } else {
         stderr += err.message
+        finish(null)
       }
-      finish(null)
     })
     // While git is being stopped the call waits for the group, not for the pipes.
     child.on('close', (code) => {
-      if (!stopping) finish(code)
+      if (!stopping && !waitingForFolder) finish(code)
     })
     child.on('exit', (code) => {
       exited = true
@@ -294,7 +326,7 @@ function run(args: string[], cwd: string, opts: RunOptions = {}): Promise<RunRes
       // itself has exited, its remaining output gets a moment to arrive and then the pipes are closed.
       timers.push(
         setTimeout(() => {
-          if (settled || stopping) return
+          if (settled || stopping || waitingForFolder) return
           closePipes()
           finish(code)
         }, PIPE_GRACE_MS)
@@ -333,10 +365,16 @@ function stoppedError(args: string[], result: RunResult): Error | null {
   return null
 }
 
+function startError(args: string[], cwd: string, result: RunResult): Error {
+  if (result.folderProblem) return new GitFolderError(cwd, result.folderProblem)
+  return new Error(errorLine(result.stderr) ?? `git ${args[0]} failed`)
+}
+
 async function git(args: string[], cwd: string, timeout = TIMEOUT_MS): Promise<string> {
   const result = await run(args, cwd, { timeout })
   const stopped = stoppedError(args, result)
   if (stopped) throw stopped
+  if (result.code === null) throw startError(args, cwd, result)
   if (result.code !== 0) throw new Error(errorLine(result.stderr) ?? `git ${args[0]} failed`)
   return result.stdout.toString('utf8')
 }
@@ -351,7 +389,7 @@ async function tryGit(args: string[], cwd: string): Promise<string | null> {
   const result = await run(args, cwd)
   const stopped = stoppedError(args, result)
   if (stopped) throw stopped
-  if (result.code === null) throw new Error(errorLine(result.stderr) ?? `git ${args[0]} failed`)
+  if (result.code === null) throw startError(args, cwd, result)
   if (result.code !== 0) return null
   return result.stdout.toString('utf8')
 }
@@ -647,11 +685,14 @@ async function headExists(cwd: string): Promise<boolean> {
 }
 
 export async function gitOverview(cwd: string): Promise<GitOverview | null> {
-  const folderProblem = gitFolderProblem(cwd)
-  if (folderProblem) throw new GitFolderError(cwd, folderProblem)
   hooksSandbox() // refuses loudly here instead of looking like "not a repository"
   const inWorkTree = (await tryGit(['rev-parse', '--is-inside-work-tree'], cwd))?.trim() === 'true'
-  if (!inWorkTree) return null
+  if (!inWorkTree) {
+    // Git started first, as it did in 0.1.16. Only its negative answer asks for the shared folder answer.
+    const folderProblem = await gitFolderProblemAsync(cwd)
+    if (folderProblem) throw new GitFolderError(cwd, folderProblem)
+    return null
+  }
 
   const [branchText, hasCommits, busy, upstreamText, status] = await Promise.all([
     // Not --short: with a tag of the same name it gives heads/main.

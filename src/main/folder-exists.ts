@@ -3,69 +3,115 @@
 import { stat } from 'node:fs/promises'
 
 export type FolderStat = (path: string) => Promise<{ isDirectory: () => boolean }>
+export type FolderState = 'folder' | 'missing' | 'not-folder' | 'unknown'
 
 const defaultStat: FolderStat = (path) => stat(path)
+const WAITING_ROW_MS = 3000
 
 /** The answer for one stat call. Only a missing path, a missing parent or a non-folder is "not there". */
-export function folderAnswer<T>(run: () => Promise<T>, isFolder: (value: T) => boolean): Promise<boolean> {
+export function folderStateAnswer<T>(run: () => Promise<T>, isFolder: (value: T) => boolean): Promise<FolderState> {
   return run().then(
-    (value) => isFolder(value),
-    (err: unknown) => !['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '')
+    (value) => (isFolder(value) ? 'folder' : 'not-folder'),
+    (err: unknown) => (['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '') ? 'missing' : 'unknown')
   )
+}
+
+/** The menu's ordinary-row answer: only a known missing or non-folder path is false. Unknown is ordinary. */
+export function folderAnswer<T>(run: () => Promise<T>, isFolder: (value: T) => boolean): Promise<boolean> {
+  return folderStateAnswer(run, isFolder).then((state) => state === 'folder' || state === 'unknown')
 }
 
 export interface FolderExistsChecker {
   check: (path: string) => Promise<boolean>
+  /** The detailed answer. By default a wait over 3 seconds is unknown for this caller; null waits for the disk. */
+  checkState: (path: string, timeoutMs?: number | null) => Promise<FolderState>
 }
 
-interface Job {
+interface Entry {
   path: string
-  resolve: (answer: boolean) => void
+  raw: Promise<FolderState>
+  resolve: (answer: FolderState) => void
+  booleanPromise?: Promise<boolean>
+  booleanSettled: boolean
 }
 
 /**
  * Shares one answer with every caller of the same path, and starts at most `limit` stats at once.
  * Queued paths keep their order; a caller of a queued or running path joins that same answer.
+ * Two dead disks stop later checks until one answers: a timeout only ends the caller's wait, never the stat.
  */
 export function createFolderExistsChecker(statFn: FolderStat = defaultStat, limit = 2): FolderExistsChecker {
-  const pending = new Map<string, Promise<boolean>>()
-  const queue: Job[] = []
+  const pending = new Map<string, Entry>()
+  const queue: Entry[] = []
   let active = 0
 
   const pump = (): void => {
     while (active < limit && queue.length > 0) {
-      const job = queue.shift()!
+      const entry = queue.shift()!
       active++
-      void folderAnswer(() => statFn(job.path), (value) => value.isDirectory()).then(
+      void folderStateAnswer(() => statFn(entry.path), (value) => value.isDirectory()).then(
         (answer) => {
           active--
-          pending.delete(job.path)
-          job.resolve(answer)
+          pending.delete(entry.path)
+          entry.resolve(answer)
           pump()
         },
         () => {
-          // folderAnswer already turns stat errors into an answer; this only keeps a programming mistake from sticking the queue.
+          // folderStateAnswer already turns stat errors into an answer; this only keeps a programming mistake from sticking the queue.
           active--
-          pending.delete(job.path)
-          job.resolve(true)
+          pending.delete(entry.path)
+          entry.resolve('unknown')
           pump()
         }
       )
     }
   }
 
+  const entryFor = (path: string): Entry => {
+    const already = pending.get(path)
+    if (already) return already
+    let resolveWith!: (answer: FolderState) => void
+    const raw = new Promise<FolderState>((resolve) => {
+      resolveWith = resolve
+    })
+    const entry: Entry = { path, raw, resolve: resolveWith, booleanSettled: true }
+    pending.set(path, entry)
+    queue.push(entry)
+    pump()
+    return entry
+  }
+
+  const checkState = (path: string, timeoutMs?: number | null): Promise<FolderState> => {
+    const entry = entryFor(path)
+    if (timeoutMs === null) return entry.raw
+    const wait = timeoutMs ?? WAITING_ROW_MS
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve('unknown'), wait)
+      entry.raw.then(
+        (answer) => {
+          clearTimeout(timer)
+          resolve(answer)
+        },
+        () => {
+          clearTimeout(timer)
+          resolve('unknown')
+        }
+      )
+    })
+  }
+
   return {
     check(path) {
-      const already = pending.get(path)
-      if (already) return already
-      let resolveWith!: (answer: boolean) => void
-      const answer = new Promise<boolean>((resolve) => {
-        resolveWith = resolve
+      const entry = entryFor(path)
+      if (entry.booleanPromise !== undefined && !entry.booleanSettled) return entry.booleanPromise
+      const answer = checkState(path).then((state) => state === 'folder' || state === 'unknown')
+      entry.booleanPromise = answer
+      entry.booleanSettled = false
+      void answer.then(() => {
+        entry.booleanSettled = true
       })
-      pending.set(path, answer)
-      queue.push({ path, resolve: resolveWith })
-      pump()
       return answer
-    }
+    },
+    checkState
   }
 }

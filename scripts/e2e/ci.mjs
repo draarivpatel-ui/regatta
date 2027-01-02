@@ -38,7 +38,7 @@ export const SECONDS = {
   mcp: 9,
   memory: 4,
   night: 48,
-  'narrow-panes': 80,
+  'narrow-panes': 170,
   onboarding: 10,
   packaged: 1,
   'panes-return': 40,

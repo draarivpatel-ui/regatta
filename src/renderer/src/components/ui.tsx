@@ -139,7 +139,7 @@ export function Popover({ button, children, align = 'start', width = 260, testId
   }, [open, focusFallback])
 
   return (
-    <div ref={ref} className="relative no-drag">
+    <div ref={ref} className="relative min-w-0 no-drag">
       {button({ open, toggle: () => setOpen((o) => !o) })}
       {open && (
         <div

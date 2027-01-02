@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   BellRing,
   FolderOpen,
@@ -163,7 +163,7 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
   const [folder, setFolder] = useState<string | null | undefined>(undefined)
   const [isolate, setIsolate] = useState(false)
   const [showRecents, setShowRecents] = useState(false)
-  const [missingFolders, setMissingFolders] = useState<Record<string, boolean>>({})
+  const [missingFolders, setMissingFolders] = useState<Record<string, 'missing' | 'not-folder'>>({})
   const installed = agents.filter((a) => a.installed && a.kind !== 'shell')
   const missing = agents.filter((a) => !a.installed)
   const shell = agents.find((a) => a.kind === 'shell')
@@ -190,24 +190,70 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
   ]
   const hiddenRecents = recents.filter((path) => path !== projectRoot && path !== folder)
   const targetName = target ? projectLabel(target, allChoices) : 'this folder'
-  const targetGone = target ? missingFolders[target] === true : false
+  const targetProblem = target ? missingFolders[target] : undefined
+  const targetGone = targetProblem !== undefined
   const checkedChoices = [...new Set([...visibleChoices, ...(showRecents ? hiddenRecents : [])])]
   const checkedKey = checkedChoices.join('\0')
+
+  // A definitive answer is the only thing that changes a row: unknown keeps what is already known,
+  // so a path known missing never flickers back to ordinary while a recheck is still waiting.
+  const noteFolderAnswer = useCallback((path: string, answer: 'folder' | 'missing' | 'not-folder' | 'unknown'): void => {
+    setMissingFolders((now) => {
+      if (answer === 'missing' || answer === 'not-folder') {
+        if (now[path] === answer) return now
+        return { ...now, [path]: answer }
+      }
+      if (answer === 'folder') {
+        if (!(path in now)) return now
+        const next = { ...now }
+        delete next[path]
+        return next
+      }
+      return now
+    })
+  }, [])
+
   useEffect(() => {
     let alive = true
-    setMissingFolders({})
     for (const path of checkedKey.split('\0').filter(Boolean)) {
       void bridge
-        .invoke('folder:exists', path)
-        .then((exists) => {
-          if (alive && !exists) setMissingFolders((now) => ({ ...now, [path]: true }))
+        .invoke('folder:state', path)
+        .then((answer) => {
+          if (alive) noteFolderAnswer(path, answer)
         })
         .catch(() => undefined)
     }
     return () => {
       alive = false
     }
-  }, [checkedKey])
+  }, [checkedKey, noteFolderAnswer])
+
+  // The chosen folder is rechecked while the menu is open, at most once every 2 seconds, so rows
+  // come back by themselves when it returns. A slow or never-answering disk never overlaps itself.
+  useEffect(() => {
+    if (!target) return
+    let alive = true
+    let asking = false
+    const look = (): void => {
+      if (asking) return
+      asking = true
+      void bridge
+        .invoke('folder:state', target)
+        .then((answer) => {
+          if (alive) noteFolderAnswer(target, answer)
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          asking = false
+        })
+    }
+    look()
+    const timer = setInterval(look, 2000)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [target, noteFolderAnswer])
 
   const start = (kind: Parameters<typeof createSession>[0]): void => {
     if (!target || targetGone) return
@@ -216,14 +262,14 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
   }
 
   const projectChoice = (path: string): React.JSX.Element => {
-    const gone = missingFolders[path] === true
+    const gone = missingFolders[path] !== undefined
     return (
       <MenuItem
         key={path}
         testId="pane-project-choice"
         icon={<FolderOpen size={14} />}
         label={<span className="block truncate" title={path}>{projectLabel(path, allChoices)}</span>}
-        hint={gone ? 'not there' : target === path ? 'chosen' : undefined}
+        hint={gone ? (missingFolders[path] === 'not-folder' ? 'not a folder' : 'not there') : target === path ? 'chosen' : undefined}
         pressed={target === path}
         disabled={gone}
         onClick={() => setFolder(path === projectRoot ? null : path)}
@@ -272,6 +318,11 @@ function NewPaneMenuItems({ close, preferredProject }: { close: () => void; pref
   const agentSection = (
     <>
       <MenuLabel>{isolate ? `Start an agent in a worktree of ${targetName}` : `Start an agent in ${targetName}`}</MenuLabel>
+      {targetGone && (
+        <div data-testid="agent-folder-reason" className="px-2 pb-1 text-[11px] text-faint">
+          {targetProblem === 'not-folder' ? 'file' : 'missing'}
+        </div>
+      )}
       {installed.map((a) => (
         <MenuItem
           key={a.kind}

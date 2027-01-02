@@ -72,7 +72,7 @@ export function AccountPicker({ session, nameVisibleClass = '@[22rem]:inline', i
         >
           <UserRound size={12} className={cx('shrink-0', iconHiddenClass)} />
           <span className={cx('hidden min-w-0 max-w-[120px] truncate', nameVisibleClass)}>{currentAccount?.name ?? 'Account'}</span>
-          <ChevronDown size={11} className={open ? 'rotate-180' : ''} />
+          <ChevronDown size={11} className={cx('shrink-0', open && 'rotate-180')} />
         </button>
       )}
     >

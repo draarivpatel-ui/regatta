@@ -15,7 +15,7 @@ import { createWorktree, gitStatus, projectOf, repositoryIdentity, worktreesDir 
 import { detectChecks, runChecks } from './heats/checks'
 import { stopAllGroups } from './heats/procgroup'
 import { setGitOpsHooksSandbox } from './heats/git-ops'
-import { GitFolderError, gitCommit, gitDiff, gitLog, gitOverview, gitStage, gitUnstage, gitWorktrees, setHooksSandbox } from './gitview'
+import { GitFolderError, gitCommit, gitDiff, gitLog, gitOverview, gitStage, gitUnstage, gitWorktrees, setGitFolderChecker, setHooksSandbox } from './gitview'
 import { createFolderExistsChecker, type FolderStat } from './folder-exists'
 import { ServerStore } from './servers'
 import { AccountStore } from './accounts'
@@ -581,9 +581,14 @@ else if (!isFirst) {
     return stat(path)
   }
   const folderExists = isTest ? createFolderExistsChecker(statForTest) : createFolderExistsChecker()
+  setGitFolderChecker(folderExists)
   handle('folder:exists', (path) => {
-    if (typeof path !== 'string' || path.length === 0 || path.length > 4096) return false
+    if (typeof path !== 'string' || path.length === 0 || path.length > 4096) return true
     return folderExists.check(path)
+  })
+  handle('folder:state', (path) => {
+    if (typeof path !== 'string' || path.length === 0 || path.length > 4096) return 'unknown'
+    return folderExists.checkState(path)
   })
   handle('files:list', (dir) => listDir(root(), dir))
   handle('files:read', (path) => readFile(root(), path))

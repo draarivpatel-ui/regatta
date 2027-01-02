@@ -102,8 +102,10 @@ export interface InvokeChannels {
   'workspace:pick': () => WorkspaceInfo | null
   'workspace:set': (root: string) => WorkspaceInfo
   'folder:pick': () => string | null
-  /** True when the path is a folder. Calls for one path share one answer, and at most two checks run at once. */
+  /** True when the path is a folder or the answer is unknown. Calls for one path share one stat, at most two run at once. */
   'folder:exists': (path: string) => boolean
+  /** The detailed folder answer. A wait over 3 seconds is 'unknown' for that caller without freeing the running stat. */
+  'folder:state': (path: string) => 'folder' | 'missing' | 'not-folder' | 'unknown'
   'files:list': (dir: string) => FileEntry[]
   'files:read': (path: string) => FileContent
   /** `opened` is the text the editor started from; leave it out to replace the file whatever it holds now. */
@@ -399,6 +401,7 @@ export const INVOKE_CHANNELS = [
   'workspace:set',
   'folder:pick',
   'folder:exists',
+  'folder:state',
   'files:list',
   'files:read',
   'files:write',

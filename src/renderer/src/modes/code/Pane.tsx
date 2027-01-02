@@ -19,7 +19,6 @@ import { CopyButton } from '../../overlays/night/CopyButton'
 // Measured against 0.1.16 in the real window (180-520 px): state, the menu and Close always stay;
 // the less important controls leave in the order account name, plus, maximize, elapsed, sign-in, title.
 const pair = (button: string, menu: string, contents: string, inlineFlex: string): { button: string; menu: string; contents: string; inlineFlex: string } => ({ button, menu, contents, inlineFlex })
-const H12 = pair('@max-[12rem]:hidden', '@[12rem]:hidden', '@[12rem]:contents', '@[12rem]:inline-flex')
 const H13 = pair('@max-[13rem]:hidden', '@[13rem]:hidden', '@[13rem]:contents', '@[13rem]:inline-flex')
 const H14 = pair('@max-[14rem]:hidden', '@[14rem]:hidden', '@[14rem]:contents', '@[14rem]:inline-flex')
 const H16 = pair('@max-[16rem]:hidden', '@[16rem]:hidden', '@[16rem]:contents', '@[16rem]:inline-flex')
@@ -30,7 +29,6 @@ const H21 = pair('@max-[21rem]:hidden', '@[21rem]:hidden', '@[21rem]:contents', 
 const H22 = pair('@max-[22rem]:hidden', '@[22rem]:hidden', '@[22rem]:contents', '@[22rem]:inline-flex')
 const H26 = pair('@max-[26rem]:hidden', '@[26rem]:hidden', '@[26rem]:contents', '@[26rem]:inline-flex')
 const H29 = pair('@max-[29rem]:hidden', '@[29rem]:hidden', '@[29rem]:contents', '@[29rem]:inline-flex')
-const H30 = pair('@max-[30rem]:hidden', '@[30rem]:hidden', '@[30rem]:contents', '@[30rem]:inline-flex')
 const NAME22 = { show: '@[22rem]:inline', icon: '@[22rem]:hidden' }
 const NAME32 = { show: '@[32rem]:inline', icon: '@[32rem]:hidden' }
 const NAME34 = { show: '@[34rem]:inline', icon: '@[34rem]:hidden' }
