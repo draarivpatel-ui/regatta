@@ -1,6 +1,6 @@
 // Saves a file so that a write that fails half way (a full disk, a crash of the app) leaves the old file whole.
 
-import { chmodSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, fsyncSync, openSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 
 /**
@@ -26,6 +26,28 @@ export function writeFileAtomic(file: string, text: string): void {
     writeFileSync(tmp, text, { encoding: 'utf8', mode })
     if (mode !== undefined) chmodSync(tmp, mode)
     renameSync(tmp, target)
+  } catch (err) {
+    rmSync(tmp, { force: true })
+    throw err
+  }
+}
+
+/**
+ * The same for a file that only Regatta reads. Nobody else can read it from its first byte on, it is on the disk before it
+ * takes the place of the old one, and a link in its place is replaced, not followed.
+ */
+export function writePrivateFile(file: string, text: string): void {
+  const tmp = `${file}.tmp-${process.pid}`
+  try {
+    rmSync(tmp, { force: true })
+    const fd = openSync(tmp, 'wx', 0o600)
+    try {
+      writeFileSync(fd, text)
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+    renameSync(tmp, file)
   } catch (err) {
     rmSync(tmp, { force: true })
     throw err

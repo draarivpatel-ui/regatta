@@ -1419,7 +1419,8 @@ describe('trashOwnedWorktree, listTrash and emptyTrash', { timeout: 20000 }, () 
       worktreesDir,
       checkpointsDir: temp('regatta-trash-cp-'),
       accountsDir: temp('regatta-trash-acc-'),
-      inUse: () => []
+      inUse: () => [],
+      inUseOriginal: () => []
     }
     const afterRemove = await removeWorktrees(storageDeps, [wtPath2])
     expect(afterRemove.trash).toHaveLength(1)

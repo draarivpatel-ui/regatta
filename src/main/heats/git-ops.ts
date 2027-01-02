@@ -135,12 +135,12 @@ function hooksSandbox(): string {
   return dir
 }
 
-function queryConfigRegexp(pattern: string, cwd: string, env: NodeJS.ProcessEnv, sandbox: string): Promise<string> {
+function queryConfigRegexp(pattern: string, cwd: string, env: NodeJS.ProcessEnv, sandbox: string, timeoutMs = GIT_TIMEOUT_MS): Promise<string> {
   return new Promise((done, fail) => {
     execFile(
       'git',
       [...GIT_SETTINGS, '-c', `core.hooksPath=${sandbox}`, 'config', '-z', '--get-regexp', pattern],
-      { cwd, env, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_BUFFER },
+      { cwd, env, timeout: timeoutMs, maxBuffer: MAX_BUFFER },
       (err, stdout, stderr) => {
         const outText = String(stdout ?? '')
         const errText = String(stderr ?? '')
@@ -194,12 +194,12 @@ function queryConfigRegexp(pattern: string, cwd: string, env: NodeJS.ProcessEnv,
  * The `-c` flags that keep a git command from running any user-configured hook, filter driver,
  * file-system monitor, background maintenance or signing helper.
  */
-export async function sandboxGitArgs(cwd: string, env?: NodeJS.ProcessEnv, skipConfigLookup = false): Promise<string[]> {
+export async function sandboxGitArgs(cwd: string, env?: NodeJS.ProcessEnv, skipConfigLookup = false, timeoutMs = GIT_TIMEOUT_MS): Promise<string[]> {
   const sandbox = hooksSandbox()
   const base = [...GIT_SETTINGS, '-c', `core.hooksPath=${sandbox}`]
   if (skipConfigLookup) return base
   const runEnv = { ...withoutRepoRouting({ ...process.env }), ...(env ?? {}), ...SANDBOX_ENV_OVERRIDES }
-  const configOut = await queryConfigRegexp(SANDBOX_CONFIG_PATTERN, cwd, runEnv, sandbox)
+  const configOut = await queryConfigRegexp(SANDBOX_CONFIG_PATTERN, cwd, runEnv, sandbox, timeoutMs)
   const drivers = new Set<string>()
   const hooks = new Set<string>()
   for (const { key } of parseConfigRecords(configOut)) {
@@ -271,7 +271,7 @@ export async function gitFull(args: string[], cwd: string, inputOrOpts?: string 
         // Callers that need more than the headline (the paths git lists under it) read the whole text.
         failure.stderr = String(stderr)
         failure.stdout = String(stdout)
-        failure.code = (err as { code?: number | string | null }).code ?? null
+        failure.code = err.killed || err.signal ? null : (err.code ?? null)
         fail(failure)
         return
       }
@@ -295,6 +295,32 @@ export async function tryGit(args: string[], cwd: string, opts?: GitOptions): Pr
     if (err instanceof HooksSandboxError) throw err
     return null
   }
+}
+
+/** A complete answer can come with warnings. Only a silent exit 1 means no ref. */
+async function quietRef(root: string, args: string[], expected = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/): Promise<string | null> {
+  try {
+    const { stdout, stderr } = await gitFull(args, root)
+    const answer = stripGitNewline(stdout)
+    if (!expected.test(answer)) throw new Error(stderr.trim().split('\n')[0] || 'git did not give a clear ref answer')
+    return answer
+  } catch (err) {
+    const failure = err as { code?: unknown; stdout?: string; stderr?: string }
+    if (failure.code === 1 && failure.stdout === '' && failure.stderr === '') return null
+    const detail = failure.stderr?.trim().split('\n')[0]
+    if (detail) throw new Error(detail)
+    throw err
+  }
+}
+
+function quietTip(root: string, ref: string): Promise<string | null> {
+  return quietRef(root, ['-c', 'core.warnAmbiguousRefs=false', 'rev-parse', '--verify', '-q', ref])
+}
+
+async function requiredTip(root: string, ref: string): Promise<string> {
+  const tip = await quietTip(root, ref)
+  if (!tip) throw new Error(`git could not verify ${ref}`)
+  return tip
 }
 
 /** True when `root` is inside a git work tree that has at least one commit. */
@@ -367,7 +393,11 @@ export async function mergeHeadExists(cwd: string): Promise<boolean> {
  * Throws when git cannot say.
  */
 export async function operationInProgress(cwd: string): Promise<string | null> {
-  const dir = await gitDirOf(cwd)
+  return operationInGitDir(await gitDirOf(cwd))
+}
+
+/** The same markers when git already supplied the worktree's private directory. */
+export function operationInGitDir(dir: string): string | null {
   const markers: [string, string][] = [
     ['MERGE_HEAD', 'merge'],
     ['rebase-merge', 'rebase'],
@@ -868,18 +898,38 @@ async function otherRefContaining(root: string, ref: string, tip: string): Promi
 export async function countCommitsOnlyOnBranch(root: string, name: string, tip?: string): Promise<number> {
   const ref = `refs/heads/${name}`
   const start = tip ?? (await git(['rev-parse', '--verify', '--quiet', ref], root)).trim()
+  return countCommitsOnlyOnBranches(root, [{ branch: name, tip: start }])
+}
+
+/**
+ * Commits reachable from these tips but from no independent branch or tag outside this group.
+ * Zero proves that every lane in the group has another copy. A positive count alone says
+ * nothing about any particular lane: two of the lanes may cover one another.
+ * With `mustExist`, a lane's branch that is no longer listed throws: under its new name it would
+ * look like an independent copy of its own commits.
+ */
+export async function countCommitsOnlyOnBranches(root: string, lanes: { branch: string | null; tip: string }[], mustExist = false): Promise<number> {
   // A symbolic ref is only another name (perhaps for this very branch), so its line stays empty.
   const { stdout, stderr } = await gitFull(['for-each-ref', '--format=%(if)%(symref)%(then)%(else)%(refname)%(end)', 'refs/heads', 'refs/remotes', 'refs/tags'], root)
   if (stderr.trim()) throw new Error(stderr.trim())
   const refs = stdout.split('\n').filter((line) => line.length > 0)
   // On a disk that folds capitals a checkout of Fix on branch fix works on the one ref listed as fix.
   const fold = (text: string): string => text.normalize('NFC').toLowerCase()
-  const own = refs.includes(ref) ? ref : refs.find((line) => fold(line) === fold(ref))
-  const negative = refs.filter((line) => line !== own)
-  const input = [start, ...negative.map((other) => `^${other}`)].join('\n') + '\n'
+  const names = new Set(refs)
+  const own = new Set<string>()
+  for (const { branch } of lanes) {
+    if (branch === null) continue
+    const ref = `refs/heads/${branch}`
+    const match = names.has(ref) ? ref : refs.find((line) => fold(line) === fold(ref))
+    if (match) own.add(match)
+    else if (mustExist) throw new Error('a branch was renamed or deleted while Regatta looked')
+  }
+  const negative = refs.filter((line) => !own.has(line))
+  const tips = new Set(lanes.map(({ tip }) => tip))
+  const input = [...tips, ...negative.map((other) => `^${other}`)].join('\n') + '\n'
   const out = await git(['rev-list', '--count', '--stdin'], root, { input })
   const count = Number(out.trim())
-  if (!Number.isSafeInteger(count) || count < 0) throw new Error('git rev-list gave no count')
+  if (!/^\d+$/.test(out.trim()) || !Number.isSafeInteger(count)) throw new Error('git rev-list gave no count')
   return count
 }
 
@@ -941,16 +991,16 @@ export async function deleteOwnedBranch(
   } catch (err) {
     return keep(`Branch ${name} was kept: ${err instanceof Error ? err.message : String(err)}.`)
   }
-  // Whatever someone aimed at another ref is not the branch we made, and deleting through it would delete theirs.
-  if ((await tryGit(['symbolic-ref', '-q', ref], root)) !== null) {
-    return keep(`Branch ${name} was kept: it is now a symbolic ref, not the branch Regatta made.`)
-  }
   let tip: string
   try {
-    tip = (await git(['rev-parse', '--verify', '--quiet', ref], root)).trim()
+    const current = await quietRef(root, ['rev-parse', '--verify', '--quiet', ref])
+    if (current === null) return { deleted: false, reason: null }
+    tip = current
+    if (await quietRef(root, ['symbolic-ref', '-q', ref], /^refs\/[^\x00-\x20\x7f]+$/)) {
+      return keep(`Branch ${name} was kept: it is now a symbolic ref, not the branch Regatta made.`)
+    }
   } catch (err) {
-    if (err instanceof HooksSandboxError) return keep(`Branch ${name} was kept: ${err.message}.`)
-    return { deleted: false, reason: null }
+    return keep(`Branch ${name} was kept: Git could not check its ref (${errorText(err)}).`)
   }
   if (expectedSha !== null && tip !== expectedSha) return keep(`Branch ${name} was kept: it no longer points to the recorded commit.`)
   try {
@@ -1757,6 +1807,8 @@ export interface OwnedWorktree {
   modulesClone?: ModulesClone | null
   /** The name to keep its commits under, below `refs/regatta/discarded/`. Defaults to the folder's name. */
   keepAs?: string
+  /** Storage checks its selection again after parking commits, before the final process check and rename. */
+  beforeMove?: () => Promise<void>
   /**
    * True for a temporary worktree that exists only during one operation and is never shown: a
    * baseline, the one checks run in, the one a merge is built in. It is removed (forced) whatever
@@ -1917,9 +1969,9 @@ export async function keepWorktreeHistory(
   const resolvedFromDotGit = worktreeGitDir ? resolve(worktreeGitDir) : readDotGitTarget(target)
   const gitDir = resolvedFromDotGit ?? stripGitNewline(await git(['rev-parse', '--absolute-git-dir'], target))
   await requireFileReflogs(gitDir)
-  const ids: string[] = []
-  const head = (await tryGit(['rev-parse', '--verify', '-q', 'HEAD'], gitDir))?.trim()
-  if (head) ids.push(head)
+  // An unborn or deleted branch has no tip. Its earlier commits still need parking.
+  const head = await quietTip(gitDir, 'HEAD')
+  const ids = head ? [head] : []
   // Every log the worktree owns, old and new id of every entry: HEAD's, and those of its own refs (refs/worktree,
   // refs/bisect, refs/rewritten and any other), where a ref that moved from A to B may be the only one remembering A.
   for (const file of filesUnder(join(gitDir, 'logs'))) ids.push(...idsInLog(readFileSync(file, 'utf8')))
@@ -2034,14 +2086,20 @@ function resolveIdentityGitFolder(identity: string | null): ResolvedIdentityGit 
   }
 }
 
-function existingWorktreeLockReason(identity: string | null): string | null {
+/** An empty lock file is still a lock. Only a missing file means unlocked. */
+export function worktreeLockReason(identity: string): string | null {
   const parsed = parseWorktreeIdentity(identity)
-  if (!parsed) return null
+  if (!parsed) throw new Error('git could not identify the worktree lock')
+  const lockedFile = join(parsed.gitDir, 'locked')
+  const st = lstatSync(lockedFile, { throwIfNoEntry: false })
+  if (!st) return null
+  if (!st.isFile()) throw new Error('the worktree lock is not a regular file')
+  return stripGitNewline(readFileSync(lockedFile, 'utf8'))
+}
+
+function existingWorktreeLockReason(identity: string | null): string | null {
   try {
-    const lockedFile = join(parsed.gitDir, 'locked')
-    const st = lstatSync(lockedFile)
-    if (!st.isFile() || st.isSymbolicLink()) return null
-    return readFileSync(lockedFile, 'utf8').replace(/\r?\n$/, '')
+    return identity ? worktreeLockReason(identity) : null
   } catch {
     return null
   }
@@ -2400,6 +2458,14 @@ export async function trashOwnedWorktree(record: OwnedWorktree): Promise<Worktre
     }
   }
 
+  try {
+    await record.beforeMove?.()
+  } catch (err) {
+    await tryGit(['worktree', 'unlock', target], effectiveRoot).catch(() => null)
+    cleanupFailedEntry()
+    return { ...keep(`${path} was kept: ${errorText(err)}`), keepRef }
+  }
+
   // Ask who is inside once more, directly before the move: a program may have started in the lane
   // while the steps above ran (each git step can take seconds), and the first check is then stale.
   // What is found now keeps the lane with the same sentence, and undoes what the steps before did
@@ -2414,6 +2480,7 @@ export async function trashOwnedWorktree(record: OwnedWorktree): Promise<Worktre
   }
 
   try {
+    if (!sameWorktree(target, record.identity) || !lstatSync(target).isDirectory()) throw new Error('The worktree changed before the move.')
     renameSync(target, trashPath)
   } catch (err) {
     await tryGit(['worktree', 'unlock', target], effectiveRoot).catch(() => null)
@@ -2946,29 +3013,23 @@ export async function listTrash(worktreesDir: string, emptyErrors?: ReadonlyMap<
 }
 
 /**
- * Updates an existing keep ref so it also reaches every commit in `latestKeepRef`, with `firstParent` (or
- * `latestKeepRef^1`) as the first parent, so `<existingRef>^1` is always the work to restore. Used when emptying the trash so `meta.keepRef` includes commits made inside
+ * Updates an existing keep ref so it also reaches every commit in `latestKeepRef`, with the
+ * worktree's HEAD first. Used when emptying the trash so `meta.keepRef` includes commits made inside
  * the trashed worktree after it was moved.
  */
-async function chainKeepRef(root: string, existingRef: string, latestKeepRef: string, folderName: string, firstParent?: string): Promise<void> {
+async function chainKeepRef(root: string, existingRef: string, latestKeepRef: string, folderName: string, firstParent: string): Promise<void> {
   if (!existingRef || existingRef === latestKeepRef || !existingRef.startsWith(PARKED_PREFIX)) return
-  try {
-    const oldKeep = (await tryGit(['rev-parse', '--verify', '-q', existingRef], root))?.trim()
-    const newKeep = (await tryGit(['rev-parse', '--verify', '-q', latestKeepRef], root))?.trim()
-    // The work to restore stays first: the worktree's HEAD when the caller names it, else the new keep's own first parent.
-    const newTip = firstParent ?? (await tryGit(['rev-parse', '--verify', '-q', `${latestKeepRef}^1`], root))?.trim()
-    if (!oldKeep || !newKeep || !newTip || oldKeep === newKeep) return
-    const tree = (await git(['hash-object', '-w', '-t', 'tree', '/dev/null'], root)).trim()
-    const chained = (
-      await git(
-        [...IDENTITY, 'commit-tree', tree, '-p', newTip, '-p', newKeep, '-p', oldKeep, '-m', `Kept commits of worktree ${folderName} when emptying trash`],
-        root
-      )
-    ).trim()
-    await git(['update-ref', '--no-deref', existingRef, chained, oldKeep], root)
-  } catch {
-    // latestKeepRef already holds all commits from keepWorktreeHistory.
-  }
+  const oldKeep = await requiredTip(root, existingRef)
+  const newKeep = await requiredTip(root, latestKeepRef)
+  if (oldKeep === newKeep) return
+  const tree = (await git(['hash-object', '-w', '-t', 'tree', '/dev/null'], root)).trim()
+  const chained = (
+    await git(
+      [...IDENTITY, 'commit-tree', tree, '-p', firstParent, '-p', newKeep, '-p', oldKeep, '-m', `Kept commits of worktree ${folderName} when emptying trash`],
+      root
+    )
+  ).trim()
+  await git(['update-ref', '--no-deref', existingRef, chained, oldKeep], root)
 }
 
 /**
@@ -3311,7 +3372,8 @@ function recordEmptyError(entryPath: string, meta: TrashEntryMeta | null, msg: s
 export async function emptyTrash(
   worktreesDir: string,
   runWithLock?: <T>(root: string, fn: () => Promise<T>) => Promise<T>,
-  confirmed: Pick<ListedTrashEntry, 'entryPath' | 'confirmation'>[] = []
+  confirmed: Pick<ListedTrashEntry, 'entryPath' | 'confirmation'>[] = [],
+  entryInUse?: (trashPath: string, originalPath: string) => Promise<string[]>
 ): Promise<{ outcomes: EmptyTrashOutcome[]; errors: Map<string, string> }> {
   // The button authorizes only the folders in its delete list. Rechecking use below
   // may narrow that list but must never add a newly idle or newly arrived folder.
@@ -3469,6 +3531,35 @@ export async function emptyTrash(
       continue
     }
 
+    if (entryInUse) {
+      try {
+        const users = await entryInUse(trashPath, originalPath)
+        if (users.length > 0) {
+          outcomes.push({
+            entryId: name,
+            entryPath,
+            trashPath,
+            originalPath,
+            branch: meta?.branch ?? null,
+            status: 'skipped',
+            reason: `Skipped: in use by ${users.join(', ')}.`
+          })
+          continue
+        }
+      } catch (err) {
+        outcomes.push({
+          entryId: name,
+          entryPath,
+          trashPath,
+          originalPath,
+          branch: meta?.branch ?? null,
+          status: 'skipped',
+          reason: `Skipped: Regatta could not tell whether a pane or run is using it (${errorText(err)}).`
+        })
+        continue
+      }
+    }
+
     const idGit = meta ? resolveIdentityGitFolder(meta.identity) : null
     const recovered = meta ? null : recoverLostTrashEntry(trashPath, realDir)
     const entryRoot = idGit?.root ?? recovered?.root ?? ''
@@ -3526,6 +3617,19 @@ export async function emptyTrash(
       } catch (err) {
         report('skipped', `Skipped: Regatta could not tell whether a program is using it (${errorText(err)}).`)
         return
+      }
+
+      if (entryInUse) {
+        try {
+          const users = await entryInUse(trashPath, originalPath)
+          if (users.length > 0) {
+            report('skipped', `Skipped: in use by ${users.join(', ')}.`)
+            return
+          }
+        } catch (err) {
+          report('skipped', `Skipped: Regatta could not tell whether a pane or run is using it (${errorText(err)}).`)
+          return
+        }
       }
 
       let realEntry: string
@@ -3607,14 +3711,13 @@ export async function emptyTrash(
       }
 
       let latestKeepRef: string
-      let headTip: string | null = null
+      let headTip: string
       try {
         hooksSandbox()
         latestKeepRef = await keepWorktreeHistory(entryRoot, trashPath, baseName, worktreeGitDir)
         // The worktree's HEAD (detached or not) is the keep commit's first parent: it stays first in every chain below.
-        headTip = (await tryGit(['rev-parse', '--verify', '-q', `${latestKeepRef}^1`], entryRoot))?.trim() || null
-        // keepCommits put the worktree's HEAD first in latestKeepRef, which chainKeepRef keeps first by itself.
-        if (meta?.keepRef) await chainKeepRef(entryRoot, meta.keepRef, latestKeepRef, baseName)
+        headTip = await requiredTip(entryRoot, `${latestKeepRef}^1`)
+        if (meta?.keepRef) await chainKeepRef(entryRoot, meta.keepRef, latestKeepRef, baseName, headTip)
       } catch (err) {
         report('skipped', `Skipped: a copy of its commits could not be made (${errorText(err)}).`)
         return
@@ -3832,7 +3935,12 @@ export async function emptyTrash(
         branchReason = deleted.reason
         branchUniqueCommits = deleted.uniqueCommits
         if (branchParked && meta?.keepRef) {
-          await chainKeepRef(entryRoot, meta.keepRef, branchParked, baseName, headTip ?? undefined)
+          // Both copies already exist and the folder is gone. Report the separate ref if joining them failed.
+          try {
+            await chainKeepRef(entryRoot, meta.keepRef, branchParked, baseName, headTip)
+          } catch {
+            branchReason = `${branchReason ?? ''} Its branch history is kept separately at ${branchParked}.`.trim()
+          }
         }
       }
 

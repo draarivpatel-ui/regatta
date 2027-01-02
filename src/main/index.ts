@@ -17,11 +17,13 @@ import { setGitOpsHooksSandbox } from './heats/git-ops'
 import { gitCommit, gitDiff, gitLog, gitOverview, gitStage, gitUnstage, gitWorktrees, setHooksSandbox } from './gitview'
 import { ServerStore } from './servers'
 import { AccountStore } from './accounts'
+import { removeAccountAndMark } from './account-removal'
 import { AgentToolStore } from './agent-tools'
 import { BudgetGuard } from './budgets'
 import { SpotFixEngine } from './spotfix'
 import { related } from './paths'
 import { closeStorage, emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, type StorageDeps } from './storage'
+import { originalPaneFoldersInUse, storageInUse } from './storage-in-use'
 import { countCommitsOnlyOnBranch } from './heats/git-ops'
 import type { StorageReport } from '../shared/types'
 import type { RunOptions } from './heats/runner'
@@ -54,6 +56,8 @@ import { bootDevice, listDevices, openSimulator, screenshotDevice, shutdownDevic
 import { readThread } from './thread'
 import { Notifier } from './notifier'
 import { runSearch } from './search'
+import { PaneReturn } from './pane-return'
+import { PaneList, savedFolders } from './saved-panes'
 import { SessionManager } from './sessions'
 import { SettingsStore } from './settings'
 import { inTurn } from './start-turn'
@@ -71,12 +75,6 @@ if (isTest) {
 if (process.env['REGATTA_USER_DATA']) app.setPath('userData', process.env['REGATTA_USER_DATA'])
 // A render process (see src/main/video/render-child.ts) renders one video and exits; it never opens
 // the app window.
-/** The folders an engine reports as owned or held (`busyPaths()`), or none when it has no such report. */
-function busyPathsOf(engine: object): string[] {
-  const report = (engine as { busyPaths?: () => string[] }).busyPaths
-  return typeof report === 'function' ? report.call(engine) : []
-}
-
 /** Tells an engine to start no new work, when it can be told. */
 function quitEngine(engine: object): Promise<void> {
   const quit = (engine as { quit?: () => Promise<void> | void }).quit
@@ -130,6 +128,8 @@ let shellEnv: Record<string, string> = cleanEnv(process.env)
 let agents: DetectedAgent[] = []
 /** Set once main is ready; prefs changes turn Dictate anywhere's shortcut on or off. */
 let anywhereRef: Anywhere | null = null
+/** Hears from the window when it crashes. */
+let returnedRef: PaneReturn | null = null
 
 function send<K extends keyof EventChannels>(channel: K, payload: EventChannels[K]): void {
   for (const w of BrowserWindow.getAllWindows()) {
@@ -192,6 +192,9 @@ function createWindow(): void {
   if (!hidden) win.once('ready-to-show', () => win?.show())
   // A closed window takes its Storage section with it and never says so.
   win.once('closed', closeStorage)
+  win.webContents.on('render-process-gone', () => returnedRef?.windowFailed())
+  win.on('unresponsive', () => returnedRef?.windowFailed())
+  win.on('responsive', () => returnedRef?.windowAnswers())
   if (process.env['ELECTRON_RENDERER_URL']) win.loadURL(process.env['ELECTRON_RENDERER_URL'])
   else win.loadFile(join(__dirname, '../renderer/index.html'))
 }
@@ -225,7 +228,10 @@ else if (!isFirst) {
   const defaultRoot = process.env['REGATTA_CWD'] || app.getPath('home')
   if (process.env['REGATTA_CWD']) settings.setWorkspace(process.env['REGATTA_CWD'])
   const root = (): string => settings.root(defaultRoot)
-  const detectAll = (): Promise<DetectedAgent[]> => detectAgents(shellEnv, { includeFake: isTest, appPath: app.getAppPath(), customAgents: settings.customAgents() })
+  const detectAll = async (): Promise<void> => {
+    agents = await detectAgents(shellEnv, { includeFake: isTest, appPath: app.getAppPath(), customAgents: settings.customAgents() })
+    returnedRef?.changed()
+  }
 
   // The theme is known already: without it a light window would open dark.
   handle('prefs:get', () => settings.prefs())
@@ -256,7 +262,7 @@ else if (!isFirst) {
   })
 
   shellEnv = await loadShellEnv()
-  agents = await detectAll()
+  await detectAll()
 
   let sessions: SessionManager | null = null
   const hooks = new HookServer((id, event, payload) => sessions?.onHook(id, event, payload))
@@ -301,7 +307,10 @@ else if (!isFirst) {
     accountsDir: process.env['REGATTA_ACCOUNTS_DIR'] || undefined,
     // Tests point the computer's own sign-in at a temp folder, so they never read the real one.
     home: isTest ? process.env['REGATTA_TEST_HOME'] || undefined : undefined,
-    emit: (list) => send('accounts:changed', list)
+    emit: (list) => {
+      send('accounts:changed', list)
+      returnedRef?.changed()
+    }
   })
   const agentTools = new AgentToolStore({
     dataDir: app.getPath('userData'),
@@ -316,7 +325,15 @@ else if (!isFirst) {
   // and video: the budget guard around a run that also gets the agent tools that are on.
   const runWithAccount = (opts: RunOptions): ReturnType<typeof runAgent> =>
     runAgent({ ...opts, env: { ...opts.env, ...accounts.envFor(opts.agent, null) } })
+  const dataDir = app.getPath('userData')
+  const panes = new PaneList({
+    dir: dataDir,
+    codexHome: (account) => accounts.envFor('codex', account)['CODEX_HOME'] ?? shellEnv['CODEX_HOME'] ?? join(app.getPath('home'), '.codex'),
+    changed: () => returned.changed(),
+    log: (message) => console.error(`[panes] ${message}`)
+  })
   sessions = new SessionManager({
+    panes,
     extraArgs: (agent) => agentTools.argsFor(agent),
     accounts: { resolve: (agent, account) => accounts.resolve(agent, account), envFor: (agent, account) => accounts.envFor(agent, account) },
     env: () => shellEnv,
@@ -344,6 +361,15 @@ else if (!isFirst) {
     }
   })
   const s = sessions
+  const returned: PaneReturn = (returnedRef = new PaneReturn({
+    dir: dataDir,
+    list: panes,
+    locked: () => app.hasSingleInstanceLock(),
+    agents: () => agents,
+    hasAccount: (agent, account) => accounts.has(agent, account),
+    create: (...args) => s.create(...args),
+    emit: (state) => send('panes:changed', state)
+  }))
 
   // The budget guard needs the sessions (for Usage), so it comes after them, and before every engine that runs
   // agents headless. Usage is read lazily, when a run starts or states are asked for.
@@ -467,13 +493,13 @@ else if (!isFirst) {
   handle('agents:list', () => agents)
   handle('agents:saveCustom', async (draft) => {
     settings.saveCustomAgent(draft)
-    agents = await detectAll()
+    await detectAll()
     return agents
   })
   handle('agents:removeCustom', async (id) => {
     if (!isCustomAgentKind(id)) throw new Error('That is not a custom agent.')
     settings.removeCustomAgent(id)
-    agents = await detectAll()
+    await detectAll()
     return agents
   })
   handle(
@@ -484,7 +510,7 @@ else if (!isFirst) {
       shellEnv = await loadShellEnv(shellEnv, () => {
         problem = 'Your login shell could not be read, so an agent you just installed can be missing here.'
       })
-      agents = await detectAll()
+      await detectAll()
       return { agents, problem }
     })
   )
@@ -492,15 +518,24 @@ else if (!isFirst) {
   handle('session:list', () => s.list())
   handle('session:snapshot', (id) => s.snapshot(id))
   handle('session:kill', (id) => s.kill(id))
-  handle('session:remove', (id) => s.remove(id))
+  handle('session:remove', (id) => {
+    if (!returned.close(id)) s.remove(id)
+  })
   handle('session:foreground', (id) => s.foreground(id))
   handle('session:restart', (id) => s.restart(id))
   handle('session:broadcast', (ids, text) => s.broadcast(ids, text))
   handle('session:setAccount', (id, account) => s.setAccount(id, account))
   handle('session:notice', (id, notice) => (notice === null ? relay.closeNotice(id) : s.notify(id, notice)))
+  handle('panes:returned', () => returned.state())
+  handle('panes:drawn', () => returned.drawn())
+  handle('panes:start', (id, kind, cols, rows) => returned.start(id, kind, cols, rows))
+  handle('panes:look', (id) => returned.lookAgain(id))
+  handle('panes:tryAgain', () => returned.tryAgain())
+  handle('panes:dismiss', () => returned.dismiss())
+  listen('panes:layout', (layout) => returned.setLayout(layout))
   handle('accounts:list', async () => accounts.list())
   handle('accounts:add', async (cli, name) => accounts.add(cli, name))
-  handle('accounts:remove', async (id) => accounts.remove(id))
+  handle('accounts:remove', async (id) => removeAccountAndMark(accounts, id, (removed) => returned.accountRemoved(removed)))
   handle('accounts:setDefault', async (cli, id) => accounts.setDefault(cli, id))
   handle('launchset:start', (opts) => s.launchSet(opts))
   handle('workspace:get', () => settings.workspace(defaultRoot))
@@ -554,7 +589,9 @@ else if (!isFirst) {
   handle('git:worktrees', (cwd) => gitWorktrees(gitCwd(cwd)))
   handle('worktree:create', (name) => createWorktree(root(), name))
   handle('prefs:set', (patch) => {
+    const before = settings.prefs().returnPanes === true
     const prefs = settings.setPrefs(patch)
+    if (before !== (prefs.returnPanes === true)) returned.set(!before)
     anywhereRef?.apply(prefs)
     send('prefs:changed', prefs)
     return prefs
@@ -616,18 +653,17 @@ else if (!isFirst) {
     checkpointsDir: ownCheckpoints ?? join(app.getPath('home'), '.regatta', 'checkpoints'),
     accountsDir: accounts.root(),
     inUse: () =>
-      [
-        // A pane's folder, not only the worktree it was made with: one opened from the Git panel, or
-        // restarted, runs in a worktree without that field.
-        ...s.list().flatMap((x) => [x.worktree, x.cwd]),
-        // A heat that finished and kept something (its leftovers flag) runs nothing in its lanes any
-        // more, so they are not claimed: Storage may list what was kept, and its own checks decide.
-        ...heats.list().filter((h) => !h.leftovers).flatMap((h) => h.lanes.map((l) => l.worktree)),
-        ...night.state().nights.flatMap((n) => n.runs.map((r) => r.worktree)),
-        ...flows.runs().map((r) => r.worktree),
-        // Every folder an engine owns or holds right now, temporary ones included (baselines, checks).
-        ...[heats, night, flows, spotfix].flatMap((engine) => busyPathsOf(engine))
-      ].filter((p): p is string => typeof p === 'string' && p.length > 0)
+      storageInUse({
+        openPanes: s.list(),
+        savedPaneFolders: settings.prefs().returnPanes === true ? savedFolders(dataDir) : [],
+        waitingPanes: panes.list(),
+        engines: [heats, night, flows, spotfix]
+      }),
+    inUseOriginal: () =>
+      originalPaneFoldersInUse({
+        savedPaneFolders: settings.prefs().returnPanes === true ? savedFolders(dataDir) : [],
+        waitingPanes: panes.list()
+      })
   }
   let lastScan: StorageReport | null = null
   const scanOptions = { background: true, onMeasured: (measurement: EventChannels['storage:measured']) => send('storage:measured', measurement) }
@@ -878,6 +914,8 @@ else if (!isFirst) {
     void mcp.stop()
     memory.stop()
     agentTools.dispose()
+    // Before the panes are closed, or the list would be saved empty.
+    returned.finish()
     s.disposeAll()
     hooks.stop()
     // First the engines stop starting new work (a check begun now would outlive the app). Then their
@@ -893,6 +931,7 @@ else if (!isFirst) {
     })
   })
 
+  if (settings.prefs().returnPanes === true) returned.open()
   started()
 }).catch(startFailed)
 

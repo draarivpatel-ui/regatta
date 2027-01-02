@@ -1534,13 +1534,13 @@ describe('the end of a turn of Codex (as 0.180.0 reports and paints it)', () => 
     'Generate a concise, single-line task title of at most 36 characters and under five words where possible. Start with an imperative verb. Do not answer the request.\n\nUser prompt:\n'
   const end = (messages: string[], client: object = { client: 'codex-tui' }) => ({ type: 'agent-turn-complete', ...client, 'input-messages': messages })
 
-  async function atWork() {
+  async function atWork(screen = BUSY) {
     const made = setup(agent('codex', 'notify'), () => {})
     const { id } = await made.manager.create({ agent: 'codex', cols: 80, rows: 24 })
     const pty = ptys[0]!
     made.manager.write(id, 'write a.txt\r')
     await flush()
-    pty.data(BUSY)
+    pty.data(screen)
     await vi.waitUntil(() => made.manager.get(id)!.status.reason.startsWith('busy'))
     return { ...made, id, pty, state: () => made.manager.get(id)!.status.state }
   }
@@ -1571,11 +1571,47 @@ describe('the end of a turn of Codex (as 0.180.0 reports and paints it)', () => 
     expect([state(), calls]).toEqual(['idle', ['start', 'end']])
   })
 
+  it('stays the end when a busy computer paints the last sign of work late, but not when the next turn counts from 0', async () => {
+    const at = (seconds: number) => BUSY.replace('2s', `${seconds}s`)
+    const { manager, calls, id, pty, state } = await atWork()
+    manager.onHook(id, 'notify', end(['write a.txt']))
+    await new Promise((r) => setTimeout(r, 600))
+    pty.data(at(3))
+    await new Promise((r) => setTimeout(r, 200))
+    pty.data(DONE)
+    await new Promise((r) => setTimeout(r, 200))
+    expect([state(), calls]).toEqual(['idle', ['start', 'end']])
+    pty.data(at(0))
+    await vi.waitUntil(() => state() === 'working')
+    expect(calls).toEqual(['start', 'end', 'start'])
+  })
+
+  it('does not read ready when a queued turn first appears at the seconds of the one before', async () => {
+    const one = BUSY.replace('2s', '1s')
+    const { manager, calls, id, pty, state } = await atWork(one)
+    manager.write(id, 'next\r')
+    manager.onHook(id, 'notify', end(['write a.txt']))
+    await new Promise((r) => setTimeout(r, 1100))
+    pty.data(one)
+    await vi.waitUntil(() => state() === 'working')
+    expect(calls).toEqual(['start', 'end', 'start'])
+  })
+
+  it('still ignores a late paint at the same seconds when no turn waited', async () => {
+    const one = BUSY.replace('2s', '1s')
+    const { manager, calls, id, pty, state } = await atWork(one)
+    manager.onHook(id, 'notify', end(['write a.txt']))
+    await new Promise((r) => setTimeout(r, 1100))
+    pty.data(one)
+    await new Promise((r) => setTimeout(r, 200))
+    expect([state(), calls]).toEqual(['idle', ['start', 'end']])
+  })
+
   it('is over when Codex goes on with a prompt that waited, or with the next one', async () => {
     const { manager, calls, id, pty, state } = await atWork()
     manager.onHook(id, 'notify', end(['write a.txt']))
     await new Promise((r) => setTimeout(r, 600))
-    pty.data(BUSY)
+    pty.data(BUSY.replace('2s', '0s')) // the next turn counts from 0
     await vi.waitUntil(() => state() === 'working')
     expect(calls).toEqual(['start', 'end', 'start'])
     manager.onHook(id, 'notify', end(['write a.txt', 'the one that waited']))

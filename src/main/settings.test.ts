@@ -1,6 +1,6 @@
 // Which folder is the project when the one that was opened is not there.
 
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -76,4 +76,20 @@ it('keeps per-project setup commands when other preferences change', () => {
   expect(settings.prefs().projectSetupCommands?.[project]).toBe('npm install')
   settings.setPrefs({ quietAfterSec: 9 })
   expect(new SettingsStore(dir).prefs().projectSetupCommands?.[project]).toBe('npm install')
+})
+
+it('opens the settings of 0.1.11 with everything in them, and with the panes from last time off', () => {
+  const file = join(dir, 'regatta-settings.json')
+  // As 0.1.11 wrote them.
+  const old = {
+    workspaceRoot: project,
+    recent: [project],
+    prefs: { notifications: false, quietAfterSec: 20, confirmClosePane: true, theme: 'harbor', accent: null, labs: { video: false, board: true, anywhere: false }, welcomeSeen: true }
+  }
+  writeFileSync(file, JSON.stringify(old, null, 2))
+  const settings = new SettingsStore(dir)
+  expect(settings.prefs()).toEqual(old.prefs)
+  expect(settings.prefs().returnPanes).toBeUndefined()
+  settings.setPrefs({ returnPanes: true })
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ ...old, prefs: { ...old.prefs, returnPanes: true } })
 })
