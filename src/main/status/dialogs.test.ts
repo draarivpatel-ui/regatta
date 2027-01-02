@@ -717,6 +717,16 @@ describe('open dialogs', () => {
     }
   })
 
+  it('copilot keeps a question waiting when its first choice is scrolled out of view', () => {
+    const s = tracker('copilot')
+    s.onInput('do the task\r')
+    s.onScreen(COPILOT_TRUST_SCROLL_SHORT)
+    const waiting = s.get()
+    s.onScreen(COPILOT_TRUST_SCROLL_SHORT.replace('❯ 1. Yes', '❯ 2. Yes'))
+    expect(s.get()).toEqual(waiting)
+    expect(s.get().state).toBe('waiting')
+  })
+
   it('copilot reads the color mode menu with its keys below the frame', () => {
     expect(read('copilot', COPILOT_THEME)).toBe('waiting')
   })

@@ -122,7 +122,7 @@ function copilotAccountPicker(rows: string[]): { rows: string[] } | null {
  * Copilot draws numbered choices inside its frame, with one pointer. The trust question, permission menus and
  * pickers share that shape; all of them wait for the person, whatever the exact choice words are. The return
  * is cut to the dialog itself: Copilot's input and status rows below it change while the same question waits.
- * A scrollable menu can show only its first choice, and the theme menu puts the keys under the bottom frame.
+ * A scrollable menu can show only some of its choices, and the theme menu puts the keys under the bottom frame.
  */
 function copilotNumberedDialog(rows: string[]): { rows: string[] } | null {
   const keys = copilotKeys(rows)
@@ -147,6 +147,7 @@ function copilotNumberedDialog(rows: string[]): { rows: string[] } | null {
   let count = 0
   let pointers = 0
   let first = -1
+  let highest = -1
   let i = choicesEnd - 1
   while (i >= 0 && FRAME.test(rows[i]!)) i--
   for (; i >= 0; i--) {
@@ -162,11 +163,14 @@ function copilotNumberedDialog(rows: string[]): { rows: string[] } | null {
     if (choice[1]) pointers++
     count++
     next = n
+    highest = i
     if (n === 1) {
       first = i
       break
     }
   }
+  // Scrolled down in a short pane, the first choice is out of view and the question still waits.
+  if (keys.scrolled && first === -1) first = highest
   if (first === -1 || pointers !== 1 || (count < 2 && !keys.scrolled)) return null
 
   const trust = rows.slice(0, bottom).map(copilotCompact).join('').toLowerCase().includes('doyoutrustthefiles')
