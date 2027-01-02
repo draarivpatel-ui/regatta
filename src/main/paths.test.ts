@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { canonical, related } from './paths'
+import { canonical, folderIdentity, related } from './paths'
 
 const cleanupDirs: string[] = []
 
@@ -64,3 +64,24 @@ describe('related', () => {
     expect(canonical(join(link2, 'deep', 'folder'))).toBe(join(realpathSync(real), 'deep', 'folder'))
   })
 })
+
+describe('folderIdentity', () => {
+  it('gives a symlinked folder the identity of the real folder it points at', async () => {
+    const root = temp('rg-paths-id-')
+    const real = join(root, 'real')
+    mkdirSync(real)
+    const link = join(root, 'link')
+    symlinkSync(real, link)
+    const a = await folderIdentity(real)
+    const b = await folderIdentity(link)
+    expect(a).not.toBeNull()
+    expect(b).toEqual(a)
+    expect(b!.path).toBe(realpathSync(real))
+  })
+
+  it('answers null for a missing folder instead of throwing', async () => {
+    const root = temp('rg-paths-id-')
+    await expect(folderIdentity(join(root, 'gone'))).resolves.toBeNull()
+  })
+})
+

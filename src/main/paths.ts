@@ -3,6 +3,7 @@
 // pane running through /var/... matches a project at /private/var/... (round 2 review, finding 4).
 
 import { realpathSync } from 'node:fs'
+import { realpath, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 /**
@@ -22,6 +23,39 @@ export function canonical(p: string): string {
       rest.push(cur.slice(up.length + 1))
       cur = up
     }
+  }
+}
+
+
+/** The same as `canonical`, without holding the main process while the disk answers. */
+async function canonicalLater(p: string): Promise<string> {
+  const abs = resolve(p)
+  const rest: string[] = []
+  let cur = abs
+  for (;;) {
+    try {
+      return join(await realpath(cur), ...rest.reverse())
+    } catch {
+      const up = dirname(cur)
+      if (up === cur) return abs
+      rest.push(cur.slice(up.length + 1))
+      cur = up
+    }
+  }
+}
+
+/**
+ * Device, inode and canonical path of a folder, answered asynchronously for folder comparisons in the UI.
+ * Null means it is missing or not a folder; callers must keep their exact-path answer then, never fail.
+ */
+export async function folderIdentity(p: string): Promise<{ key: string; path: string } | null> {
+  const real = await canonicalLater(p)
+  try {
+    const info = await stat(real)
+    if (!info.isDirectory()) return null
+    return { key: `${info.dev}:${info.ino}:${real}`, path: real }
+  } catch {
+    return null
   }
 }
 

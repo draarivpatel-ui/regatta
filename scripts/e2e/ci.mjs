@@ -14,6 +14,7 @@ export const SECONDS = {
   approvals: 7,
   board: 15,
   broadcast: 17,
+  'broadcast-alias': 8,
   budgets: 17,
   chat: 6,
   checkpoints: 21,

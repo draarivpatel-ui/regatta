@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Radio, Users } from 'lucide-react'
 import { agentDefinition } from '@shared/agents'
-import type { SessionInfo } from '@shared/types'
+import type { FolderIdentity, SessionInfo } from '@shared/types'
 import { Modal } from '../components/overlay'
 import { AgentBadge, StatusChip } from '../components/marks'
 import { Button, cx } from '../components/ui'
@@ -23,6 +23,7 @@ export function BroadcastDialog({ onClose }: { onClose: () => void }): React.JSX
   const [sending, setSending] = useState(false)
   const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(new Set())
   const [result, setResult] = useState<{ summary: string; notSent: string } | null>(null)
+  const [folderIds, setFolderIds] = useState<Record<string, FolderIdentity | null>>({})
 
   const targets = useMemo(
     () => liveSessions(order.map((id) => sessions[id]).filter((s): s is SessionInfo => Boolean(s))),
@@ -30,7 +31,25 @@ export function BroadcastDialog({ onClose }: { onClose: () => void }): React.JSX
   )
   const checked = targets.filter((s) => !unchecked.has(s.id))
   const projectPaths = targets.map((s) => s.project ?? s.cwd)
-  const shared = sharedFolders(checked)
+  const folderPathsKey = useMemo(() => JSON.stringify([...new Set(targets.map((s) => s.cwd))].sort()), [targets])
+
+  useEffect(() => {
+    const paths = JSON.parse(folderPathsKey) as string[]
+    if (paths.length === 0) return
+    let current = true
+    bridge.invoke('folders:identities', paths)
+      .then((ids) => {
+        if (current) setFolderIds(ids)
+      })
+      .catch(() => {
+        if (current) setFolderIds({})
+      })
+    return () => {
+      current = false
+    }
+  }, [folderPathsKey])
+
+  const shared = sharedFolders(checked, folderIds)
   const canSend = text.trim().length > 0 && checked.length > 0 && !sending
 
   const send = async (): Promise<void> => {

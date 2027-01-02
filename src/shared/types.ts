@@ -95,6 +95,12 @@ export interface ForegroundProgram {
   paused?: boolean
 }
 
+/** What makes two folder spellings the same physical folder, with the canonical path for display. */
+export interface FolderIdentity {
+  key: string
+  path: string
+}
+
 export interface SessionInfo {
   id: string
   agent: AgentKind

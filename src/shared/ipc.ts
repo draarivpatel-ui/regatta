@@ -34,6 +34,7 @@ import type {
   CustomAgentDraft,
   CustomAgentKind,
   DetectedAgent,
+  FolderIdentity,
   ForegroundProgram,
   FileContent,
   FileEntry,
@@ -101,6 +102,8 @@ export interface InvokeChannels {
   'workspace:pick': () => WorkspaceInfo | null
   'workspace:set': (root: string) => WorkspaceInfo
   'folder:pick': () => string | null
+  /** Device and canonical path of each folder, keyed by the path it was given; null when missing. */
+  'folders:identities': (paths: string[]) => Record<string, FolderIdentity | null>
   'files:list': (dir: string) => FileEntry[]
   'files:read': (path: string) => FileContent
   /** `opened` is the text the editor started from; leave it out to replace the file whatever it holds now. */
@@ -395,6 +398,7 @@ export const INVOKE_CHANNELS = [
   'workspace:pick',
   'workspace:set',
   'folder:pick',
+  'folders:identities',
   'files:list',
   'files:read',
   'files:write',

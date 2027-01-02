@@ -1,7 +1,7 @@
 // Pure rules behind the Broadcast dialog: who can receive a message, and which folders collide.
 
 import { basename } from '../../lib/format'
-import type { SessionInfo } from '@shared/types'
+import type { FolderIdentity, SessionInfo } from '@shared/types'
 
 /** Sessions still running. Ended sessions cannot receive anything. */
 export function liveSessions(sessions: SessionInfo[]): SessionInfo[] {
@@ -19,16 +19,19 @@ export interface SharedFolder {
  * Non-shell sessions that share a folder, so they may edit the same files.
  * Shells run commands rather than edits, so they never count.
  */
-export function sharedFolders(sessions: SessionInfo[]): SharedFolder[] {
-  const byCwd = new Map<string, SessionInfo[]>()
+export function sharedFolders(sessions: SessionInfo[], identities: Record<string, FolderIdentity | null> = {}): SharedFolder[] {
+  const byKey = new Map<string, { cwd: string; sessions: SessionInfo[] }>()
   for (const s of sessions) {
     if (s.agent === 'shell') continue
-    const list = byCwd.get(s.cwd)
-    if (list) list.push(s)
-    else byCwd.set(s.cwd, [s])
+    const identity = identities[s.cwd]
+    const key = identity?.key ?? `path:${s.cwd}`
+    const cwd = identity?.path ?? s.cwd
+    const list = byKey.get(key)
+    if (list) list.sessions.push(s)
+    else byKey.set(key, { cwd, sessions: [s] })
   }
   const out: SharedFolder[] = []
-  for (const [cwd, list] of byCwd) {
+  for (const { cwd, sessions: list } of byKey.values()) {
     if (list.length < 2) continue
     out.push({ cwd, name: basename(cwd), sessions: list })
   }

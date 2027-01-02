@@ -21,7 +21,7 @@ import { removeAccountAndMark } from './account-removal'
 import { AgentToolStore } from './agent-tools'
 import { BudgetGuard } from './budgets'
 import { SpotFixEngine } from './spotfix'
-import { related } from './paths'
+import { folderIdentity, related } from './paths'
 import { closeStorage, emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, type StorageDeps } from './storage'
 import { originalPaneFoldersInUse, storageInUse } from './storage-in-use'
 import { countCommitsOnlyOnBranch } from './heats/git-ops'
@@ -570,6 +570,13 @@ else if (!isFirst) {
     }
     return picked
   })
+  handle('folders:identities', async (paths) => {
+    const known = new Set([resolve(root()), ...s.list().map((pane) => resolve(pane.cwd))])
+    for (const path of paths) {
+      if (!known.has(resolve(path))) throw new Error('Folder identities are only answered for the project and pane folders')
+    }
+    return Object.fromEntries(await Promise.all(paths.map(async (path) => [path, await folderIdentity(path)] as const)))
+  })
   handle('files:list', (dir) => listDir(root(), dir))
   handle('files:read', (path) => readFile(root(), path))
   handle('files:write', (path, content, openedIn, opened) => writeFile(root(), path, content, openedIn, opened))
@@ -582,8 +589,8 @@ else if (!isFirst) {
     if (s.list().some((x) => resolve(x.cwd) === target) || target === resolve(root())) return target
     throw new Error('The Git panel only opens the project folder or a folder a pane runs in')
   }
-  // The Git panel and git-ops run git with this empty folder as its hooks folder, so a hook added
-  // while git runs can never run during preservation, removal or Git panel operations.
+  // The Git panel and git-ops check this legacy folder, then run git with a hooks path no hook can be
+  // reached through, so a hook added while git runs can never run during preservation, removal or Git panel operations.
   const emptyHooks = join(app.getPath('userData'), 'git-empty-hooks')
   setHooksSandbox(emptyHooks)
   setGitOpsHooksSandbox(emptyHooks)
