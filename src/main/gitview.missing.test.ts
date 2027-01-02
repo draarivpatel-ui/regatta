@@ -5,7 +5,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, expect, it } from 'vitest'
-import { GitFolderError, gitOverview, setHooksSandbox } from './gitview'
+import { GitFolderError, gitOverview, gitStage, setGitFolderChecker, setHooksSandbox } from './gitview'
+import { createFolderExistsChecker, type FolderStat } from './folder-exists'
 
 const dirs: string[] = []
 function temp(prefix: string): string {
@@ -46,6 +47,50 @@ it('says when the Git panel path is a file instead of a folder', async () => {
   await expect(gitOverview(file)).rejects.toMatchObject({ message: `The path ${file} is not a folder.`, problem: 'path-not-folder' })
   await expect(gitOverview(file)).rejects.toBeInstanceOf(GitFolderError)
 })
+
+
+function heldChecker(): ReturnType<typeof createFolderExistsChecker> {
+  const stat: FolderStat = () => new Promise(() => {})
+  const checker = createFolderExistsChecker(stat, 2)
+  void checker.check('/held-one')
+  void checker.check('/held-two')
+  return checker
+}
+
+async function bounded<T>(work: Promise<T>): Promise<{ kind: 'done'; value: T } | { kind: 'late' }> {
+  return Promise.race([
+    work.then((value) => ({ kind: 'done' as const, value })),
+    new Promise<{ kind: 'late' }>((resolve) => setTimeout(() => resolve({ kind: 'late' }), 6000))
+  ])
+}
+
+it('a plain folder still says it is not a repository while two folder stats never answer', async () => {
+  setGitFolderChecker(heldChecker())
+  try {
+    const plain = temp('regatta-plain-folder-')
+    const outcome = await bounded(gitOverview(plain))
+    expect(outcome).toEqual({ kind: 'done', value: null })
+  } finally {
+    setGitFolderChecker(null)
+  }
+}, 8000)
+
+it('stage on a vanished folder ends and says the folder did not answer', async () => {
+  setGitFolderChecker(heldChecker())
+  try {
+    const repo = makeRepo()
+    rmSync(repo, { recursive: true, force: true })
+    const outcome = await bounded(
+      gitStage(repo, ['README.md']).then(
+        () => '',
+        (err: unknown) => (err as Error).message
+      )
+    )
+    expect(outcome).toEqual({ kind: 'done', value: `The folder ${repo} did not answer.` })
+  } finally {
+    setGitFolderChecker(null)
+  }
+}, 8000)
 
 it('keeps a missing git program as its own answer', async () => {
   const repo = makeRepo()
