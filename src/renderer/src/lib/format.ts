@@ -37,11 +37,26 @@ export function basename(path: string): string {
   return parts[parts.length - 1] ?? path
 }
 
-/** Where a pane works, as the lists say it: its project when there are several, and the folder of its own if it has one. */
-export function paneFolder(pane: { cwd: string; project?: string }, projects: string[]): string {
+/** Where a pane works in the words of 0.1.16, before any disambiguation. */
+function shortPaneFolder(pane: { cwd: string; project?: string }, projects: string[]): string {
   const project = pane.project ?? pane.cwd
   if (pane.cwd === project) return projectLabel(project, projects)
   const folder = basename(pane.cwd)
+  return new Set(projects).size > 1 ? `${projectLabel(project, projects)} · ${folder}` : folder
+}
+
+/** Where a pane works, with more of its folder path only when another whole row would read the same. */
+export function paneFolder(pane: { cwd: string; project?: string }, projects: string[], folders: string[] = [pane.cwd], folderProjects?: string[]): string {
+  const project = pane.project ?? pane.cwd
+  const short = shortPaneFolder(pane, projects)
+  if (pane.cwd === project) return short
+  const colliding = folders.filter((other, index) => {
+    if (other === pane.cwd) return false
+    const otherProject = folderProjects?.[index] ?? other
+    return shortPaneFolder({ cwd: other, project: otherProject }, projects) === short
+  })
+  if (colliding.length === 0) return short
+  const folder = projectLabel(pane.cwd, [pane.cwd, ...colliding])
   return new Set(projects).size > 1 ? `${projectLabel(project, projects)} · ${folder}` : folder
 }
 

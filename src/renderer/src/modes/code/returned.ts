@@ -17,6 +17,11 @@ export function openPaths(s: { sessions: Record<string, SessionInfo>; returned: 
   return [...Object.values(s.sessions), ...Object.values(s.returned)].map((pane) => pane.project ?? pane.cwd)
 }
 
+/** The folder of every pane, those from before the restart too, to tell same named copies apart. */
+export function openCwds(s: { sessions: Record<string, SessionInfo>; returned: Record<string, ReturnedPane> }): string[] {
+  return [...Object.values(s.sessions), ...Object.values(s.returned)].map((pane) => pane.cwd)
+}
+
 /** What the Fleet says above panes from last time. An agent that has ended, for example because its chat is gone, does not run any more. */
 export function runningText(sessions: SessionInfo[]): string {
   const count = sessions.filter((s) => s.status.state !== 'done' && s.status.state !== 'failed').length
