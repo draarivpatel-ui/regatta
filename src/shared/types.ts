@@ -371,17 +371,46 @@ export interface ServiceStatus {
   checkedAt: number
 }
 
+/** Where a size measurement stands. */
+export type StorageSizeState = 'measuring' | 'measured' | 'unreadable'
+
+/** One finished size measurement, sent while a scan's remaining folders are still being measured. */
+export interface StorageMeasurement {
+  /** The scan this measurement belongs to. Events from an older scan never update a newer report. */
+  scanId: number
+  path: string
+  bytes: number | null
+  changedAt: number | null
+  sizeState: Exclude<StorageSizeState, 'measuring'>
+}
+
 /** One kind of data Regatta keeps, for Settings > Storage. */
 export interface StorageItem {
   id: 'worktrees' | 'checkpoints' | 'conversations' | 'nights' | 'videos' | 'models' | 'accounts'
   label: string
   path: string
-  /** Total size, or null when it could not be measured. */
+  /** Total size, or null while it is being measured or when it could not be measured. */
   bytes: number | null
+  changedAt: number | null
+  sizeState: StorageSizeState
 }
+
+/** What git can say about the work in a leftover worktree. Ignored files are their own fact, never unsaved work. */
+export type LeftoverWorktreeState =
+  | 'merged'
+  | 'unsaved'
+  | 'unpublished'
+  | 'unsaved-unpublished'
+  | 'ignored'
+  | 'unsaved-ignored'
+  | 'unpublished-ignored'
+  | 'unsaved-unpublished-ignored'
+  | 'unknown'
 
 /** A worktree Regatta made that nothing uses anymore. */
 export interface LeftoverWorktree {
+  /** The private git folder of the listed worktree. Only a matching identity may move. */
+  identity?: string
   path: string
   /** The repository it belongs to, when git can tell. */
   repo: string | null
@@ -389,14 +418,25 @@ export interface LeftoverWorktree {
   bytes: number | null
   /** Newest change inside it, epoch ms. */
   changedAt: number | null
+  sizeState: StorageSizeState
+  /** Work state: merged or nothing new, unsaved changes, commits no other ref has, ignored files, a combination, or unknown. */
+  state: LeftoverWorktreeState
+  /** Up to two ignored untracked files or folders, exactly as git names them relative to the worktree. Empty when there are none or the state is unknown. */
+  ignoredFiles: string[]
   /** True when nothing is running inside it and its identity is intact, so it can move to Regatta's trash. */
   removable: boolean
   /** Why it is kept, in a sentence for the user. Null when it is removable. */
   reason: string | null
 }
 
+export type TrashSelection = Pick<TrashEntry, 'entryPath' | 'confirmation'>
+
+export type WorktreeSelection = Pick<LeftoverWorktree, 'state' | 'repo' | 'identity'>
+
 /** One retired worktree inside <worktreesDir>/.regatta-trash/<entryId>/<name>. */
 export interface TrashEntry {
+  /** Which entry and worktree folders were shown, including for trash made by older versions. */
+  confirmation?: string
   entryId: string
   entryPath: string
   trashPath: string
@@ -440,6 +480,8 @@ export interface EmptyTrashResult {
 }
 
 export interface StorageReport {
+  /** Increases for every scan, including the scan returned after moving or emptying. */
+  scanId: number
   items: StorageItem[]
   leftovers: LeftoverWorktree[]
   trash: TrashEntry[]

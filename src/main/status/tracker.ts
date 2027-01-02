@@ -28,14 +28,28 @@ export interface TrackerOptions {
 }
 
 const FINAL: SessionState[] = ['done', 'failed']
+const ANSWER_MARKS: Partial<Record<AgentKind, RegExp>> = { claude: /^\s*⏺/u, qwen: /^\s*◆/u }
 /** What a program prints this soon after a key can be its echo, or it draws itself again. It can also be work. */
 const ECHO_MS = 1000
+/** Codex reports the end of a turn before it paints it. A sign of work on the screen this soon after is the old one. */
+const LAST_PAINT_MS = 500
+
+/**
+ * Claude Code runs its helper agents in the background: it ends the turn, they go on, and it starts again by itself when one
+ * is done. A command in the background does not count, because it may be a server that never ends.
+ */
+export function helpersGoOn(event: string, payload: unknown): boolean {
+  const tasks = event === 'Stop' && typeof payload === 'object' ? (payload as Record<string, unknown> | null)?.['background_tasks'] : null
+  return Array.isArray(tasks) && tasks.some((task) => task?.type === 'subagent' && task.status === 'running')
+}
 
 export class StatusTracker {
   private status: SessionStatus
   private lastOutputAt = 0
   private lastSubmitAt = 0
   private lastHookAt = 0
+  /** When Codex last reported the end of a turn. */
+  private turnEndedAt = -Infinity
   /** When the last input without Enter came, or another size. */
   private touchedAt = -Infinity
   /** It is "working", but all it did since then was to answer keys. */
@@ -155,7 +169,7 @@ export class StatusTracker {
     // A dialog can stay on screen for a moment after the answer. Once it is gone, the same words are a new question.
     const dialog = openDialog(
       this.agent,
-      (this.agent === 'qwen' ? filled.slice(-13) : recent).map((r) => r.text)
+      (this.agent === 'qwen' || this.agent === 'grok' ? filled.slice(-13) : recent).map((r) => r.text)
     )
     this.liveDialog = dialog?.text ?? null
     if (!dialog) this.answeredDialog = null
@@ -165,8 +179,10 @@ export class StatusTracker {
     // and the agent has not started working again below it.
     for (let k = dialog ? -1 : recent.length - 1; k >= 0; k--) {
       const line = recent[k]!
+      if (ANSWER_MARKS[this.agent]?.test(line.text)) continue
       const pattern = matchWaiting(line.text)
       if (!pattern) continue
+      if (inputBoxOpen(this.agent, recent.slice(k + 1).map((r) => r.text))) break
       const onCursor = line.row === cursorRow
       const resumed = matchWorking(recent.slice(k + 1).map((r) => r.text).join('\n')) !== null
       const answered = this.answeredQuestion !== null && line.text.trim().startsWith(this.answeredQuestion)
@@ -186,6 +202,7 @@ export class StatusTracker {
     const authority = this.hookAuthority(t)
     if (!authority) {
       const working = matchWorking(bottom)
+      if (working && t - this.turnEndedAt < LAST_PAINT_MS) return null
       if (working) return this.set('working', working.label, 'output')
     }
 
@@ -209,6 +226,7 @@ export class StatusTracker {
     }
     this.touchedAt = -Infinity
     this.lastSubmitAt = this.now()
+    this.turnEndedAt = -Infinity
     const s = this.status.state
     if (s === 'waiting') {
       if (this.liveDialog !== null) this.answeredDialog = this.liveDialog
@@ -265,6 +283,7 @@ export class StatusTracker {
         }
       }
       case 'Stop':
+        if (helpersGoOn(event, payload)) return this.set('working', 'answered, its helpers go on', 'hook')
         return this.set('idle', 'turn finished', 'hook')
       case 'Interrupt':
         return this.set('idle', 'interrupted', 'hook')
@@ -278,6 +297,9 @@ export class StatusTracker {
         return this.set('idle', 'session ended', 'hook')
       case 'notify':
         if (/approval|permission/i.test(type)) return this.set('waiting', 'needs approval', 'hook')
+        // What it prints from now on is no answer to the prompt before.
+        this.turnEndedAt = this.now()
+        this.lastSubmitAt = 0
         return this.set('idle', 'turn finished', 'hook')
       default:
         return null

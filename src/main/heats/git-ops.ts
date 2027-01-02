@@ -561,11 +561,6 @@ export function sameWorktree(path: string, recorded: string | null): boolean {
   return old !== null && current !== null && old[1] === current[1] && old[2] === current[2] && old[3] === current[3]
 }
 
-/** True when some worktree of the repository has this branch checked out. */
-export async function branchCheckedOut(cwd: string, branch: string): Promise<boolean> {
-  return (await registeredWorktrees(cwd)).some((entry) => entry.branch === branch)
-}
-
 /**
  * How a branch is in use, or null. `git worktree list` alone does not tell: during a rebase or a bisect the worktree is
  * detached, a bare repository shows no branch, and on a disk that folds capitals another spelling is the same ref.
@@ -661,8 +656,6 @@ export interface BranchDeletion {
    * whose parents are every commit the branch could have been the last holder of (`ref^1` is the tip).
    */
   parked?: string
-  /** Not used any more: the keep commit holds the reflog commits too. */
-  parkedMore?: string[]
   /**
    * How many commits the tip reaches that no other branch, remote-tracking branch or tag reaches,
    * counted just before the delete. Undefined when the count could not be made or no delete was tried.
@@ -673,13 +666,6 @@ export interface BranchDeletion {
 export interface DeleteBranchOptions {
   /** The name to keep under, below `refs/regatta/discarded/`. Defaults to the branch name without a leading `regatta/`. */
   parkAs?: string
-  /**
-   * True when the branch may be deleted only while another branch or tag (a remote-tracking branch
-   * counts) contains its latest commit, even when a commit was recorded for it. Empty trash sets
-   * this: a recorded commit can be one no other ref holds, and then the branch is that commit's only
-   * branch, so it is kept with the reason instead of deleted.
-   */
-  requireOtherRef?: boolean
 }
 
 /** Where kept commits are parked. */
@@ -882,9 +868,14 @@ async function otherRefContaining(root: string, ref: string, tip: string): Promi
 export async function countCommitsOnlyOnBranch(root: string, name: string, tip?: string): Promise<number> {
   const ref = `refs/heads/${name}`
   const start = tip ?? (await git(['rev-parse', '--verify', '--quiet', ref], root)).trim()
-  const { stdout, stderr } = await gitFull(['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes', 'refs/tags'], root)
+  // A symbolic ref is only another name (perhaps for this very branch), so its line stays empty.
+  const { stdout, stderr } = await gitFull(['for-each-ref', '--format=%(if)%(symref)%(then)%(else)%(refname)%(end)', 'refs/heads', 'refs/remotes', 'refs/tags'], root)
   if (stderr.trim()) throw new Error(stderr.trim())
-  const negative = stdout.split('\n').filter((line) => line.length > 0 && line !== ref)
+  const refs = stdout.split('\n').filter((line) => line.length > 0)
+  // On a disk that folds capitals a checkout of Fix on branch fix works on the one ref listed as fix.
+  const fold = (text: string): string => text.normalize('NFC').toLowerCase()
+  const own = refs.includes(ref) ? ref : refs.find((line) => fold(line) === fold(ref))
+  const negative = refs.filter((line) => line !== own)
   const input = [start, ...negative.map((other) => `^${other}`)].join('\n') + '\n'
   const out = await git(['rev-list', '--count', '--stdin'], root, { input })
   const count = Number(out.trim())
@@ -987,18 +978,14 @@ export async function deleteOwnedBranch(
   }
 
   let other = null
-  if (expectedSha === null || opts.requireOtherRef === true) {
+  if (expectedSha === null) {
     try {
       other = await otherRefContaining(root, ref, tip)
     } catch (err) {
       return keep(`Branch ${name} was kept: Git could not check other branches and tags (${errorText(err)}).`)
     }
     if (!other) {
-      return keep(
-        expectedSha === null
-          ? `Branch ${name} was kept: Regatta could not confirm that another branch or tag contains its latest commit.`
-          : `Branch ${name} was kept: no other branch or tag contains its latest commit, so the branch stays.`
-      )
+      return keep(`Branch ${name} was kept: Regatta could not confirm that another branch or tag contains its latest commit.`)
     }
   }
 
@@ -1818,8 +1805,33 @@ export interface TrashEntryMeta {
   folderDeleted?: string | null
 }
 
+function directoryId(path: string): string | null {
+  try {
+    const st = lstatSync(path, { bigint: true })
+    return st.isDirectory() ? `${st.dev}:${st.ino}:${st.birthtimeNs}` : null
+  } catch {
+    return null
+  }
+}
+
+/** Derived at scan time, so old trash and entries with a lost record need no migration. */
+export function trashEntryKey(entryPath: string): string | undefined {
+  try {
+    const entry = directoryId(entryPath)
+    if (!entry) return undefined
+    const children = readdirSync(entryPath).filter((name) => name !== 'entry.json' && name !== '.DS_Store').sort()
+    const folders = children.map((name) => directoryId(join(entryPath, name)))
+    if (folders.includes(null)) return undefined
+    const record = inspectEntryMetaFile(entryPath)
+    return JSON.stringify([entry, children, folders, record.kind === 'valid' ? record.meta.identity : null])
+  } catch {
+    return undefined
+  }
+}
+
 /** One trashed worktree entry as listed for Settings > Storage. */
 export interface ListedTrashEntry {
+  confirmation?: string
   entryId: string
   entryPath: string
   trashPath: string
@@ -2727,6 +2739,7 @@ export async function listTrash(worktreesDir: string, emptyErrors?: ReadonlyMap<
     const significant = children.filter((child) => child !== '.DS_Store').sort()
     const nonMeta = significant.filter((child) => child !== 'entry.json')
 
+    const confirmation = trashEntryKey(entryPath)
     // An Empty trash that stopped while deleting the worktree folder leaves it renamed to `.regatta-deleting`.
     const deletingLeft = nonMeta.length === 1 && nonMeta[0] === DELETING_FOLDER && isRealSubdirectoryOf(entryPath, join(entryPath, DELETING_FOLDER))
     if (nonMeta.length === 0 || deletingLeft) {
@@ -2738,6 +2751,7 @@ export async function listTrash(worktreesDir: string, emptyErrors?: ReadonlyMap<
         const emptyError = emptyErrors?.get(entryPath) ?? lastEmptyTrashErrors.get(entryPath) ?? meta.lastEmptyError ?? null
         out.push({
           entryId: name,
+          confirmation,
           entryPath,
           trashPath: join(entryPath, basename(meta.originalPath)),
           originalPath: meta.originalPath,
@@ -2910,6 +2924,7 @@ export async function listTrash(worktreesDir: string, emptyErrors?: ReadonlyMap<
 
     out.push({
       entryId: name,
+      confirmation,
       entryPath,
       trashPath,
       originalPath: meta?.originalPath ?? trashPath,
@@ -3295,8 +3310,16 @@ function recordEmptyError(entryPath: string, meta: TrashEntryMeta | null, msg: s
  */
 export async function emptyTrash(
   worktreesDir: string,
-  runWithLock?: <T>(root: string, fn: () => Promise<T>) => Promise<T>
+  runWithLock?: <T>(root: string, fn: () => Promise<T>) => Promise<T>,
+  confirmed: Pick<ListedTrashEntry, 'entryPath' | 'confirmation'>[] = []
 ): Promise<{ outcomes: EmptyTrashOutcome[]; errors: Map<string, string> }> {
+  // The button authorizes only the folders in its delete list. Rechecking use below
+  // may narrow that list but must never add a newly idle or newly arrived folder.
+  const selected = new Map<string, string>()
+  if (Array.isArray(confirmed)) {
+    for (const entry of confirmed) if (entry?.confirmation) selected.set(entry.entryPath, entry.confirmation)
+  }
+  const notConfirmed = 'This folder was not selected for deletion or has been replaced. Check the list again.'
   const outcomes: EmptyTrashOutcome[] = []
   const errors = new Map<string, string>()
 
@@ -3340,6 +3363,7 @@ export async function emptyTrash(
     const significant = children.filter((child) => child !== '.DS_Store').sort()
     const nonMeta = significant.filter((child) => child !== 'entry.json')
 
+    const key = selected.get(entryPath)
     let meta: TrashEntryMeta | null
     let childName: string
     // Where the worktree folder is: in the entry under its own name, renamed to `.regatta-deleting` by an Empty trash
@@ -3379,7 +3403,7 @@ export async function emptyTrash(
           continue
         }
         if (nonMeta.length === 0 && metadataOnlyEntryYoung(entryPath, rawMeta)) continue
-        cleanupOrphanEntryDir(entryPath)
+        if (key && key === trashEntryKey(entryPath)) cleanupOrphanEntryDir(entryPath)
         continue
       }
     } else {
@@ -3452,6 +3476,17 @@ export async function emptyTrash(
     const worktreeGitDir = idGit?.gitDir ?? recovered?.gitDir ?? ''
     const entryBranch = meta ? meta.branch : (recovered?.branch ?? null)
 
+    // Nothing was written so far, and an entry that was not confirmed ends here. The window sends no entry that it
+    // said will be skipped, so why it stays is said again: in use (above), or used from another place.
+    if (!key || key !== trashEntryKey(entryPath)) {
+      const usedFrom = worktreeGitDir ? attachedElsewhere(worktreeGitDir, trashPath, meta?.originalPath ?? join(realDir, childName), meta?.repaired === true) : null
+      const reason = usedFrom ? reattachedText(usedFrom, entryRoot, trashPath) : notConfirmed
+      outcomes.push({ entryId: name, entryPath, trashPath, originalPath, branch: entryBranch, status: 'skipped', reason })
+      continue
+    }
+    const entryId = directoryId(entryPath)
+    const childId = nonMeta.length === 1 ? directoryId(join(entryPath, nonMeta[0]!)) : null
+
     if (!entryRoot || !entryCommonDir || !worktreeGitDir) {
       const reason = meta
         ? 'Skipped: the repository or worktree git folder for this entry is gone, so git keeps nothing of it here. Unless ' +
@@ -3466,6 +3501,10 @@ export async function emptyTrash(
     const executeEntry = async (): Promise<void> => {
       const report = (status: EmptyTrashOutcome['status'], reason: string | null, branch = entryBranch): void => {
         outcomes.push({ entryId: name, entryPath, trashPath, originalPath, branch, status, reason })
+      }
+      if (key !== trashEntryKey(entryPath)) {
+        report('skipped', notConfirmed)
+        return
       }
       // Re-check the shape of the entry and whether it is in use, inside the repository lock.
       const shapeHolds =
@@ -3515,9 +3554,8 @@ export async function emptyTrash(
       // Asked right before every write into the entry and every delete, so nothing is written or deleted through a link.
       const entryStillOurs = (folder: string | null): boolean => {
         try {
-          const st = lstatSync(entryPath)
-          if (!st.isDirectory() || st.isSymbolicLink() || realpathSync(entryPath) !== realEntry) return false
-          return !folder || (isRealSubdirectoryOf(entryPath, folder) && realpathSync(folder) === join(realEntry, basename(folder)))
+          if (!entryId || directoryId(entryPath) !== entryId || realpathSync(entryPath) !== realEntry) return false
+          return !folder || (childId !== null && directoryId(folder) === childId && isRealSubdirectoryOf(entryPath, folder) && realpathSync(folder) === join(realEntry, basename(folder)))
         } catch {
           return false
         }

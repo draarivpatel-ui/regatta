@@ -19,7 +19,10 @@ import type { NewVideo, PointNote, VideoProject } from './video'
 import type {
   AccountInfo,
   EmptyTrashResult,
+  TrashSelection,
   LicenseNotice,
+  WorktreeSelection,
+  StorageMeasurement,
   StorageReport,
   AgentKind,
   AppInfo,
@@ -162,9 +165,11 @@ export interface InvokeChannels {
   'services:check': () => ServiceStatus[]
   'storage:scan': () => StorageReport
   /** Moves the chosen leftover worktrees to Regatta's trash while nothing is running inside them; any other is kept with its reason. */
-  'storage:removeWorktrees': (paths: string[]) => StorageReport & { moved: string[] }
+  'storage:removeWorktrees': (paths: string[], shown: Record<string, WorktreeSelection>) => StorageReport & { moved: string[] }
   /** Permanently deletes entries in Regatta's trash and their branches, skipping any in use. */
-  'storage:emptyTrash': () => EmptyTrashResult
+  'storage:emptyTrash': (confirmed: TrashSelection[]) => EmptyTrashResult
+  /** The Storage section closed: stop measuring. A move or an emptying goes on. */
+  'storage:close': () => void
   /** Counts the commits only each trash branch holds, asked only when the Empty trash confirmation opens, keyed by trash path. */
   'storage:countTrashBranches': () => Record<string, number>
   /** Shows a folder from the last scan in Finder. */
@@ -338,6 +343,8 @@ export interface EventChannels {
   'flows:run-update': FlowRun
   'session:limit': { id: string; limit: LimitInfo | null }
   'night:update': NightState
+  /** One folder size finished while the rest of a Storage scan keeps measuring in the background. */
+  'storage:measured': StorageMeasurement
 }
 
 export const INVOKE_CHANNELS = [
@@ -433,6 +440,7 @@ export const INVOKE_CHANNELS = [
   'storage:scan',
   'storage:removeWorktrees',
   'storage:emptyTrash',
+  'storage:close',
   'storage:countTrashBranches',
   'storage:reveal',
   'about:licenses',
@@ -548,7 +556,8 @@ export const EVENT_CHANNELS = [
   'flows:changed',
   'flows:run-update',
   'session:limit',
-  'night:update'
+  'night:update',
+  'storage:measured'
 ] as const satisfies readonly (keyof EventChannels)[]
 
 /** The API the preload script exposes as window.regatta. */

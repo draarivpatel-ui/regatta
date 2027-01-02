@@ -118,6 +118,32 @@ describe('StatusTracker: Claude Code with hooks', () => {
   })
 })
 
+describe('StatusTracker: question words inside an answer', () => {
+  const boxes: Array<[('claude' | 'qwen'), string]> = [
+    ['claude', `${'─'.repeat(80)}\n❯\n${'─'.repeat(80)}\n  ? for shortcuts`],
+    ['qwen', `  ${'─'.repeat(76)}\n  >   Type your message or @path/to/file\n  ${'─'.repeat(76)}`]
+  ]
+
+  it.each(boxes)('%s: its open input box below proves the question is over', (agent, box) => {
+    const s = new StatusTracker(agent, agent === 'claude' ? 'hooks' : 'output')
+    if (agent === 'claude') s.onHook('UserPromptSubmit', {})
+    else s.onInput('do the task\r')
+    s.onScreen(`The prompt I saw was: Do you want to proceed?\nI answered it already.\n${box}`)
+    expect(s.get().state).toBe('working')
+  })
+
+  it.each([
+    ['claude', '⏺'],
+    ['qwen', '◆︎']
+  ] as Array<[('claude' | 'qwen'), string]>)('%s: answer words behind its answer mark are not a question', (agent, mark) => {
+    const s = new StatusTracker(agent, agent === 'claude' ? 'hooks' : 'output')
+    if (agent === 'claude') s.onHook('UserPromptSubmit', {})
+    else s.onInput('do the task\r')
+    s.onScreen(`${mark} Do you want to proceed? That is what the program would ask. Press enter to continue is another one.`)
+    expect(s.get().state).toBe('working')
+  })
+})
+
 describe('StatusTracker: Codex with notify', () => {
   it('uses screen busy markers and notify for the end of a turn', () => {
     const c = clock()

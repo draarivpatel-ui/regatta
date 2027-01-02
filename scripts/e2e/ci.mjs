@@ -54,6 +54,7 @@ export const SECONDS = {
   spotfix: 18,
   start: 12,
   storage: 18,
+  'storage-space': 10,
   tasks: 19,
   themes: 19,
   thread: 8,

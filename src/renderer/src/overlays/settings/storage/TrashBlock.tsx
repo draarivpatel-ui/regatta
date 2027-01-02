@@ -11,7 +11,7 @@ import {
   REATTACHED_TRASH_ENTRY as REATTACHED_ENTRY_STATE,
   UNFINISHED_TRASH_ENTRY as UNFINISHED_ENTRY_STATE
 } from '@shared/trash'
-import { movedLabel, upToBytesLabel } from './labels'
+import { movedLabel, upToBytesLabel, upToTotalLabel } from './labels'
 
 /** States in which Empty trash leaves the entry alone. */
 function specialEntryState(entry: TrashEntry): string | null {
@@ -61,7 +61,7 @@ export function TrashBlock({
   outcomes: EmptyTrashEntryReport[] | null
   onOpenConfirm: () => void
   onCancelConfirm: () => void
-  onConfirmEmpty: () => void
+  onConfirmEmpty: (entries: TrashEntry[]) => void
   onReveal: (path: string) => void
 }): React.JSX.Element {
   const toDelete = trash.filter((entry) => entry.inUse.length === 0 && specialEntryState(entry) === null)
@@ -71,7 +71,7 @@ export function TrashBlock({
     <div className="mt-5" data-testid="storage-trash">
       <h4 className="text-[13px] font-medium">Regatta&apos;s trash</h4>
       <p className="mt-0.5 text-[11.5px] leading-relaxed text-faint" data-testid="storage-trash-note">
-        Emptying the trash removes worktree folders and checks whether their branches can be deleted. Changed since moved (by modification time) skips the provided node_modules copy.
+        Emptying the trash removes worktree folders and checks whether their branches can be deleted. When Regatta checks whether a trashed folder changed, it does not count the dependency copy it provided.
       </p>
 
       {trash.length === 0 && !scanning && (
@@ -173,6 +173,12 @@ export function TrashBlock({
                 </p>
               )}
 
+              {toDelete.length > 0 && (
+                <p className="mt-1.5 text-[12px] text-muted" data-testid="storage-empty-trash-space">
+                  {upToTotalLabel(toDelete) === 'not measured' ? 'How much space emptying can free is not measured.' : `Emptying can free ${upToTotalLabel(toDelete)}.`}
+                </p>
+              )}
+
               {toDelete.length > 0 && branchCounts !== null && uniqueBranchCount(toDelete, branchCounts) > 0 && (
                 <p className="mt-1.5 text-[12px] text-muted" data-testid="storage-empty-trash-unique-summary">
                   {uniqueBranchCount(toDelete, branchCounts) === 1
@@ -207,7 +213,7 @@ export function TrashBlock({
               {emptyError && <p className="mt-2 text-[12px] text-st-failed">{emptyError}</p>}
 
               <div className="mt-2.5 flex items-center gap-1.5">
-                <Button variant="accent" size="sm" data-testid="storage-empty-trash-confirm" onClick={onConfirmEmpty} disabled={emptying}>
+                <Button variant="accent" size="sm" data-testid="storage-empty-trash-confirm" onClick={() => onConfirmEmpty(toDelete)} disabled={emptying}>
                   {emptying ? 'Emptying' : 'Empty trash'}
                 </Button>
                 <Button variant="ghost" size="sm" data-testid="storage-empty-trash-cancel" onClick={onCancelConfirm} disabled={emptying}>

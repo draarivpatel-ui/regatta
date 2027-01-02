@@ -74,6 +74,34 @@ what the user chose after being shown it; that is the user's own action, like em
    - **Ownership.** The folder must be strictly inside `worktreesDir` and still be the worktree Regatta made
      (`sameWorktree` with the identity recorded when git created it). Another folder there is left alone
      (`foreign`); an unknown identity keeps the folder where it is (`kept`).
+   - **Storage shows before anyone chooses.** Settings > Storage lists worktrees under Regatta's
+     worktrees folder that no pane, heat, flow or night run claims. When it cannot tell which worktrees are
+     claimed, it still lists them as kept instead of dropping them. It reads their size and newest change with
+     `lstat` only, never follows a symlink and measures one folder at a time after the scan answers. It walks no
+     lane twice: the lanes come first and their sizes are added to the total of the worktrees folder. A newer scan or closing the section stops the
+     measurement; a move or an emptying that runs goes on. A folder that goes away meanwhile is not measured,
+     never 0 bytes. Git's work state is shown in plain words (no work that is only here,
+     unsaved changes, commits no other branch, remote-tracking branch or tag has, files git ignores, or a
+     combination). A lane whose index holds a checked-out submodule is unknown: git does not look inside it,
+     so Regatta never guesses that it is merged. New files count whatever `status.showUntrackedFiles`
+     says, a file marked skip-worktree or assume-unchanged is compared with the index by content, an unfinished
+     merge, rebase, cherry-pick, revert or bisect counts as unsaved, and a folder git cannot open makes the lane
+     unknown. The index is read one entry at a time, so the listing of a very
+     large project does not fill a fixed output buffer. An ignored real folder named node_modules at any depth
+     counts as derived dependency content only when git tracks nothing in it, it is not a link, and neither the folder
+     itself nor a package directly in it (or in one of its @scope folders) is a git repository. A repository deeper
+     inside, or a file written there by hand, is not noticed. Other ignored
+     files keep their own state and up to two names are shown. The ignored scan stops as soon as two such names
+     are known; if it cannot finish inside its two-second budget, the state is unknown, never merged. If git
+     cannot answer, the state is unknown, the row counts as in use and says that Scan again can try once more. A lane
+     with unsaved or unpublished work or ignored files is never chosen by the age control. That control only
+     selects removable rows with no work that is only here and no file date in the number of days the person chose (a
+     commit or a merge alone changes no file date), and the move still waits
+     for the same confirmation as any other selection. Every chosen lane is looked at once more before its move and
+     compared with what the person was shown: a kind of work that was not shown keeps it in place. Between that
+     look and the move Regatta copies refs and asks for running programs, about a second and more under load; a
+     file written in that time moves along into the trash. Moving to trash frees no space; the confirmations say
+     that only Empty trash can free the measured upper bound.
    - **No lane moves while a program is using it.** Before anything is kept or moved, and once more directly
      before the move, `trashOwnedWorktree` asks `processesInside` (as in Empty trash) about the lane folder,
      so a program that starts while the move is prepared still keeps the lane. The inventory covers a working

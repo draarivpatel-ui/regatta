@@ -4,19 +4,21 @@
 import { removalSummary } from '../renderer/src/overlays/settings/storage/labels'
 import { execFileSync, spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import type { LeftoverWorktree, StorageReport } from '../shared/types'
-import { provideModules, setGitOpsHooksSandbox } from './heats/git-ops'
-import { emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, type StorageDeps } from './storage'
+import type { LeftoverWorktree, StorageMeasurement, StorageReport } from '../shared/types'
+import { listTrash, provideModules, setGitOpsHooksSandbox } from './heats/git-ops'
+import { cancelStorageMeasurements, closeStorage, emptyStorageTrash, licenseNotices, removeWorktrees, scanStorage, waitForStorageMeasurements, type StorageDeps } from './storage'
+
+vi.setConfig({ hookTimeout: 120_000 })
 
 const IDENTITY = ['-c', 'user.name=Regatta Test', '-c', 'user.email=test@regatta.local', '-c', 'commit.gpgsign=false']
 const REPOSITORY_GONE = 'Its repository is gone, so git cannot check it. Delete it in Finder if you are sure.'
 
-function sh(args: string[], cwd: string): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 15000 })
+function sh(args: string[], cwd: string, input?: string): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 15000, input, maxBuffer: 64 * 1024 * 1024 })
 }
 
 const dirs: string[] = []
@@ -58,6 +60,54 @@ function addWorktree(repo: string, worktreesDir: string, repoFolder: string, nam
   return path
 }
 
+/**
+ * A lane whose HEAD and index hold 120,000 made-up empty files with long names, without doing a real checkout.
+ * worktree add --no-checkout makes the lane, the same index-info input fills its index, and skip-worktree
+ * marks the missing empty files before status looks at them. The test therefore measures index reading,
+ * not the time or disk cost of writing 120,000 files.
+ */
+function addHugeIndexLane(withSubmodule: boolean): { worktreesDir: string; lane: string; name: string } {
+  const repo = temp('regatta-storage-huge-index-repo-')
+  sh(['init', '-b', 'main'], repo)
+  sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'root'], repo)
+  const empty = sh(['hash-object', '-w', '--stdin'], repo, '').trim()
+  const rootTip = sh(['rev-parse', 'HEAD'], repo).trim()
+  const count = 120_000
+  const stem = 'very-long-file-name-0123456789-0123456789'
+  const submodulePath = 'zzzz/submodule-with-a-long-name-at-the-end-of-the-index'
+  const rows: string[] = []
+  const skip: string[] = []
+  for (let index = 0; index < count; index++) {
+    const path = `aa/${String(index % 1000).padStart(4, '0')}/file-${String(index).padStart(7, '0')}-${stem}.txt`
+    rows.push(`100644 ${empty} 0\t${path}`)
+    skip.push(`${path}\0`)
+  }
+  if (withSubmodule) rows.push(`160000 ${rootTip} 0\t${submodulePath}`)
+  const indexInput = `${rows.join('\n')}\n`
+  sh(['update-index', '--index-info'], repo, indexInput)
+  sh([...IDENTITY, 'commit', '-m', 'made-up large index'], repo)
+
+  const name = withSubmodule ? 'huge-submodule' : 'huge-clean'
+  const worktreesDir = temp('regatta-storage-huge-index-wt-')
+  const parent = join(worktreesDir, 'proj')
+  mkdirSync(parent, { recursive: true })
+  const lane = join(parent, name)
+  sh(['worktree', 'add', '--no-checkout', '-b', `regatta/${name}`, lane, 'HEAD'], repo)
+  sh(['update-index', '--index-info'], lane, indexInput)
+  sh(['update-index', '--skip-worktree', '-z', '--stdin'], lane, skip.join(''))
+  sh(['config', 'core.sparseCheckout', 'true'], lane)
+
+  if (withSubmodule) {
+    const checkedOut = join(lane, submodulePath)
+    mkdirSync(checkedOut, { recursive: true })
+    sh(['init', '-b', 'main'], checkedOut)
+    writeFileSync(join(checkedOut, 'inside.txt'), 'work inside the huge-index submodule\n')
+    sh(['add', 'inside.txt'], checkedOut)
+    sh([...IDENTITY, 'commit', '-m', 'inside huge-index submodule'], checkedOut)
+  }
+  return { worktreesDir, lane, name }
+}
+
 function deps(partial: Partial<StorageDeps> & Pick<StorageDeps, 'worktreesDir'>): StorageDeps {
   return {
     dataDir: partial.dataDir ?? temp('regatta-storage-data-'),
@@ -70,6 +120,10 @@ function deps(partial: Partial<StorageDeps> & Pick<StorageDeps, 'worktreesDir'>)
 
 function fileWithBytes(path: string, bytes: number): void {
   writeFileSync(path, 'x'.repeat(bytes))
+}
+
+async function emptyListedTrash(d: StorageDeps, options = {}) {
+  return emptyStorageTrash(d, options, await listTrash(d.worktreesDir))
 }
 
 function names(report: StorageReport): string[] {
@@ -234,6 +288,26 @@ describe('scanStorage items', () => {
     }
   }, 30000)
 
+  it('does not call a partly unreadable folder measured', async () => {
+    const worktreesDir = temp('regatta-storage-partly-unreadable-')
+    fileWithBytes(join(worktreesDir, 'seen.txt'), 10)
+    const closed = join(worktreesDir, 'closed')
+    mkdirSync(closed)
+    fileWithBytes(join(closed, 'hidden.txt'), 1000)
+    chmodSync(closed, 0o000)
+
+    const report = await scanStorage(deps({ worktreesDir }))
+    const item = report.items.find((i) => i.id === 'worktrees')
+    try {
+      if (process.getuid?.() !== 0) {
+        expect(item?.bytes).toBeNull()
+        expect(item?.sizeState).toBe('unreadable')
+      }
+    } finally {
+      chmodSync(closed, 0o755)
+    }
+  }, 30000)
+
   it('does not follow links when it adds up a folder', async () => {
     const outside = temp('regatta-storage-items-outside-')
     fileWithBytes(join(outside, 'big.bin'), 50_000)
@@ -348,6 +422,572 @@ describe('scanStorage leftovers', () => {
     const report = await scanStorage(deps({ worktreesDir }))
     // The two committed files only; the 50 KB behind the symlink is not counted.
     expect(rowOf(report, 'linky').bytes).toBeLessThan(10_000)
+  }, 30000)
+})
+
+
+describe('scanStorage worktree state', () => {
+  it('says when a lane is merged or has nothing new', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-state-merged-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'merged')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'lane work'], lane)
+    sh(['merge', '--ff-only', 'regatta/merged'], repo)
+
+    const row = rowOf(await scanStorage(deps({ worktreesDir })), 'merged')
+    expect(row.state).toBe('merged')
+    expect(row.removable).toBe(true)
+  }, 30000)
+
+  it('never calls a lane with a checked-out submodule merged', async () => {
+    const inner = temp('regatta-storage-inner-repo-')
+    sh(['init', '-b', 'main'], inner)
+    writeFileSync(join(inner, 'README.md'), '# inner\n')
+    sh(['add', '.'], inner)
+    sh([...IDENTITY, 'commit', '-m', 'inner first'], inner)
+    const repo = makeRepo()
+    sh(['-c', 'protocol.file.allow=always', 'submodule', 'add', inner, 'modules/inner'], repo)
+    sh([...IDENTITY, 'commit', '-m', 'add inner submodule'], repo)
+    const worktreesDir = temp('regatta-storage-state-submodule-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'with-submodule')
+    sh(['-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', 'modules/inner'], lane)
+    const checkedOut = join(lane, 'modules', 'inner')
+    writeFileSync(join(checkedOut, 'inside.txt'), 'work inside the submodule\n')
+    sh(['add', 'inside.txt'], checkedOut)
+    sh([...IDENTITY, 'commit', '-m', 'inside only'], checkedOut)
+    writeFileSync(join(checkedOut, 'loose.txt'), 'not committed inside\n')
+
+    const row = rowOf(await scanStorage(deps({ worktreesDir })), 'with-submodule')
+    expect(row.state).toBe('unknown')
+    expect(row.removable).toBe(false)
+    expect(row.reason).toContain('kept')
+  }, 30000)
+
+  it('reads a checked-out submodule at the end of a very large index', async () => {
+    const huge = addHugeIndexLane(true)
+
+    const row = rowOf(await scanStorage(deps({ worktreesDir: huge.worktreesDir })), huge.name)
+    expect(row.state).toBe('unknown')
+    expect(row.removable).toBe(false)
+    expect(row.reason).not.toContain('could not list the index')
+  }, 60000)
+
+  it('still reads a very large index without a submodule as merged', async () => {
+    const huge = addHugeIndexLane(false)
+
+    expect(rowOf(await scanStorage(deps({ worktreesDir: huge.worktreesDir })), huge.name)).toMatchObject({
+      state: 'merged',
+      removable: true,
+      ignoredFiles: []
+    })
+  }, 60000)
+
+  it('says when a lane has unsaved changes, commits nobody else has, or both', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-state-kinds-')
+    const unsaved = addWorktree(repo, worktreesDir, 'proj', 'unsaved')
+    writeFileSync(join(unsaved, 'notes.txt'), 'not committed\n')
+    const unpublished = addWorktree(repo, worktreesDir, 'proj', 'unpublished')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], unpublished)
+    const both = addWorktree(repo, worktreesDir, 'proj', 'both')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here too'], both)
+    writeFileSync(join(both, 'notes.txt'), 'not committed either\n')
+    const ignored = addWorktree(repo, worktreesDir, 'proj', 'ignored')
+    writeFileSync(join(ignored, 'notes.log'), 'ignored but not committed\n')
+
+    const report = await scanStorage(deps({ worktreesDir }))
+    expect(rowOf(report, 'unsaved').state).toBe('unsaved')
+    expect(rowOf(report, 'unpublished').state).toBe('unpublished')
+    expect(rowOf(report, 'both').state).toBe('unsaved-unpublished')
+    expect(rowOf(report, 'ignored').state).toBe('ignored')
+    expect(rowOf(report, 'ignored').ignoredFiles).toEqual(['notes.log'])
+    // Moving to trash preserves those files and commits, so the rows may still be chosen by hand.
+    expect(rowOf(report, 'unsaved').removable).toBe(true)
+    expect(rowOf(report, 'unpublished').removable).toBe(true)
+    expect(rowOf(report, 'both').removable).toBe(true)
+    expect(rowOf(report, 'ignored').removable).toBe(true)
+  }, 30000)
+
+  it.skipIf(process.platform !== 'darwin')('does not call the node_modules copy Regatta provided unsaved work', async () => {
+    const repo = makeRepo('node_modules/\n')
+    mkdirSync(join(repo, 'node_modules', 'pkg'), { recursive: true })
+    writeFileSync(join(repo, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1\n')
+    const worktreesDir = temp('regatta-storage-state-modules-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'with-modules')
+    const provided = await provideModules(repo, lane)
+    expect(provided.clone).not.toBeNull()
+
+    expect(rowOf(await scanStorage(deps({ worktreesDir })), 'with-modules').state).toBe('merged')
+  }, 60000)
+
+  it('sees work that git status leaves out by itself, and an unfinished git operation', async () => {
+    const repo = makeRepo()
+    writeFileSync(join(repo, 'caf\u00e9.txt'), 'first\n')
+    writeFileSync(join(repo, 'plain.txt'), 'first\n')
+    sh(['add', '.'], repo)
+    sh([...IDENTITY, 'commit', '-m', 'two files'], repo)
+    const worktreesDir = temp('regatta-storage-state-hidden-')
+    const lane = (name: string): string => addWorktree(repo, worktreesDir, 'proj', name)
+    const edited = 'edited!\n'
+    for (const flag of ['skip-worktree', 'assume-unchanged']) {
+      const path = lane(flag)
+      sh(['update-index', `--${flag}`, 'plain.txt'], path)
+      writeFileSync(join(path, 'plain.txt'), edited)
+      sh(['update-index', `--${flag}`, 'plain.txt'], lane(`${flag}-same`))
+    }
+    const accent = lane('accent')
+    sh(['update-index', '--skip-worktree', 'caf\u00e9.txt'], accent)
+    writeFileSync(join(accent, 'caf\u00e9.txt'), edited)
+    const gone = lane('flagged-gone')
+    sh(['update-index', '--skip-worktree', 'plain.txt'], gone)
+    rmSync(join(gone, 'plain.txt'))
+    const bisect = lane('bisect')
+    sh(['bisect', 'start'], bisect)
+    const merge = lane('merge')
+    sh(['branch', 'side', 'HEAD~1'], repo)
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'main goes on'], repo)
+    const side = sh([...IDENTITY, 'commit-tree', '-p', 'side', '-m', 'side', 'side^{tree}'], repo).trim()
+    sh([...IDENTITY, 'merge', '-s', 'ours', '--no-commit', '--no-ff', side], merge)
+
+    const report = await scanStorage(deps({ worktreesDir }))
+    const states = Object.fromEntries(report.leftovers.map((row) => [basename(row.path), row.state]))
+    expect(states).toEqual({
+      'skip-worktree': 'unsaved',
+      'skip-worktree-same': 'merged',
+      'assume-unchanged': 'unsaved',
+      'assume-unchanged-same': 'merged',
+      accent: 'unsaved',
+      'flagged-gone': 'unsaved',
+      bisect: 'unsaved',
+      merge: 'unsaved'
+    })
+  }, 60000)
+
+  it('counts an unwatched deletion, mode or type change but allows an absent sparse path', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-unwatched-')
+    mkdirSync(join(repo, 'other'))
+    writeFileSync(join(repo, 'other', 'file'), 'tracked')
+    sh(['add', '.'], repo)
+    sh([...IDENTITY, 'commit', '-m', 'a nested file'], repo)
+    for (const flag of ['assume-unchanged', 'skip-worktree']) {
+      for (const change of ['mode', 'link', 'removed']) {
+        const lane = addWorktree(repo, worktreesDir, 'proj', flag + change)
+        const file = join(lane, 'README.md')
+        sh(['update-index', '--' + flag, 'README.md'], lane)
+        if (change === 'mode') chmodSync(file, 0o755)
+        else {
+          rmSync(file)
+          if (change === 'link') symlinkSync(join(repo, 'README.md'), file)
+        }
+      }
+    }
+    const sparse = addWorktree(repo, worktreesDir, 'proj', 'sparse')
+    sh(['sparse-checkout', 'set', '--cone', '--sparse-index', 'src'], sparse)
+    expect(existsSync(join(sparse, 'other', 'file'))).toBe(false)
+    const { leftovers } = await scanStorage(deps({ worktreesDir }))
+    expect(leftovers.map((l) => l.state)).toEqual([...Array(6).fill('unsaved'), 'merged'])
+  }, 60000)
+
+  it('sees new files when git is told not to show untracked ones', async () => {
+    const repo = makeRepo()
+    sh(['config', 'status.showUntrackedFiles', 'no'], repo)
+    const worktreesDir = temp('regatta-storage-state-show-untracked-')
+    writeFileSync(join(addWorktree(repo, worktreesDir, 'proj', 'new-file'), 'notes.txt'), 'only here\n')
+
+    expect(rowOf(await scanStorage(deps({ worktreesDir })), 'new-file').state).toBe('unsaved')
+  }, 30000)
+
+  it.skipIf(process.getuid?.() === 0)('keeps the state unknown when git cannot look into a folder', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-state-closed-')
+    const closed = join(addWorktree(repo, worktreesDir, 'proj', 'closed'), 'closed')
+    mkdirSync(closed)
+    writeFileSync(join(closed, 'notes.txt'), 'only here\n')
+    chmodSync(closed, 0o000)
+    try {
+      expect(rowOf(await scanStorage(deps({ worktreesDir })), 'closed')).toMatchObject({ state: 'unknown', removable: false })
+    } finally {
+      chmodSync(closed, 0o755)
+    }
+  }, 30000)
+
+  it('does not take another name for the same branch as a second holder of its commits', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-state-alias-')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], addWorktree(repo, worktreesDir, 'proj', 'aliased'))
+    sh(['symbolic-ref', 'refs/heads/alias', 'refs/heads/regatta/aliased'], repo)
+
+    expect(rowOf(await scanStorage(deps({ worktreesDir })), 'aliased').state).toBe('unpublished')
+  }, 30000)
+
+  it('does not count ignored node_modules folders at any depth as work', async () => {
+    const repo = makeRepo('node_modules/\n')
+    const worktreesDir = temp('regatta-storage-state-any-modules-')
+    const root = addWorktree(repo, worktreesDir, 'proj', 'root-modules')
+    mkdirSync(join(root, 'node_modules', 'pkg'), { recursive: true })
+    writeFileSync(join(root, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1\n')
+    const nested = addWorktree(repo, worktreesDir, 'proj', 'nested-modules')
+    mkdirSync(join(nested, 'packages', 'app', 'node_modules', 'pkg'), { recursive: true })
+    writeFileSync(join(nested, 'packages', 'app', 'node_modules', 'pkg', 'index.js'), 'module.exports = 1\n')
+
+    const report = await scanStorage(deps({ worktreesDir }))
+    expect(rowOf(report, 'root-modules')).toMatchObject({ state: 'merged', ignoredFiles: [] })
+    expect(rowOf(report, 'nested-modules')).toMatchObject({ state: 'merged', ignoredFiles: [] })
+  }, 30000)
+
+  it('counts an untracked node_modules folder git does not ignore as unsaved work', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-state-unignored-modules-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'unignored-modules')
+    mkdirSync(join(lane, 'node_modules', 'pkg'), { recursive: true })
+    writeFileSync(join(lane, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1\n')
+
+    expect(rowOf(await scanStorage(deps({ worktreesDir })), 'unignored-modules')).toMatchObject({ state: 'unsaved', ignoredFiles: [] })
+  }, 30000)
+
+  it('does not treat node_modules as derived when only files inside it are ignored', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-state-modules-log-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'modules-log')
+    mkdirSync(join(lane, 'node_modules'))
+    writeFileSync(join(lane, 'node_modules', 'debug.log'), 'a log, not installed dependencies\n')
+
+    expect(rowOf(await scanStorage(deps({ worktreesDir })), 'modules-log')).toMatchObject({ state: 'ignored', ignoredFiles: ['node_modules/debug.log'] })
+  }, 30000)
+
+  it('does not treat a node_modules link as a derived folder', async () => {
+    const repo = makeRepo('node_modules\n')
+    const worktreesDir = temp('regatta-storage-state-linked-modules-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'linked-modules')
+    const real = temp('regatta-storage-state-link-target-')
+    writeFileSync(join(real, 'pkg.js'), 'module.exports = 1\n')
+    symlinkSync(real, join(lane, 'node_modules'), 'dir')
+
+    expect(rowOf(await scanStorage(deps({ worktreesDir })), 'linked-modules')).toMatchObject({ state: 'ignored', ignoredFiles: ['node_modules'] })
+  }, 30000)
+
+  it('does not treat node_modules as derived when git tracks files in it', async () => {
+    const repo = makeRepo('node_modules/\n')
+    mkdirSync(join(repo, 'node_modules'), { recursive: true })
+    writeFileSync(join(repo, 'node_modules', 'keep.js'), 'tracked despite the ignore rule\n')
+    sh(['add', '-f', 'node_modules/keep.js'], repo)
+    sh([...IDENTITY, 'commit', '-m', 'track one modules file'], repo)
+    const worktreesDir = temp('regatta-storage-state-tracked-modules-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'tracked-modules')
+    mkdirSync(join(lane, 'node_modules', 'pkg'), { recursive: true })
+    writeFileSync(join(lane, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1\n')
+
+    const row = rowOf(await scanStorage(deps({ worktreesDir })), 'tracked-modules')
+    expect(row.state).toBe('ignored')
+    expect(row.ignoredFiles.length).toBeGreaterThan(0)
+  }, 30000)
+
+  it('does not treat node_modules as derived when a package in it is a git repository', async () => {
+    const repo = makeRepo('node_modules/\n')
+    const worktreesDir = temp('regatta-storage-state-modules-clone-')
+    for (const [name, pkg] of [['plain', 'left'], ['scoped', '@me/left']] as const) {
+      const clone = join(addWorktree(repo, worktreesDir, 'proj', name), 'node_modules', pkg)
+      mkdirSync(clone, { recursive: true })
+      sh(['init', '-b', 'main'], clone)
+      sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], clone)
+    }
+
+    const report = await scanStorage(deps({ worktreesDir }))
+    for (const name of ['plain', 'scoped']) expect(rowOf(report, name)).toMatchObject({ state: 'ignored', ignoredFiles: ['node_modules'] })
+  }, 30000)
+
+  it('names up to two other ignored entries without calling them unsaved work', async () => {
+    const repo = makeRepo('.env\ndist/\n*.log\n')
+    const worktreesDir = temp('regatta-storage-state-ignored-names-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'ignored-names')
+    writeFileSync(join(lane, '.env'), 'local only\n')
+    mkdirSync(join(lane, 'dist'))
+    writeFileSync(join(lane, 'dist', 'app.js'), 'built\n')
+    writeFileSync(join(lane, 'debug.log'), 'third ignored name\n')
+
+    const row = rowOf(await scanStorage(deps({ worktreesDir })), 'ignored-names')
+    expect(row.state).toBe('ignored')
+    expect(row.ignoredFiles).toHaveLength(2)
+    expect(row.ignoredFiles).toContain('.env')
+    expect(row.ignoredFiles.every((name) => ['.env', 'dist', 'debug.log'].includes(name))).toBe(true)
+  }, 30000)
+
+  it('stops checking ignored entries as soon as two names are known', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-state-ignored-stop-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'ignored-stop')
+    for (let index = 0; index < 1_100; index++) writeFileSync(join(lane, `z${String(index).padStart(4, '0')}.log`), 'ignored\n')
+    const shim = logGit()
+    let row: LeftoverWorktree
+    try {
+      row = rowOf(await scanStorage(deps({ worktreesDir })), 'ignored-stop')
+    } finally {
+      shim.stop()
+    }
+    expect(row.state).toBe('ignored')
+    expect(row.ignoredFiles).toHaveLength(2)
+    const checks = shim.calls().filter((call) => call[0] === 'check-ignore')
+    expect(checks.length).toBeLessThanOrEqual(1)
+  }, 30000)
+
+  it('keeps the state unknown when the ignored scan passes its time budget', async () => {
+    const repo = makeRepo('node_modules/\n*.log\n')
+    const worktreesDir = temp('regatta-storage-state-ignored-slow-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'ignored-slow')
+    mkdirSync(join(lane, 'node_modules', 'pkg'), { recursive: true })
+    writeFileSync(join(lane, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1\n')
+    writeFileSync(join(lane, 'slow.log'), 'ignored\n')
+    const shim = wrapGit(`if [ "$sub" = check-ignore ]; then sleep 4; fi
+`)
+    try {
+      const row = rowOf(await scanStorage(deps({ worktreesDir })), 'ignored-slow')
+      expect(row.state).toBe('unknown')
+      expect(row.removable).toBe(false)
+    } finally {
+      shim.stop()
+    }
+  }, 30000)
+
+  it('lists exact ignored names and keeps them when they appear after selection', async () => {
+    const worktreesDir = temp('regatta-literal-')
+    const d = deps({ worktreesDir })
+    const repo = makeRepo('app/\\[id\\]/local.json\ndraft[[]1].json\nnotes?.txt\nwith space\nback\\\\slash\n')
+    const names = ['app/[id]/local.json', 'draft[1].json', 'notes?.txt', 'notes*.txt', 'with space', 'back\\slash']
+    const lanes = names.map((_, i) => addWorktree(repo, worktreesDir, 'proj', 'lane' + i))
+    const before = await scanStorage(d)
+    for (const [i, name] of names.entries()) {
+      const lane = lanes[i]!
+      mkdirSync(join(lane, 'app', '[id]'), { recursive: true })
+      writeFileSync(join(lane, name), 'local work')
+      expect(sh(['check-ignore', '-z', '--stdin'], lane, name + '\0')).toBe(name + '\0')
+    }
+    const after = await removeWorktrees(d, lanes, {}, Object.fromEntries(before.leftovers.map((l) => [l.path, l])))
+    expect(after.moved).toEqual([])
+    expect(after.leftovers.map((l) => l.ignoredFiles)).toEqual(names.map((name) => [name]))
+  }, 60000)
+
+  it('keeps an ignored file when git gives no answer for its name', async () => {
+    const worktreesDir = temp('regatta-no-answer-')
+    const lane = addWorktree(makeRepo(), worktreesDir, 'proj', 'quiet')
+    writeFileSync(join(lane, 'draft.log'), 'notes')
+    const shim = wrapGit('if [ "$sub" = check-ignore ]; then exit 1; fi')
+    try {
+      expect(rowOf(await scanStorage(deps({ worktreesDir })), 'quiet')).toMatchObject({ state: 'unknown', removable: false })
+    } finally {
+      shim.stop()
+    }
+  }, 30000)
+
+  it('keeps control characters exact in ignored names', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-state-control-name-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'control-name')
+    const name = 'control\n[ab]name.log'
+    writeFileSync(join(lane, name), 'ignored\n')
+
+    expect(rowOf(await scanStorage(deps({ worktreesDir })), 'control-name').ignoredFiles).toEqual([name])
+  }, 30000)
+
+  it('keeps ignored files as their own fact beside unsaved or unpublished work', async () => {
+    const repo = makeRepo('.env\n')
+    const worktreesDir = temp('regatta-storage-state-ignored-combinations-')
+    const unsaved = addWorktree(repo, worktreesDir, 'proj', 'ignored-unsaved')
+    writeFileSync(join(unsaved, '.env'), 'local only\n')
+    writeFileSync(join(unsaved, 'notes.txt'), 'not committed\n')
+    const unpublished = addWorktree(repo, worktreesDir, 'proj', 'ignored-unpublished')
+    writeFileSync(join(unpublished, '.env'), 'local only\n')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], unpublished)
+    const both = addWorktree(repo, worktreesDir, 'proj', 'ignored-both')
+    writeFileSync(join(both, '.env'), 'local only\n')
+    writeFileSync(join(both, 'notes.txt'), 'not committed either\n')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here too'], both)
+
+    const report = await scanStorage(deps({ worktreesDir }))
+    expect(rowOf(report, 'ignored-unsaved').state).toBe('unsaved-ignored')
+    expect(rowOf(report, 'ignored-unpublished').state).toBe('unpublished-ignored')
+    expect(rowOf(report, 'ignored-both').state).toBe('unsaved-unpublished-ignored')
+  }, 30000)
+
+  it.each(['status', 'rev-list'])('counts an unknown state as in use when git cannot answer %s', async (breaking) => {
+    const repo = makeRepo()
+    const worktreesDir = temp(`regatta-storage-state-unknown-${breaking}-`)
+    addWorktree(repo, worktreesDir, 'proj', 'unknown')
+    const shim = wrapGit(`if [ "$sub" = '${breaking}' ]; then exit 1; fi\n`)
+    try {
+      const row = rowOf(await scanStorage(deps({ worktreesDir })), 'unknown')
+      expect(row.state).toBe('unknown')
+      expect(row.removable).toBe(false)
+      expect(row.reason).toContain('kept')
+      expect(row.reason).toContain('Scan again to try once more.')
+    } finally {
+      shim.stop()
+    }
+  }, 30000)
+})
+
+describe('background size measurement', () => {
+  it('measures a 200,000 file tree without making the scan wait, one folder at a time, and a new scan cancels the old one', async () => {
+    const dataDir = temp('regatta-storage-huge-data-')
+    const chats = join(dataDir, 'chats')
+    mkdirSync(chats, { recursive: true })
+    const firstFile = join(chats, 'f000000')
+    writeFileSync(firstFile, 'x')
+    for (let index = 1; index < 200_000; index++) {
+      const target = join(chats, `f${String(index).padStart(6, '0')}`)
+      if (index % 50_000 === 0) {
+        writeFileSync(target, 'x')
+      } else {
+        const source = join(chats, `f${String(Math.floor(index / 50_000) * 50_000).padStart(6, '0')}`)
+        linkSync(source, target)
+      }
+    }
+    const worktreesDir = temp('regatta-storage-huge-wt-')
+    const checkpointsDir = temp('regatta-storage-huge-cp-')
+    const d = deps({ dataDir, worktreesDir, checkpointsDir })
+
+    const firstEvents: { path: string; bytes: number | null }[] = []
+    const first = await scanStorage(d, { background: true, onMeasured: (event) => firstEvents.push(event) })
+    expect(first.items.find((item) => item.id === 'conversations')).toMatchObject({ bytes: null, changedAt: null, sizeState: 'measuring' })
+    expect(first.leftovers).toEqual([])
+
+    // Let the first scan start, then replace it before the huge folder can possibly finish.
+    await vi.waitUntil(() => firstEvents.length > 0, { timeout: 10_000 })
+    const secondEvents: { path: string; bytes: number | null; sizeState: string }[] = []
+    const second = await scanStorage(d, { background: true, onMeasured: (event) => secondEvents.push(event) })
+    expect(second.items.find((item) => item.id === 'conversations')?.sizeState).toBe('measuring')
+
+    await vi.waitUntil(() => secondEvents.some((event) => event.path === chats), { timeout: 120_000, interval: 100 })
+    await waitForStorageMeasurements()
+    const huge = secondEvents.find((event) => event.path === chats)
+    expect(huge).toMatchObject({ bytes: 200_000, sizeState: 'measured' })
+    expect(firstEvents.some((event) => event.path === chats)).toBe(false)
+
+    const order = secondEvents.map((event) => event.path)
+    expect(order.indexOf(worktreesDir)).toBeLessThan(order.indexOf(checkpointsDir))
+    expect(order.indexOf(checkpointsDir)).toBeLessThan(order.indexOf(chats))
+  }, 180_000)
+
+  it('stops measuring when asked', async () => {
+    const dataDir = temp('regatta-storage-cancel-data-')
+    const chats = join(dataDir, 'chats')
+    mkdirSync(chats, { recursive: true })
+    for (let index = 0; index < 2_000; index++) writeFileSync(join(chats, `f${index}`), 'x')
+    const events: string[] = []
+    await scanStorage(deps({ dataDir, worktreesDir: temp('regatta-storage-cancel-wt-') }), { background: true, onMeasured: (event) => events.push(event.path) })
+    cancelStorageMeasurements()
+    await waitForStorageMeasurements()
+    const seen = events.length
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(events).toHaveLength(seen)
+    expect(events).not.toContain(chats)
+  }, 30000)
+
+  it('adds up what it measured in a lane instead of walking the lane again, and the total stays the same number', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-once-wt-')
+    const lanes = ['a', 'b'].map((name) => addWorktree(repo, worktreesDir, 'proj', name))
+    lanes.push(addWorktree(repo, worktreesDir, '', 'heat-1-a'))
+    const used = addWorktree(repo, worktreesDir, 'proj', 'used')
+    lanes.forEach((lane, index) => fileWithBytes(join(lane, 'some.bin'), 10_000 * (index + 1)))
+    fileWithBytes(join(used, 'used.bin'), 7)
+    fileWithBytes(join(worktreesDir, 'loose.bin'), 3)
+    // The trailing slash is another spelling of the same folder.
+    const d = deps({ worktreesDir: `${worktreesDir}/`, inUse: () => [used] })
+    const direct = await scanStorage(d)
+    const total = direct.items.find((item) => item.id === 'worktrees')!
+
+    const events: StorageMeasurement[] = []
+    await scanStorage(d, {
+      background: true,
+      onMeasured: (event) => {
+        events.push(event)
+        // Only a second walk through a lane could see this file, whichever of the two comes first.
+        for (const lane of lanes) if (event.path === lane || event.path === d.worktreesDir) fileWithBytes(join(lane, 'later.bin'), 1_000_000)
+      }
+    })
+    await waitForStorageMeasurements()
+    for (const leftover of direct.leftovers) expect(events.find((event) => event.path === leftover.path)?.bytes).toBe(leftover.bytes)
+    expect(direct.leftovers).toHaveLength(3)
+    expect(events.find((event) => event.path === d.worktreesDir)).toMatchObject({ bytes: total.bytes, changedAt: total.changedAt, sizeState: 'measured' })
+  }, 30000)
+
+  it('does not call the total measured when a lane in it could not be read', async () => {
+    if (process.getuid?.() === 0) return
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-once-closed-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'closed')
+    const closed = join(lane, 'private')
+    mkdirSync(closed)
+    chmodSync(closed, 0o000)
+    const d = deps({ worktreesDir })
+    const events: StorageMeasurement[] = []
+    try {
+      await scanStorage(d, { background: true, onMeasured: (event) => events.push(event) })
+      await waitForStorageMeasurements()
+      expect(events.find((event) => event.path === lane)).toMatchObject({ bytes: null, sizeState: 'unreadable' })
+      expect(events.find((event) => event.path === worktreesDir)).toMatchObject({ bytes: null, sizeState: 'unreadable' })
+    } finally {
+      chmodSync(closed, 0o755)
+    }
+  }, 30000)
+
+  it('does not call a folder measured when it can see names in it but not look at them', async () => {
+    if (process.getuid?.() === 0) return
+    const checkpointsDir = temp('regatta-storage-names-only-')
+    const names = join(checkpointsDir, 'names')
+    mkdirSync(names)
+    fileWithBytes(join(names, 'big.bin'), 5000)
+    chmodSync(names, 0o444)
+    try {
+      const report = await scanStorage(deps({ worktreesDir: temp('regatta-storage-names-only-wt-'), checkpointsDir }))
+      expect(report.items.find((item) => item.id === 'checkpoints')).toMatchObject({ bytes: null, sizeState: 'unreadable' })
+    } finally {
+      chmodSync(names, 0o755)
+    }
+  }, 30000)
+
+  it('does not say 0 bytes for a lane and a worktrees folder that went away after the list', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-away-wt-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'away')
+    const d = deps({ worktreesDir })
+    const events: StorageMeasurement[] = []
+    await scanStorage(d, { background: true, onMeasured: (event) => events.push(event) })
+    renameSync(worktreesDir, `${worktreesDir}-away`)
+    dirs.push(`${worktreesDir}-away`)
+    await waitForStorageMeasurements()
+    for (const path of [lane, worktreesDir]) expect(events.find((event) => event.path === path)).toMatchObject({ bytes: null, sizeState: 'unreadable' })
+    // Videos never existed, so that one is still an empty folder.
+    expect(events.find((event) => event.path === join(d.dataDir, 'videos'))).toMatchObject({ bytes: 0, sizeState: 'measured' })
+  }, 30000)
+
+  it('does not measure for a section that closed, not even when the list or the move ends after that', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-closed-wt-')
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'lane')
+    const d = deps({ worktreesDir })
+    const events: StorageMeasurement[] = []
+    const options = { background: true, onMeasured: (event: StorageMeasurement) => void events.push(event) }
+
+    const listing = scanStorage(d, options)
+    closeStorage()
+    await listing
+    await waitForStorageMeasurements()
+    expect(events).toEqual([])
+
+    const moving = removeWorktrees(d, [lane], options)
+    closeStorage()
+    expect((await moving).moved).toEqual([lane])
+    await waitForStorageMeasurements()
+    expect(events).toEqual([])
+
+    // Opened again, it measures again.
+    await scanStorage(d, options)
+    await waitForStorageMeasurements()
+    expect(events.map((event) => event.path)).toContain(worktreesDir)
+    expect((await emptyListedTrash(d, options)).outcomes).toMatchObject([{ status: 'deleted' }])
+    await waitForStorageMeasurements()
   }, 30000)
 })
 
@@ -509,7 +1149,7 @@ describe('leftovers that are moved to trash vs kept', () => {
     const later = sleeper(join(moved.trash[0]!.trashPath, 'deep'))
     await started(later)
 
-    const whileBusy = await emptyStorageTrash(d)
+    const whileBusy = await emptyListedTrash(d)
     expect(whileBusy.outcomes.filter((o) => o.status === 'deleted')).toHaveLength(0)
     const skipped = whileBusy.outcomes.filter((o) => o.status === 'skipped')
     expect(skipped).toHaveLength(1)
@@ -518,7 +1158,7 @@ describe('leftovers that are moved to trash vs kept', () => {
     expect(whileBusy.report.trash).toHaveLength(1)
 
     await stop(later)
-    const done = await emptyStorageTrash(d)
+    const done = await emptyListedTrash(d)
     expect(done.outcomes.filter((o) => o.status === 'deleted')).toHaveLength(1)
     expect(done.outcomes.filter((o) => o.status !== 'deleted')).toEqual([])
     expect(done.report.trash).toEqual([])
@@ -612,12 +1252,12 @@ describe('leftovers that are moved to trash vs kept', () => {
         expect(entry.inUse.join(' '), JSON.stringify(basename(entry.trashPath))).toContain(String(programs[index]!.pid))
       }
 
-      const whileBusy = await emptyStorageTrash(d)
+      const whileBusy = await emptyListedTrash(d)
       expect(whileBusy.outcomes.filter((o) => o.status === 'deleted')).toHaveLength(0)
       expect(whileBusy.outcomes.filter((o) => o.status === 'skipped')).toHaveLength(odd.length)
       for (const program of programs) await stop(program)
 
-      const emptied = await emptyStorageTrash(d)
+      const emptied = await emptyListedTrash(d)
       expect(emptied.outcomes.filter((o) => o.status === 'deleted')).toHaveLength(odd.length)
       expect(emptied.report.trash).toEqual([])
     })
@@ -689,6 +1329,39 @@ describe('removeWorktrees', () => {
     expect(names(report)).not.toContain('deep')
   }, 60000)
 
+  it('deletes only confirmed entries, even if a program ends or a new entry arrives', async () => {
+    const worktreesDir = temp('regatta-confirmed-')
+    const repo = makeRepo()
+    const d = deps({ worktreesDir })
+    const move = (name: string) => removeWorktrees(d, [addWorktree(repo, worktreesDir, 'proj', name)])
+    const first = (await move('busy')).trash[0]!
+    const program = sleeper(first.trashPath)
+    await started(program)
+    const shown = await move('free')
+    const confirmed = shown.trash.filter((t) => !t.inUse.length)
+    expect(confirmed.map((t) => basename(t.trashPath))).toEqual(['free'])
+    await stop(program)
+    await move('late')
+    const result = await emptyStorageTrash(d, {}, confirmed)
+    expect(result.outcomes.filter((o) => o.status === 'deleted').map((o) => basename(o.trashPath))).toEqual(['free'])
+    expect(result.outcomes.filter((o) => o.status === 'skipped')).toHaveLength(2)
+    expect(result.report.trash.map((t) => basename(t.trashPath)).sort()).toEqual(['busy', 'late'])
+  }, 60000)
+
+  it('keeps the trash without a confirmation or after replacement at the same path', async () => {
+    const worktreesDir = temp('regatta-confirm-id-')
+    const d = deps({ worktreesDir })
+    const lane = addWorktree(makeRepo(), worktreesDir, 'proj', 'same')
+    const { trash } = await removeWorktrees(d, [lane])
+    expect((await emptyStorageTrash(d)).outcomes[0]?.status).toBe('skipped')
+    const folder = trash[0]!.trashPath
+    renameSync(folder, join(worktreesDir, 'saved'))
+    mkdirSync(folder)
+    writeFileSync(join(folder, 'draft'), 'new')
+    expect((await emptyStorageTrash(d, {}, trash)).outcomes[0]?.status).toBe('skipped')
+    expect(readFileSync(join(folder, 'draft'), 'utf8')).toBe('new')
+  }, 30000)
+
   it('refuses a worktree that is in use', async () => {
     const repo = makeRepo()
     const worktreesDir = temp('regatta-storage-rm-used-')
@@ -698,6 +1371,95 @@ describe('removeWorktrees', () => {
     const report = await removeWorktrees(d, [used])
     expect(existsSync(used)).toBe(true)
     expect(names(report)).not.toContain('used')
+  }, 30000)
+
+  it('keeps a different repository at the selected path even with the same work state', async () => {
+    const worktreesDir = temp('regatta-reused-path-')
+    const repo = makeRepo()
+    const d = deps({ worktreesDir })
+    const lane = addWorktree(repo, worktreesDir, 'proj', 'old')
+    writeFileSync(join(lane, 'scratch'), 'old')
+    const shown = rowOf(await scanStorage(d), 'old')
+    sh(['worktree', 'move', lane, join(worktreesDir, 'elsewhere')], repo)
+    addWorktree(makeRepo(), worktreesDir, 'proj', 'old')
+    writeFileSync(join(lane, 'draft'), 'new')
+    const result = await removeWorktrees(d, [lane], {}, { [lane]: shown })
+    expect(result.moved).toEqual([])
+    expect(rowOf(result, 'old').reason).toContain('different worktree')
+    expect(readFileSync(join(lane, 'draft'), 'utf8')).toBe('new')
+  }, 30000)
+
+  it('keeps a lane that got work after it was shown as merged, also when another list came in between', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-rm-relisted-')
+    const d = deps({ worktreesDir })
+    const path = addWorktree(repo, worktreesDir, 'proj', 'relisted')
+    const shown = rowOf(await scanStorage(d), 'relisted')
+    expect(shown.state).toBe('merged')
+    writeFileSync(join(path, 'mine.txt'), 'new work\n')
+    await scanStorage(d)
+
+    const report = await removeWorktrees(d, [path], {}, { [path]: shown })
+    expect(report.moved).toEqual([])
+    expect(rowOf(report, 'relisted').reason).toContain('It holds work the list did not show')
+    // The list shows that work now, so choosing it again moves it.
+    expect((await removeWorktrees(d, [path])).moved).toEqual([path])
+  }, 30000)
+
+  it('keeps what a list said for the whole move, also when a new list comes in the middle', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-rm-middle-')
+    const d = deps({ worktreesDir })
+    const first = addWorktree(repo, worktreesDir, 'proj', 'a')
+    const last = addWorktree(repo, worktreesDir, 'proj', 'b')
+    await scanStorage(d)
+    const moving = removeWorktrees(d, [first, last])
+    writeFileSync(join(last, 'mine.txt'), 'new work\n')
+    await scanStorage(d)
+    expect((await moving).moved).not.toContain(last)
+    expect(existsSync(join(last, 'mine.txt'))).toBe(true)
+  }, 30000)
+
+  it('keeps a lane shown with ignored files only when it got a commit since', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-rm-ignored-')
+    const d = deps({ worktreesDir })
+    const path = addWorktree(repo, worktreesDir, 'proj', 'ignored')
+    writeFileSync(join(path, 'x.log'), 'log\n')
+    expect(rowOf(await scanStorage(d), 'ignored').state).toBe('ignored')
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'new'], path)
+    expect((await removeWorktrees(d, [path])).moved).toEqual([])
+  }, 30000)
+
+  it('keeps a lane with work in it that the window did not say it showed', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-rm-unsaid-')
+    const d = deps({ worktreesDir })
+    const [clean, work] = ['clean', 'work'].map((name) => addWorktree(repo, worktreesDir, 'proj', name)) as [string, string]
+    writeFileSync(join(work, 'mine.txt'), 'work\n')
+    await scanStorage(d)
+    const report = await removeWorktrees(d, [clean, work], {}, {})
+    expect(report.moved).toEqual([])
+    for (const name of ['clean', 'work']) expect(rowOf(report, name).reason).toContain('did not show')
+  }, 30000)
+
+  it('does not call the only branch of a lane merged when it is checked out in other capitals', async () => {
+    const repo = makeRepo()
+    const worktreesDir = temp('regatta-storage-capitals-')
+    const path = addWorktree(repo, worktreesDir, 'proj', 'capitals')
+    if (!existsSync(join(repo, '.GIT'))) return
+    sh(['checkout', 'regatta/CAPITALS'], path)
+    sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'only here'], path)
+    expect(rowOf(await scanStorage(deps({ worktreesDir })), 'capitals').state).toBe('unpublished')
+  }, 30000)
+
+  it('does not call a node_modules folder that is a repository itself a derived copy', async () => {
+    const repo = makeRepo('node_modules/\n')
+    const worktreesDir = temp('regatta-storage-modules-repo-')
+    const path = addWorktree(repo, worktreesDir, 'proj', 'own')
+    mkdirSync(join(path, 'node_modules'))
+    sh(['init', '-b', 'main'], join(path, 'node_modules'))
+    expect(rowOf(await scanStorage(deps({ worktreesDir })), 'own').state).toBe('ignored')
   }, 30000)
 
   it('looks at what is in use again right before it removes, not only at the start', async () => {
@@ -739,7 +1501,7 @@ describe('removeWorktrees', () => {
     sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'days of work'], lane)
     await removeWorktrees(d, [lane])
 
-    const { outcomes } = await emptyStorageTrash(d)
+    const { outcomes } = await emptyListedTrash(d)
     expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: false }])
     expect(branchExists(repo, 'regatta/pane')).toBe(true)
   }, 30000)
@@ -754,7 +1516,7 @@ describe('removeWorktrees', () => {
     sh(['reset', '--hard', 'HEAD~2'], repo)
     await removeWorktrees(d, [lane])
 
-    const { outcomes } = await emptyStorageTrash(d)
+    const { outcomes } = await emptyListedTrash(d)
     expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: false }])
     expect(sh(['rev-parse', 'refs/heads/regatta/mine'], repo).trim()).toBe(mine)
   }, 30000)
@@ -769,7 +1531,7 @@ describe('removeWorktrees', () => {
     sh(['merge', '--ff-only', 'regatta/merged'], repo)
     sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'later'], repo)
 
-    const { outcomes } = await emptyStorageTrash(d)
+    const { outcomes } = await emptyListedTrash(d)
     expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: true }])
     expect(branchExists(repo, 'regatta/merged')).toBe(false)
   }, 30000)
@@ -784,7 +1546,7 @@ describe('removeWorktrees', () => {
     sh(['reset', '--hard', 'HEAD~'], repo)
     await removeWorktrees(d, lanes)
 
-    const { outcomes } = await emptyStorageTrash(d)
+    const { outcomes } = await emptyListedTrash(d)
     expect(outcomes.map((o) => o.branchDeleted)).toEqual([true, false])
     expect(sh(['branch', '--list', 'regatta/*', '--format=%(objectname)'], repo).trim()).toBe(shared)
   }, 30000)
@@ -798,7 +1560,7 @@ describe('removeWorktrees', () => {
     if (advanced) sh([...IDENTITY, 'commit', '--allow-empty', '-m', 'mine'], lane)
     await removeWorktrees(d, [lane])
 
-    const { outcomes } = await emptyStorageTrash(d)
+    const { outcomes } = await emptyListedTrash(d)
     expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: !advanced }])
     expect(branchExists(repo, 'regatta/no-log')).toBe(advanced)
   }, 30000)
@@ -812,7 +1574,7 @@ describe('removeWorktrees', () => {
     const tip = sh(['rev-parse', 'HEAD'], lane).trim()
     sh(['update-ref', ref, tip], repo)
     await removeWorktrees(d, [lane])
-    const { outcomes } = await emptyStorageTrash(d)
+    const { outcomes } = await emptyListedTrash(d)
     expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: true }])
     expect(sh(['rev-parse', ref], repo).trim()).toBe(tip)
   }, 30000)
@@ -841,7 +1603,7 @@ describe('removeWorktrees', () => {
         exit 0 ;;
     esac`)
     try {
-      const { outcomes } = await emptyStorageTrash(d)
+      const { outcomes } = await emptyListedTrash(d)
       expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: false }])
       expect(sh(['rev-parse', 'refs/heads/regatta/unverified'], repo).trim()).toBe(tip)
       if (problem === 'vanished tag') expect(sh(['tag', '--list', 'saved'], repo).trim()).toBe('')
@@ -867,7 +1629,7 @@ describe('removeWorktrees', () => {
     if (when === 'in the trash') commit(trashed)
     const tip = sh(['rev-parse', 'HEAD'], trashed).trim()
 
-    const { outcomes } = await emptyStorageTrash(d)
+    const { outcomes } = await emptyListedTrash(d)
     expect(outcomes).toMatchObject([{ status: 'deleted', branchDeleted: false }])
     expect(sh(['rev-parse', 'refs/heads/regatta/mine'], repo).trim()).toBe(tip)
     expect(sh(['rev-list', outcomes[0]!.keepRef!], repo)).toContain(tip)
@@ -886,7 +1648,7 @@ describe('removeWorktrees', () => {
     expect(names(report)).not.toContain('clean')
     expect(names(report)).toContain('dirt')
 
-    const emptied = await emptyStorageTrash(d)
+    const emptied = await emptyListedTrash(d)
     expect(emptied.outcomes.filter((o) => o.status === 'deleted')).toHaveLength(1)
     expect(emptied.report.trash).toEqual([])
     expect(branchExists(repo, 'regatta/clean')).toBe(false)
@@ -913,7 +1675,7 @@ describe('removeWorktrees', () => {
     expect(readFileSync(join(report.trash[0]!.trashPath, 'MINE.txt'), 'utf8')).toBe('mine\n')
     expect(branchExists(repo, 'regatta/one')).toBe(true)
 
-    const emptied = await emptyStorageTrash(d)
+    const emptied = await emptyListedTrash(d)
     expect(emptied.outcomes.filter((o) => o.status === 'deleted')).toHaveLength(1)
     expect(emptied.report.trash).toEqual([])
     expect(readFileSync(join(repo, 'node_modules', 'pkg', 'index.js'), 'utf8')).toBe('module.exports = 1\n')
@@ -941,11 +1703,18 @@ describe('removeWorktrees', () => {
     }
   }, 60000)
 
-  it('preserves a file that appeared between the scan and the removal inside the trashed worktree', async () => {
+  it('keeps a lane listed as merged when new work appeared after the scan, and moves it whole once the list says so', async () => {
     const { deps: d, clean } = setup()
-    expect(rowOf(await scanStorage(d), 'clean').removable).toBe(true)
+    expect(rowOf(await scanStorage(d), 'clean')).toMatchObject({ state: 'merged', removable: true })
     writeFileSync(join(clean, 'late.txt'), 'made after the scan\n')
 
+    const first = await removeWorktrees(d, [clean])
+    expect(readFileSync(join(clean, 'late.txt'), 'utf8')).toBe('made after the scan\n')
+    expect(first.moved).toEqual([])
+    expect(first.trash).toHaveLength(0)
+    expect(rowOf(first, 'clean')).toMatchObject({ state: 'unsaved', removable: false, reason: 'It holds work the list did not show when it was chosen, so it was kept.' })
+
+    expect(rowOf(await scanStorage(d), 'clean')).toMatchObject({ state: 'unsaved', removable: true })
     const report = await removeWorktrees(d, [clean])
     expect(existsSync(clean)).toBe(false)
     expect(report.trash).toHaveLength(1)
@@ -986,12 +1755,12 @@ describe('removeWorktrees', () => {
     sh(['add', '.'], work)
     sh([...IDENTITY, 'commit', '-m', 'first commit'], work)
     const fromSeparate = addWorktree(work, worktreesDir, 'proj', 'from-separate')
+    writeFileSync(join(fromSeparate, 'notes.txt'), 'mine\n')
     const d = deps({ worktreesDir })
 
     const scanned = await scanStorage(d)
     expect(rowOf(scanned, 'from-bare')).toMatchObject({ repo: realpathSync(bare), removable: true, reason: null })
     expect(rowOf(scanned, 'from-separate')).toMatchObject({ repo: realpathSync(separate), removable: true, reason: null })
-    writeFileSync(join(fromSeparate, 'notes.txt'), 'mine\n')
 
     const report = await removeWorktrees(d, [fromBare, fromSeparate])
     expect(existsSync(fromBare)).toBe(false)
@@ -1020,7 +1789,7 @@ describe('removeWorktrees', () => {
     expect(names(report)).toEqual([])
     expect(report.trash).toHaveLength(1)
     expect(branchExists(repo, 'regatta/one')).toBe(true)
-    await emptyStorageTrash(d)
+    await emptyListedTrash(d)
     expect(readFileSync(join(modules, 'pkg.js'), 'utf8')).toBe('module.exports = 1\n')
     expect(branchExists(repo, 'regatta/one')).toBe(false)
   }, 60000)
@@ -1210,7 +1979,7 @@ describe('removal with git routing variables in the app environment, and per-wor
 
     await removeWorktrees(d, [path])
     expect(existsSync(path)).toBe(false)
-    await emptyStorageTrash(d)
+    await emptyListedTrash(d)
     sh(['reflog', 'expire', '--expire=now', '--all'], repo)
     sh(['gc', '--prune=now', '-q'], repo)
     const keeps = sh(['for-each-ref', '--format=%(refname)', 'refs/regatta/discarded/'], repo).trim().split('\n').filter(Boolean)
@@ -1342,7 +2111,7 @@ describe('Storage never runs user hooks or filters during scanStorage, removeWor
           expect(existsSync(path), scope).toBe(false)
           expect(after.trash, scope).toHaveLength(1)
 
-          const emptied = await emptyStorageTrash(d)
+          const emptied = await emptyListedTrash(d)
           expect(emptied.outcomes.filter((o) => o.status === 'deleted'), scope).toHaveLength(1)
           expect(emptied.report.trash, scope).toEqual([])
 
@@ -1424,7 +2193,7 @@ describe('Storage never runs user hooks or filters during scanStorage, removeWor
           expect(after.trash, kind).toHaveLength(1)
           expect(existsSync(path), kind).toBe(false)
 
-          const emptied = await emptyStorageTrash(d)
+          const emptied = await emptyListedTrash(d)
           expect(emptied.outcomes.filter((o) => o.status === 'deleted'), kind).toHaveLength(1)
 
           expect(existsSync(marker), kind).toBe(false)

@@ -238,8 +238,15 @@ export function headlessArgs(agent: AgentKind, prompt: string, cwd: string, allo
       return ['-p', promptArg(prompt), '--output-format', 'stream-json', '--verbose', '--permission-mode', permMode]
     }
     case 'codex': {
-      const args = ['exec', '--json', '-s', 'workspace-write']
-      if (allowCommands) args.push('--approve-for-me')
+      const args = ['exec', '--json']
+      if (!allowCommands) args.push('-s', 'workspace-write')
+      else {
+        args.push(
+          '-c', 'approvals_reviewer="auto_review"',
+          '-c', 'approval_policy="on-request"',
+          '-c', 'sandbox_mode="workspace-write"'
+        )
+      }
       args.push(promptArg(prompt))
       return args
     }
@@ -250,7 +257,7 @@ export function headlessArgs(agent: AgentKind, prompt: string, cwd: string, allo
       return args
     }
     case 'opencode': {
-      const args = ['run', '--dir', cwd]
+      const args = ['run']
       if (allowCommands) args.push('--auto')
       args.push(promptArg(prompt))
       return args
