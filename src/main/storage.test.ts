@@ -1228,7 +1228,7 @@ describe('scanStorage worktree state', () => {
     expect(rowOf(report, 'linked').state).toBe('merged')
   }, 30000)
 
-  it('treats a link loop in node_modules as no checkout', async () => {
+  it('keeps a lane with a link loop in node_modules unknown', async () => {
     const repo = makeRepo('node_modules/\n')
     const worktreesDir = temp('regatta-storage-state-link-loop-')
     const modules = join(addWorktree(repo, worktreesDir, 'proj', 'link-loop'), 'node_modules')
@@ -1236,7 +1236,7 @@ describe('scanStorage worktree state', () => {
     symlinkSync('loop', join(modules, 'loop'), 'dir')
 
     const row = rowOf(await scanStorage(deps({ worktreesDir })), 'link-loop')
-    expect(row).toMatchObject({ state: 'merged', removable: true })
+    expect(row).toMatchObject({ state: 'unknown', removable: false })
   }, 30000)
 
   it('names node_modules when a package directly in it is a clone, also through a link, and not for ordinary installs', async () => {

@@ -759,7 +759,7 @@ async function hasClonedPackage(modules: string, deadline: number): Promise<bool
         return true
       } catch (err) {
         const code = (err as NodeJS.ErrnoException).code
-        if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP') return false
+        if (code === 'ENOENT' || code === 'ENOTDIR') return false
         throw err
       }
     }
