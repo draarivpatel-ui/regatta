@@ -1319,6 +1319,8 @@ interface Registration extends OpenStep {
   apart?: Map<string, { id: string | null; keys?: Set<string> }>
   /** Steps on the other side of such a border that began when this turn was over, while its last snapshot was still to come. */
   followed?: Set<Registration>
+  /** Steps whose last snapshot listed this one in `followed`. */
+  followedBy?: Set<Registration>
 }
 
 /** A line in op.applied: a rollback is about to write this path or, with `refused`, did not write it after all. */
@@ -2982,8 +2984,10 @@ export class Checkpoints {
       for (const other of this.regs) {
         if (other.sessionId === sessionId || !related(other.root, reg.root)) continue
         // Its agent is done, and only its last snapshot is still to come.
-        if (other.over && !other.maybe && separateRepositories(other.root, reg.root)) (other.followed ??= new Set()).add(reg)
-        else this.overlap(other, reg)
+        if (other.over && !other.maybe && separateRepositories(other.root, reg.root)) {
+          ;(other.followed ??= new Set()).add(reg)
+          ;(reg.followedBy ??= new Set()).add(other)
+        } else this.overlap(other, reg)
       }
       this.regs.add(reg)
       return reg
@@ -3078,6 +3082,20 @@ export class Checkpoints {
     else delete entry.keys
   }
 
+  /** Takes back the part of an inner-work notice one unanswered key caused, including in a step already saved. */
+  private clearApartKey(other: Registration, id: string): void {
+    let removed = false
+    for (const entry of other.apart?.values() ?? []) removed = entry.keys?.delete(id) === true || removed
+    if (!removed) return
+    const step = this.allSteps.get(other.id)
+    if (!step) return
+    const names = this.apartFolderNames(other)
+    if (names.length > 0) step.innerRepositories = names
+    else delete step.innerRepositories
+    if (!this.saveSteps(step.shadowDir)) this.unsaved.add(step.id)
+    this.deps.emitChanged(step.sessionId)
+  }
+
   /** Whether a repository another agent worked in was moved or taken apart meanwhile. Its files can be anywhere in the folder now. */
   private lostApart(reg: Registration): boolean {
     return [...(reg.apart ?? [])].some(([root, { id }]) => id === null || repositoryAt(root) !== id)
@@ -3092,6 +3110,13 @@ export class Checkpoints {
   private settle(reg: Registration, answered: boolean): void {
     if (!reg.maybe) return
     reg.maybe = false
+    if (!answered && reg.unanswered) {
+      for (const other of reg.followedBy ?? []) {
+        other.followed?.delete(reg)
+        this.clearApartKey(other, reg.id)
+      }
+      reg.followedBy?.clear()
+    }
     const met = [...reg.met]
     reg.met.clear()
     for (const other of met) {
@@ -3099,8 +3124,12 @@ export class Checkpoints {
       const step = this.allSteps.get(other.id)
       if (!answered && reg.unanswered) {
         // Remove only the notice. The original repository identity still guards the rollback.
-        for (const entry of other.apart?.values() ?? []) entry.keys?.delete(reg.id)
-        if (step?.unsettled) step.innerRepositories = this.apartFolderNames(other)
+        this.clearApartKey(other, reg.id)
+        if (step?.unsettled) {
+          const names = this.apartFolderNames(other)
+          if (names.length > 0) step.innerRepositories = names
+          else delete step.innerRepositories
+        }
       }
       if (answered) this.overlap(reg, other)
       else if (step?.unsettled && other.met.size === 0) {
@@ -4114,9 +4143,10 @@ export class Checkpoints {
     const withSlash = shown.map((name) => (name.endsWith('/') || name.endsWith(' more') ? name : `${name}/`))
     const last = withSlash.pop()!
     const all = withSlash.length === 0 ? last : `${withSlash.join(', ')} and ${last}`
+    const plural = names.length > 1
     return preview
-      ? `Another agent worked in ${all} at the same time. Some files below may be its work, such as build output. Check the file list before you roll back.`
-      : `Some of these files may have been the work of the agent in ${all}, and Redo brings them back.`
+      ? `${plural ? 'Other agents' : 'Another agent'} worked in ${all} at the same time. Some files below may be ${plural ? 'their' : 'its'} work, such as build output. Check the file list before you roll back.`
+      : `Some of these files may have been the work of the ${plural ? 'agents' : 'agent'} in ${all}, and Redo brings them back.`
   }
 
   /** One sentence about later turns that nobody can compare with, since what they changed was not recorded. */

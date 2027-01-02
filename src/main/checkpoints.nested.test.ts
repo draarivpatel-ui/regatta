@@ -1,6 +1,7 @@
 // A git repository inside the folder of an agent. Checkpoints never record its files, so a step that changed them says so.
 
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -249,6 +250,28 @@ describe('a git repository in the folder', () => {
     expect(preview.innerWork).toBeUndefined()
   })
 
+  it('does not count an unanswered key that arrived while the outer end snapshot was pending', async () => {
+    const { cwd, inner } = project()
+    const base = temp()
+    const c = make(base)
+    await c.stepStart('outer', 'fake', cwd, 'outer work')
+    writeFileSync(join(cwd, 'page.txt'), 'outer agent\n')
+    const key = (path: string): string => createHash('sha1').update(path).digest('hex').slice(0, 12)
+    const queues = c as unknown as { queueFor(store: string): { enqueue(task: () => Promise<void>): Promise<void> } }
+    let go = (): void => undefined
+    const blocker = queues.queueFor(join(realpathSync(base), key(cwd))).enqueue(() => new Promise<void>((done) => (go = done)))
+    const ending = c.stepEnd('outer')
+    await c.stepStart('inner', 'fake', inner, 'key', true)
+    go()
+    await blocker
+    await ending
+    await c.stepEnd('inner', true)
+
+    const preview = await make(base).preview(c.list('outer')[0]!.id)
+    expect(preview.refused).toBeUndefined()
+    expect(preview.innerWork).toBeUndefined()
+  })
+
   it('keeps a confirmed inner warning when a later key in the same repository is no answer', async () => {
     const { cwd, inner } = project()
     const c = make()
@@ -262,6 +285,25 @@ describe('a git repository in the folder', () => {
     writeFileSync(join(cwd, 'page.txt'), 'outer agent\n')
     await c.stepEnd('outer')
     expect((await c.preview(c.list('outer')[0]!.id)).innerWork).toContain('inner/')
+  })
+
+  it('uses the plural when agents in several inner repositories overlapped', async () => {
+    const { cwd, inner } = project()
+    const other = repository(join(cwd, 'other'))
+    const c = make()
+    await c.stepStart('outer', 'fake', cwd, 'outer work')
+    await c.stepStart('inner', 'fake', inner, 'inner work')
+    await c.stepStart('other', 'fake', other, 'other work')
+    writeFileSync(join(cwd, 'page.txt'), 'outer agent\n')
+    writeFileSync(join(inner, 'draft.txt'), 'inner agent\n')
+    writeFileSync(join(other, 'draft.txt'), 'other agent\n')
+    await c.stepEnd('inner')
+    await c.stepEnd('other')
+    await c.stepEnd('outer')
+
+    const step = c.list('outer')[0]!
+    expect((await c.preview(step.id)).innerWork).toBe('Other agents worked in inner/ and other/ at the same time. Some files below may be their work, such as build output. Check the file list before you roll back.')
+    expect((await c.rollback(step.id)).innerWork).toBe('Some of these files may have been the work of the agents in inner/ and other/, and Redo brings them back.')
   })
 
   it('rolls the repository back while the agent of the folder works on something new', async () => {
