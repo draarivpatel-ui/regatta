@@ -40,6 +40,10 @@ export default async function popoverFocus() {
   const t = await launch('popover-focus', { cwd: project, profile })
   const { win } = t
   let results = []
+  await t.app.evaluate(({ BrowserWindow }, pageUrl) => {
+    const target = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === pageUrl)
+    target?.setMinimumSize(180, 500)
+  }, win.url())
 
   const escapeReturnsFocus = async (openSelector, menuSelector, expected, label) => {
     await win.locator(openSelector).first().click()
