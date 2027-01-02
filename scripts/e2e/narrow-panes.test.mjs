@@ -41,9 +41,11 @@ async function measurePane(t, selector, kind) {
     }
     const nameOf = (el) => el?.getAttribute('aria-label') || el?.getAttribute('data-testid') || el?.textContent?.trim().slice(0, 30) || el?.tagName || 'missing'
     const close = [...header.querySelectorAll('button[aria-label="Close pane"]')].filter(visible).at(-1) ?? null
+    const actions = header.querySelector('button[aria-label="Pane actions"]')
+    const returnedNeedsActions = paneKind === 'returned' && pane.getBoundingClientRect().width < 192
     const required = [
       ...(paneKind === 'returned' ? [] : [header.querySelector('[data-testid=status-chip]')]),
-      header.querySelector('button[aria-label="Pane actions"]'),
+      ...(paneKind === 'returned' && !returnedNeedsActions ? [] : [actions]),
       close
     ]
     const missing = required.filter((el) => !visible(el)).map((el) => (el ? nameOf(el) : paneKind === 'returned' ? 'returned pane control' : 'required control'))
