@@ -144,6 +144,34 @@ const OPENCODE_HOME = `                               █▀▀█ █▀▀█ 
              ╹${'▀'.repeat(76)}
              /tmp/opencode/packages/tui:main           shift+tab agents  ctrl+p commands`
 
+describe('Ctrl+C in an answer is not a working indicator', () => {
+  const answer = 'Press Ctrl+C to interrupt it when you are done'
+  it.each([
+    ['claude', CLAUDE_HINT, 'idle'],
+    ['codex', CODEX_READY, 'idle'],
+    ['gemini', GEMINI_READY, 'idle'],
+    ['qwen', QWEN_READY, 'idle'],
+    ['aider', `${'─'.repeat(80)}\n> `, 'idle'],
+    ['cursor', '❯', 'idle'],
+    ['shell', 'project $ ', 'idle'],
+    ['opencode', OPENCODE_HOME, 'quiet'],
+    ['grok', '╭──────────────╮\n│ ❯            │\n╰────── Test ──╯\nShift+Tab:mode  │  Ctrl+x:shortcuts', 'quiet']
+  ] as Array<[AgentKind, string, string]>)('%s keeps its normal prompt state', (agent, prompt, expected) => {
+    const screen = `${answer}\n${prompt}`
+    expect(start(agent, screen)).not.toBe('working')
+    expect(rest(agent, screen)).toBe(expected)
+  })
+
+  it('does not reopen a completed Codex turn', () => {
+    let at = 1000
+    const s = tracker('codex', () => at)
+    s.onHook('notify', { type: 'agent-turn-complete' })
+    at += 6000
+    s.onScreen(`${answer}\n${CODEX_READY}`)
+    expect(s.get()).toMatchObject({ state: 'idle', reason: 'turn finished' })
+  })
+})
+
 describe('ready panes of agents with a rich input box', () => {
   it.each([
     ['codex', CODEX_READY],

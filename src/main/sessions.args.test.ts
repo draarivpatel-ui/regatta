@@ -103,7 +103,7 @@ describe('extra arguments for a pane', () => {
   })
 
   it.each([
-    [null, 'not GitHub Copilot CLI'],
+    [null, 'did not answer'],
     ['copilot version: v1.34.0', 'not GitHub Copilot CLI'],
     ['GitHub Copilot CLI 0.0.420', 'too old']
   ])('says in the pane when copilot cannot be used (%s)', async (version, problem) => {

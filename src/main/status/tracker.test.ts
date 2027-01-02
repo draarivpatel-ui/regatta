@@ -201,15 +201,46 @@ describe('StatusTracker: GitHub Copilot with hooks', () => {
     c.advance(1000)
     s.onOutput('background answer\r\n')
     expect(s.get().state).toBe('idle')
-    s.onScreen(`background answer\nesc to cancel\n${input}`)
-    expect(s.get()).toMatchObject({ state: 'working', reason: 'busy (shows esc to interrupt)' })
+    s.onScreen(`background answer\n${input.replace(/←.*/, '◉ Working ctrl+c interrupt')}`)
+    expect(s.get()).toMatchObject({ state: 'working', reason: 'busy (shows ctrl+c interrupt)' })
     c.advance(7000)
     s.onOutput('still going\r\n')
-    s.onScreen(`background answer\nstill going\n◎ Working ctrl+c interrupt\n${input}`)
+    s.onScreen(`background answer\nstill going\n${wideInput.replace(/←.*/, '◎ Working ctrl+c interrupt')}`)
     expect(s.get()).toMatchObject({ state: 'working', reason: 'busy (shows ctrl+c interrupt)' })
     c.advance(7000)
     expect(s.tick()).toBeNull()
     expect(s.get().state).toBe('working')
+  })
+
+  it.each([
+    'I was thinking about the parser',
+    'The reasoning is in docs/notes.md',
+    'The screen reads: esc to cancel',
+    'Press Ctrl+C to interrupt it when you are done',
+    '◉ Working ctrl+c interrupt'
+  ])('rests after an answer even as the welcome picture moves: %s', (answer) => {
+    const c = clock()
+    const s = new StatusTracker('copilot', 'hooks', { now: c.now })
+    s.onInput('hello\r')
+    for (let i = 0; i < 12; i++) {
+      c.advance(1000)
+      const frame = i % 2 ? '█ ▘▝ ▐' : ' ▘▝ █'
+      s.onOutput(`\x1b[5;6H${frame}`)
+      s.onScreen(`${frame}\n${answer}\n/tmp/project\n${wideInput}`)
+      s.tick()
+    }
+    expect(s.get().state).toBe('idle')
+  })
+
+  it('waits at the unsigned account picker, not at an answer quoting it', () => {
+    const s = new StatusTracker('copilot', 'hooks')
+    const login = 'What account do you want to log into?\n❯ 1. GitHub.com\n  2. GitHub Enterprise Cloud with data residency (*.ghe.com)\n↑/↓ to navigate · enter to select'
+    s.onInput('/login\r')
+    s.onScreen(login)
+    expect(s.get().state).toBe('waiting')
+    s.onInput('\x1b')
+    s.onScreen(`${login}\n${input}`)
+    expect(s.get().state).not.toBe('waiting')
   })
 
   it('does not take the copilot welcome picture that never stops moving for work', () => {

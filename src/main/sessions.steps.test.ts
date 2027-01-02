@@ -1626,6 +1626,25 @@ describe('the end of a turn of Codex (as 0.180.0 reports and paints it)', () => 
   })
 })
 
+it('gives the next Copilot prompt its own step after an answer describing the interrupt key', async () => {
+  vi.useFakeTimers()
+  try {
+    const { manager, calls } = setup(agent('copilot', 'hooks'), () => {}, undefined, 8)
+    const info = await manager.create({ agent: 'copilot', cols: 80, rows: 24 })
+    manager.write(info.id, 'explain the shortcut\r')
+    await vi.advanceTimersByTimeAsync(200)
+    const box = `╻${'▄'.repeat(79)}\r\n┃\r\n╹${'▀'.repeat(79)}\r\n Interactive · Manual Approval`
+    ptys[0]!.data(`Press Ctrl+C to interrupt it when you are done\r\n${box}`)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(manager.get(info.id)?.status.state).toBe('idle')
+    manager.write(info.id, 'change a file\r')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(calls).toEqual(['start', 'end', 'start'])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('the first Copilot prompt makes one undo step that holds every edit', async () => {
   const project = mkdtempSync(join(tmpdir(), 'regatta-copilot-step-'))
   const base = mkdtempSync(join(tmpdir(), 'regatta-copilot-step-store-'))
