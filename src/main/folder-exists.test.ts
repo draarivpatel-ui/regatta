@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { createFolderExistsChecker, folderAnswer, type FolderStat } from './folder-exists'
 
 const statLike = (isDirectory: boolean) => ({ isDirectory: () => isDirectory })
@@ -40,4 +40,36 @@ it('shares a waiting path and starts at most two checks', async () => {
   gates.get('/three')!({ isDirectory: () => false })
   await expect(two).resolves.toBe(true)
   await expect(three).resolves.toBe(false)
+})
+
+it('counts a check over 3 seconds as unknown for that caller without freeing its running place', async () => {
+  vi.useFakeTimers()
+  try {
+    const started: string[] = []
+    const stat: FolderStat = (path) => {
+      started.push(path)
+      return new Promise(() => {})
+    }
+    const checker = createFolderExistsChecker(stat, 2)
+    let first: boolean | undefined
+    let second: boolean | undefined
+    void checker.check('/one').then((answer) => {
+      first = answer
+    })
+    void checker.check('/two').then((answer) => {
+      second = answer
+    })
+    await vi.advanceTimersByTimeAsync(2999)
+    expect(first).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(first).toBe(true)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(second).toBe(true)
+
+    void checker.check('/three')
+    await vi.advanceTimersByTimeAsync(6100)
+    expect(started).toEqual(['/one', '/two'])
+  } finally {
+    vi.useRealTimers()
+  }
 })

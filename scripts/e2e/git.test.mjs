@@ -271,6 +271,37 @@ export default async function git() {
     await win.waitForSelector('text=No changes.', { timeout: 10000 })
   })
 
+  await t.step('a folder check that never answers keeps the last status and the window quick', async () => {
+    const magic = makeRepo('regatta-stat-never-answers-git-')
+    writeFileSync(join(magic, 'magic-file.txt'), 'magic\n')
+    try {
+      await win.evaluate((cwd) => window.regatta.invoke('session:create', { agent: 'shell', cols: 80, rows: 24, cwd }), magic)
+      await win.waitForSelector('[data-testid=git-view-pane]', { timeout: 10000 })
+      await win.click('[data-testid=git-view-pane]')
+      await win.waitForSelector('[data-testid="git-file-magic-file.txt"]', { timeout: 10000 })
+      const away = `${magic}-away`
+      renameSync(magic, away)
+      try {
+        await win.click('[data-testid=git-refresh]')
+        await win.waitForTimeout(700)
+        t.check(
+          'the unanswered folder check does not replace the last status with an error',
+          (await win.locator('[data-testid=git-refresh-error]').count()) === 0,
+          await win.locator('[data-testid=git-refresh-error]').innerText().catch(() => '')
+        )
+        t.check('the last good status stays on screen', (await win.locator('[data-testid="git-file-magic-file.txt"]').count()) === 1)
+        const started = Date.now()
+        await invoke(win, 'files:list', '.')
+        const elapsed = Date.now() - started
+        t.check('a file operation answers while the folder check never does', elapsed < 2000, `${elapsed} ms`)
+      } finally {
+        renameSync(away, magic)
+      }
+    } finally {
+      rmSync(magic, { recursive: true, force: true })
+    }
+  })
+
   const results = await t.close()
   rmSync(project, { recursive: true, force: true })
   rmSync(other, { recursive: true, force: true })

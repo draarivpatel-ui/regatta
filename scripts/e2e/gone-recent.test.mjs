@@ -56,10 +56,25 @@ export default async function goneRecent() {
       const terminal = win.locator('[data-testid=new-pane-menu] button', { hasText: 'Terminal' }).first()
       const terminalDisabled = await terminal.evaluate((button) => button instanceof HTMLButtonElement && button.disabled)
       t.check('agent rows cannot start in a chosen folder that is known to be gone', terminalDisabled, `Terminal disabled: ${terminalDisabled}`)
+      const reason = await win.locator('[data-testid=agent-folder-reason]').innerText().catch(() => '')
+      t.check('the disabled agent rows say why in one short word', reason === 'missing', reason || 'no reason shown')
       const started = Date.now()
       await invoke(win, 'files:list', '.')
       const elapsed = Date.now() - started
       t.check('a file operation answers while four folder checks never do', elapsed < 2000, `${elapsed} ms`)
+
+      mkdirSync(gone, { recursive: true })
+      await win
+        .waitForFunction(
+          () => [...document.querySelectorAll('[data-testid=new-pane-menu] button')].some((row) => row.textContent?.includes('Terminal') && row instanceof HTMLButtonElement && !row.disabled),
+          undefined,
+          { timeout: 6000 }
+        )
+        .catch(() => undefined)
+      const terminalEnabledAgain = await terminal.evaluate((button) => button instanceof HTMLButtonElement && !button.disabled)
+      t.check('agent rows come back by themselves when the chosen folder returns', terminalEnabledAgain, `Terminal enabled: ${terminalEnabledAgain}`)
+      const reasonAfter = await win.locator('[data-testid=agent-folder-reason]').count()
+      t.check('the reason leaves when the folder answer is good again', reasonAfter === 0, `reason rows: ${reasonAfter}`)
     })
   } finally {
     results = await t.close()

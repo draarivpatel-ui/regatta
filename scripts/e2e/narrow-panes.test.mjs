@@ -1,4 +1,4 @@
-// Pane headers from 180 to 420 px: state, actions and close stay inside and clear of each other.
+// Pane headers: state, actions and close stay inside and clear of each other. Long sign-in names are measured every 2 px.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -6,6 +6,17 @@ import { join } from 'node:path'
 import { launch } from './lib.mjs'
 
 const WIDTHS = Array.from({ length: 18 }, (_, i) => 180 + i * 20)
+
+
+function fineWidths() {
+  return Array.from({ length: 111 }, (_, i) => 340 + i * 2)
+}
+
+function transitionSummary(readings) {
+  const first = (control) => readings.find((reading) => reading.controls[control])?.wanted ?? 'never'
+  const badWidths = readings.filter((reading) => reading.missing.length > 0 || reading.outside.length > 0 || reading.overlaps.length > 0).map((reading) => reading.wanted)
+  return `sign-in ${first('signin')}, budget ${first('budget')}, maximize ${first('maximize')}, plus ${first('plus')}, bad widths ${badWidths.length === 0 ? 'none' : badWidths.join(',')}`
+}
 
 function invoke(win, channel, ...args) {
   return win.evaluate(([c, a]) => window.regatta.invoke(c, ...a), [channel, args])
@@ -217,6 +228,48 @@ export default async function narrowPanes() {
       await t.shot('05-waiting-light-180')
       const bg = await win.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--color-bg').trim())
       t.check('the light picture really uses the light theme', bg.toLowerCase() !== '#0b0e13', bg)
+    })
+
+    await t.step('long unbroken sign-in names in one project keep close inside every 2 px', async () => {
+      for (const session of await invoke(win, 'session:list')) await invoke(win, 'session:remove', session.id)
+      await win.waitForFunction(() => document.querySelectorAll('[data-testid=pane]').length === 0, undefined, { timeout: 10000 })
+      const longName = 'signinname-without-any-breaks-and-long-enough-to-fill-the-header'
+      const account = await invoke(win, 'accounts:add', 'claude', longName)
+      await invoke(win, 'accounts:setDefault', 'claude', account.id)
+      await invoke(win, 'budgets:set', 'claude', null)
+      const working = await invoke(win, 'session:create', { agent: 'claude', cols: 80, rows: 24, cwd: project })
+      await invoke(win, 'test:hook', working.id, 'PreToolUse', {})
+      await t.waitForState(0, 'working', 10000)
+      await win.waitForSelector('[data-testid^="pane-budget-"]', { state: 'detached', timeout: 8000 }).catch(() => undefined)
+
+      const measureFine = async (label) => {
+        const readings = []
+        for (const width of fineWidths()) {
+          await resizeToPaneWidth(t, '[data-testid=pane]', width)
+          const reading = await measurePane(t, '[data-testid=pane]', 'live')
+          reading.wanted = width
+          readings.push(reading)
+        }
+        const bad = readings.filter((reading) => Math.abs(reading.width - reading.wanted) > 2 || reading.missing.length > 0 || reading.outside.length > 0 || reading.overlaps.length > 0)
+        console.log(`  measured ${label}: ${transitionSummary(readings)}`)
+        t.check(label, bad.length === 0, JSON.stringify(bad.slice(0, 4)))
+        return readings
+      }
+
+      const plain = await measureFine('a working long-sign-in pane without a budget warning keeps state, actions and close inside from 340 to 560 px every 2 px')
+      t.check(
+        'the long-sign-in pane without a budget warning was measured at every 2 px',
+        plain.length === 111 && plain[0].wanted === 340 && plain.at(-1).wanted === 560,
+        `${plain.length} readings`
+      )
+      await invoke(win, 'budgets:set', 'claude', 1)
+      await win.waitForSelector('[data-testid^="pane-budget-"]', { timeout: 8000 })
+      const crowded = await measureFine('a working long-sign-in pane with a budget warning keeps state, actions and close inside from 340 to 560 px every 2 px')
+      t.check(
+        'the long-sign-in budget pane was measured at every 2 px',
+        crowded.length === 111 && crowded[0].wanted === 340 && crowded.at(-1).wanted === 560,
+        `${crowded.length} readings`
+      )
     })
   } finally {
     results = await t.close()
