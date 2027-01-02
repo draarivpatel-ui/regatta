@@ -376,6 +376,48 @@ const COPILOT_WIDE_CHROME = `Please use /login to sign in to use Copilot
 ╹${'▀'.repeat(99)}
 ← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab`
 
+// Copilot 1.0.129's trust question in shorter panes: scrolling is in the keys, and only the first choice may fit.
+const COPILOT_TRUST_SCROLL_WIDE = `[Current] Sessions Issues Pull requests Gists
+ ┃
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ Confirm folder trust                                                         │
+│ ──────────────────────────────────────────────────────────────────────────── │
+│ or run code and shell commands. It will remember your permissions for the    │
+│ rest of this session.                                                        │
+│                                                                              │
+│ Git commands run in this folder may use configuration from the enclosing     │
+│ repository and execute programs configured by that repository.               │
+│                                                                              │
+│ Do you trust the files in this folder?                                       │
+│                                                                              │
+│ ❯ 1. Yes                                                                     │
+│                                                                              │
+│ ↑/↓ to navigate · pgup/pgdn to scroll · enter to select · esc to cancel      │
+╰──────────────────────────────────────────────────────────────────────────────╯`
+
+const COPILOT_TRUST_SCROLL_NARROW = `[Current] Sessions Issues Pull requests Gists
+ ┃
+╭──────────────────────────────────────────────────────────╮
+│ Confirm folder trust                                     │
+│ ──────────────────────────────────────────────────────── │
+│ Do you trust the files in this folder?                   │
+│                                                          │
+│ ❯ 1. Yes                                                 │
+│                                                          │
+│ ↑/↓ to navigate · pgup/pgdn to scroll · enter to select  │
+│ · esc to cancel                                          │
+╰──────────────────────────────────────────────────────────╯`
+
+const COPILOT_TRUST_SCROLL_SHORT = `[Current] Sessions Issues Pull requests Gists
+ ┃
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Confirm folder trust                                                                             │
+│ ──────────────────────────────────────────────────────────────────────────────────────────────── │
+│ ❯ 1. Yes                                                                                         │
+│                                                                                                  │
+│ ↑/↓ to navigate · pgup/pgdn to scroll · enter to select · esc to cancel                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯`
+
 // The permission menu of the real Copilot 1.0.129 capture, with Copilot's approval note on the frame row.
 const COPILOT_PERMISSION_CAPTURED = `╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ Probe permission prompt│
@@ -644,6 +686,15 @@ describe('open dialogs', () => {
 
   it.each([40, 60, 80, 120])('copilot reads the trust question in a %i column pane', (width) => {
     expect(read('copilot', `${copilotTrustAt(width)}\n${copilotChromeAt(width)}`)).toBe('waiting')
+  })
+
+  it('copilot keeps a scrolled trust question waiting through the resize sizes', () => {
+    const s = tracker('copilot')
+    s.onInput('do the task\r')
+    for (const screen of [COPILOT_TRUST, COPILOT_TRUST_SCROLL_WIDE, COPILOT_TRUST_SCROLL_NARROW, COPILOT_TRUST_SCROLL_SHORT, COPILOT_TRUST]) {
+      s.onScreen(screen)
+      expect(s.get().state).toBe('waiting')
+    }
   })
 
   it.each([40, 50, 125])('copilot reads the account picker in a %i column pane', (width) => {

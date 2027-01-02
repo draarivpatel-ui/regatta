@@ -67,6 +67,7 @@ const GEMINI_QUESTION = /^Enter to (?:select|submit)(?: · [^·]+)* · Esc to ca
 /** Copilot's numbered selection dialogs end in these key hints, wrapped onto several rows in a narrow pane. */
 const COPILOT_KEYS_TEXT = '↑/↓ to navigate · enter to select · esc to cancel'
 const COPILOT_KEYS_COMPACT = COPILOT_KEYS_TEXT.replace(/\s+/gu, '')
+const COPILOT_SCROLL_KEYS_COMPACT = '↑/↓tonavigate·pgup/pgdntoscroll·entertoselect·esctocancel'
 const copilotCompact = (row: string): string => unframed(row).replace(/\s+/gu, '')
 const copilotRule = (row: string | undefined): boolean =>
   row !== undefined && (/^[─━\s]+$/u.test(unframed(row).trim()) || /^(?:╻▄+|╹▀+)$/u.test(row.trim()))
@@ -86,8 +87,11 @@ function copilotJoinedKeys(rows: string[], compact: string): { start: number; en
   return null
 }
 
-function copilotKeys(rows: string[]): { start: number; end: number } | null {
-  return copilotJoinedKeys(rows, COPILOT_KEYS_COMPACT)
+function copilotKeys(rows: string[]): { start: number; end: number; scrolled: boolean } | null {
+  const scrolled = copilotJoinedKeys(rows, COPILOT_SCROLL_KEYS_COMPACT)
+  if (scrolled) return { ...scrolled, scrolled: true }
+  const plain = copilotJoinedKeys(rows, COPILOT_KEYS_COMPACT)
+  return plain ? { ...plain, scrolled: false } : null
 }
 
 /** The first row of a wrapped Copilot question before `end`, or null. Output above it is no part of it. */
@@ -118,13 +122,14 @@ function copilotAccountPicker(rows: string[]): { rows: string[] } | null {
  * Copilot draws numbered choices inside its frame, with one pointer. The trust question, permission menus and
  * pickers share that shape; all of them wait for the person, whatever the exact choice words are. The return
  * is cut to the dialog itself: Copilot's input and status rows below it change while the same question waits.
+ * A scrollable menu can show only its first choice.
  */
 function copilotNumberedDialog(rows: string[]): { rows: string[] } | null {
   const keys = copilotKeys(rows)
   if (!keys) return null
 
-  // The live dialog ends at its own bottom frame. A permission menu can leave Copilot's awaiting-approval
-  // status on that same row or just under it, while the trust dialog keeps the ordinary input box below.
+  // The live dialog ends at its own bottom frame. A permission menu can leave Copilot's
+  // awaiting-approval status on the bottom row or just under it.
   let bottom = -1
   for (let i = keys.end + 1; i < rows.length; i++) {
     if (copilotBottomFrame(rows[i]!)) {
@@ -159,7 +164,7 @@ function copilotNumberedDialog(rows: string[]): { rows: string[] } | null {
       break
     }
   }
-  if (first === -1 || count < 2 || pointers !== 1) return null
+  if (first === -1 || pointers !== 1 || (count < 2 && !keys.scrolled)) return null
 
   const trust = rows.slice(0, bottom).map(copilotCompact).join('').toLowerCase().includes('doyoutrustthefiles')
   let inputAt = -1
