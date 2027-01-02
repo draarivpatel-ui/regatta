@@ -63,7 +63,7 @@ export function AccountPicker({ session, nameVisibleClass = '@[22rem]:inline', i
           onClick={toggle}
           data-testid="pane-account"
           className={cx(
-            'inline-flex min-w-0 max-w-full shrink items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium',
+            'inline-flex min-w-0 max-w-full shrink items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium @max-[32rem]:gap-1 @max-[32rem]:px-1',
             'bg-panel/60 border border-line hover:bg-hover transition-colors duration-150',
             confirming && 'opacity-50',
             open && 'bg-hover'

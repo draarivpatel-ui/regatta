@@ -32,16 +32,16 @@ const H26 = pair('@max-[26rem]:hidden', '@[26rem]:hidden', '@[26rem]:contents', 
 const H29 = pair('@max-[29rem]:hidden', '@[29rem]:hidden', '@[29rem]:contents', '@[29rem]:inline-flex')
 const H30 = pair('@max-[30rem]:hidden', '@[30rem]:hidden', '@[30rem]:contents', '@[30rem]:inline-flex')
 const NAME22 = { show: '@[22rem]:inline', icon: '@[22rem]:hidden' }
-const NAME28 = { show: '@[28rem]:inline', icon: '@[28rem]:hidden' }
 const NAME32 = { show: '@[32rem]:inline', icon: '@[32rem]:hidden' }
+const NAME34 = { show: '@[34rem]:inline', icon: '@[34rem]:hidden' }
 
 const FIT = {
   plainOne: { elapsed: 'hidden @[13rem]:inline', signin: null, name: null, budget: null, maximize: H18, plus: H21 },
   plainSeveral: { elapsed: 'hidden @[30rem]:inline', signin: null, name: null, budget: null, maximize: H13, plus: H14 },
-  signedOne: { elapsed: 'hidden @[12rem]:inline', signin: H16, name: NAME22, budget: null, maximize: H19, plus: H21 },
+  signedOne: { elapsed: 'hidden @[14rem]:inline', signin: H16, name: NAME22, budget: null, maximize: H19, plus: H21 },
   signedSeveral: { elapsed: 'hidden @[30rem]:inline', signin: H22, name: NAME32, budget: null, maximize: H13, plus: H16 },
-  crowdedOne: { elapsed: 'hidden @[12rem]:inline', signin: H21, name: NAME32, budget: H17, maximize: H26, plus: H29 },
-  crowdedSeveral: { elapsed: 'hidden @[30rem]:inline', signin: H22, name: NAME32, budget: H19, maximize: H19, plus: H19 }
+  crowdedOne: { elapsed: 'hidden @[18rem]:inline', signin: H21, name: NAME32, budget: H17, maximize: H26, plus: H29 },
+  crowdedSeveral: { elapsed: 'hidden @[30rem]:inline', signin: H22, name: NAME34, budget: H19, maximize: H19, plus: H19 }
 } as const
 
 export function Pane({ session, focused }: { session: SessionInfo; focused: boolean }): React.JSX.Element {
@@ -146,7 +146,7 @@ export function Pane({ session, focused }: { session: SessionInfo; focused: bool
         {overBudget && (
           <span
             data-testid={`pane-budget-${id}`}
-            className={cx('hidden shrink-0 rounded-full border border-st-waiting/40 bg-st-waiting/10 px-2 py-0.5 text-[10.5px] font-medium text-st-waiting', fit.budget?.inlineFlex ?? '')}
+            className={cx('hidden shrink-0 rounded-full border border-st-waiting/40 bg-st-waiting/10 px-2 py-0.5 text-[10.5px] font-medium text-st-waiting @max-[32rem]:px-1', fit.budget?.inlineFlex ?? '')}
           >
             Over budget
           </span>

@@ -85,7 +85,7 @@ export function StatusChip({
       data-testid="status-chip"
       data-state={status.state}
       title={`${status.reason} · ${elapsed}`}
-      className="inline-flex h-[20px] shrink-0 items-center gap-1.5 rounded-full px-2 text-[11px] font-medium whitespace-nowrap"
+      className="inline-flex h-[20px] shrink-0 items-center gap-1.5 rounded-full px-2 text-[11px] font-medium whitespace-nowrap @max-[32rem]:gap-1 @max-[32rem]:px-1"
       style={{
         color,
         background: `color-mix(in srgb, ${color} 12%, transparent)`,
