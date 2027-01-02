@@ -68,6 +68,24 @@ async function gitFolderProblemAsync(cwd: string): Promise<GitFolderProblem | nu
   return null
 }
 
+/** The message and structured problem for ENOENT or ENOTDIR while git starts. */
+async function spawnStartFailure(cwd: string): Promise<{ problem: GitFolderProblem | null; message: string }> {
+  let problem: GitFolderProblem | null = null
+  try {
+    problem = await gitFolderProblemAsync(cwd)
+  } catch {
+    problem = null
+  }
+  return {
+    problem,
+    message: problem === 'path-not-folder'
+      ? `The path ${cwd} is not a folder.`
+      : problem === 'folder-missing'
+        ? `The folder ${cwd} is not there.`
+        : 'The git program is not there.'
+  }
+}
+
 const TIMEOUT_MS = 15_000
 const COMMIT_TIMEOUT_MS = 60_000
 const MAX_DIFF_SIZE = 1_000_000
@@ -198,7 +216,29 @@ function run(args: string[], cwd: string, opts: RunOptions = {}): Promise<RunRes
     }
     // Its own process group, so a timeout reaches what git started (a clean filter, a textconv
     // program) and not only git. Those only read the work tree.
-    const child = spawn('git', argv, { cwd, env: gitEnv(opts.realHooks), detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const startChild = () => spawn('git', argv, { cwd, env: gitEnv(opts.realHooks), detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    let child: ReturnType<typeof startChild>
+    try {
+      child = startChild()
+    } catch (err) {
+      // On Linux a file at cwd can throw here instead of reaching the child error event.
+      const code = (err as NodeJS.ErrnoException).code
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        void spawnStartFailure(cwd).then(({ problem, message }) => {
+          done({
+            stdout: Buffer.alloc(0),
+            stderr: message,
+            code: null,
+            truncated: false,
+            timedOut: false,
+            ...(problem ? { folderProblem: problem } : {})
+          })
+        })
+      } else {
+        done({ stdout: Buffer.alloc(0), stderr: (err as Error).message, code: null, truncated: false, timedOut: false })
+      }
+      return
+    }
     const pid = child.pid
     const groupAlive = (): boolean => {
       if (!pid) return false
@@ -293,22 +333,11 @@ function run(args: string[], cwd: string, opts: RunOptions = {}): Promise<RunRes
       if (code === 'ENOENT' || code === 'ENOTDIR') {
         waitingForFolder = true
         clearTimeout(timer)
-        void gitFolderChecker.checkState(cwd, null).then(
-          (state) => {
-            const problem: GitFolderProblem | null = state === 'not-folder' ? 'path-not-folder' : state === 'missing' ? 'folder-missing' : null
-            spawnFolderProblem = problem
-            stderr += problem === 'path-not-folder'
-              ? `The path ${cwd} is not a folder.`
-              : problem === 'folder-missing'
-                ? `The folder ${cwd} is not there.`
-                : 'The git program is not there.'
-            finish(null)
-          },
-          () => {
-            stderr += 'The git program is not there.'
-            finish(null)
-          }
-        )
+        void spawnStartFailure(cwd).then(({ problem, message }) => {
+          spawnFolderProblem = problem
+          stderr += message
+          finish(null)
+        })
       } else {
         stderr += err.message
         finish(null)
