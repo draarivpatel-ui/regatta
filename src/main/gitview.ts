@@ -618,7 +618,7 @@ function namesFromList(event: string, output: string): string[] {
     if (entry === 'hook from hookdir') return event
     // Every listed entry counts, a "disabled" one too: a hook's name may itself contain a tab, so
     // "disabled<TAB>name" cannot be trusted to mean disabled. Names are shown as git printed them.
-    const shown = entry.replace(/[\^@-\^_\u007f]/g, ' ').trim()
+    const shown = entry.replace(/[\u0000-\u001f\u007f]/g, ' ').trim()
     return `${event} (${shown || 'unnamed'})`
   })
 }
