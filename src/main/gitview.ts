@@ -246,7 +246,18 @@ function run(args: string[], cwd: string, opts: RunOptions = {}): Promise<RunRes
       if (stderr.length < MAX_ERROR_BYTES) stderr += chunk.toString('utf8')
     })
     child.on('error', (err) => {
-      stderr += err.message
+      // ENOENT is also how spawn reports a missing working folder. Look before blaming git itself.
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        let folder = false
+        try {
+          folder = statSync(cwd).isDirectory()
+        } catch {
+          folder = false
+        }
+        stderr += folder ? 'The git program is not there.' : `The folder ${cwd} is not there.`
+      } else {
+        stderr += err.message
+      }
       finish(null)
     })
     // While git is being stopped the call waits for the group, not for the pipes.

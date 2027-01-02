@@ -236,6 +236,7 @@ export function GitPanel({ onScope }: { onScope?: (scope: { text: string; title:
         : 'Detached HEAD'
       : (overview.branch ?? 'No branch')
   const upstreamInfo = overview?.upstream ? `${overview.ahead} ahead, ${overview.behind} behind` : null
+  const folderMissing = loadError !== null && loadError.startsWith('The folder ') && loadError.endsWith(' is not there.')
 
   return (
     <div className="flex h-full flex-col" data-testid="git-panel">
@@ -340,7 +341,7 @@ export function GitPanel({ onScope }: { onScope?: (scope: { text: string; title:
         )}
         {overview && (
           <div className="flex min-h-full flex-col" data-stale={loadError ? 'true' : undefined}>
-            {stagedFiles.length === 0 && changedFiles.length === 0 && (
+            {stagedFiles.length === 0 && changedFiles.length === 0 && !folderMissing && (
               <div className="flex flex-col items-center justify-center px-6 py-8 text-center">
                 <GitBranch size={24} className="mb-2 text-faint" />
                 <p className="text-[12.5px] text-muted">No changes.</p>
