@@ -58,7 +58,7 @@ afterEach(() => {
 
 /** The clock of these tests is set by hand, so a busy computer changes nothing. */
 const wait = async (ms: number): Promise<void> => void (await vi.advanceTimersByTimeAsync(ms))
-const agent = (kind: 'claude' | 'codex' | 'copilot' | 'gemini' | 'shell'): DetectedAgent => ({ ...AGENTS[kind], installed: true, path: `/bin/${kind}`, version: null })
+const agent = (kind: 'claude' | 'codex' | 'copilot' | 'gemini' | 'shell'): DetectedAgent => ({ ...AGENTS[kind], installed: true, path: `/bin/${kind}`, version: kind === 'copilot' ? 'GitHub Copilot CLI 1.0.129.' : null })
 
 /** The app from its start to its quit, as far as panes go. */
 function app(saving = true, codexHome = join(dir, 'codex')) {
@@ -132,6 +132,16 @@ describe('the list of panes', () => {
     first.manager.onHook(id, 'UserPromptSubmit', { session_id: CHAT, prompt: 'x' })
     first.quit()
     expect(saved().map((p) => [p.agent, p.chat])).toEqual([['copilot', CHAT]])
+  })
+
+  it('forgets the Copilot chat when SessionEnd proves one was cleared while the CLI runs on', async () => {
+    const first = app()
+    const id = await first.start('copilot')
+    first.manager.onHook(id, 'UserPromptSubmit', { session_id: CHAT, prompt: 'x' })
+    first.manager.onHook(id, 'SessionEnd', { session_id: CHAT, reason: 'user_exit' })
+    await wait(800)
+    first.quit()
+    expect(saved().map((p) => [p.agent, p.chat])).toEqual([['copilot', null]])
   })
 
   it('keeps the place and the chat of a pane that is started again', async () => {

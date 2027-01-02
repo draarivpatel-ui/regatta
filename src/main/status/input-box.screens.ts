@@ -62,6 +62,22 @@ ${bar('─')}
 ${bar('─')}
 ← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab`
 
+const copilotFrame = (rows: string[]): string =>
+  [`╭${bar('─', 78)}╮`, ...rows.map((r) => `│ ${r.padEnd(77)}│`), `╰${bar('─', 78)}╯`].join('\n')
+
+/** Copilot CLI 1.0.129's folder trust question, shortened to 80 columns after the real capture. It draws the input box below it. */
+export const COPILOT_TRUST = copilotFrame([
+  'Confirm folder trust',
+  '',
+  'Do you trust the files in this folder?',
+  '',
+  '❯ 1. Yes',
+  '  2. Yes, and remember this folder for future sessions',
+  '  3. No (Esc)',
+  '',
+  '↑/↓ to navigate · enter to select · esc to cancel'
+])
+
 export const AIDER = `Aider v0.86.2
 Main model: gpt-5 with diff edit format
 Git repo: .git with 12 files
