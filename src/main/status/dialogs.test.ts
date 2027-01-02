@@ -403,13 +403,15 @@ const copilotTrustAt = (width: number): string => {
   return `${rows.map((row) => `│ ${row.padEnd(inner)} │`).join('\n')}\n╰${'─'.repeat(width - 2)}╯`
 }
 
-const copilotChromeAt = (width: number): string => [
-  'Please use /login to sign in to use Copilot',
-  '─'.repeat(width),
-  '❯',
-  '─'.repeat(width),
-  '← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab'
-].join('\n')
+const copilotChromeAt = (width: number): string =>
+  [
+    'Please use /login to sign in to use Copilot',
+    '/tmp/project Run on: This computer ctrl+e change environment',
+    '─'.repeat(width),
+    '❯',
+    '─'.repeat(width),
+    '← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab'
+  ].flatMap((row) => hardWrap(row, width)).join('\n')
 
 const SIGNALS: Partial<Record<AgentKind, SignalSource>> = { codex: 'notify' }
 
