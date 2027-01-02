@@ -40,6 +40,8 @@ const IGNORED_SCAN_BUDGET_MS = 2_000
 const IGNORED_NAMES_AT_MOST = 2
 /** Ignore rules are asked about candidate folders in large batches, never one process per file. */
 const IGNORED_CHECK_BATCH = 1_000
+/** How many nested node_modules levels are looked through for a checkout before the scan says it cannot know. */
+const MODULES_LEVELS_AT_MOST = 4
 
 const REPOSITORY_GONE = 'Its repository is gone, so git cannot check it. Delete it in Finder if you are sure.'
 const NOT_LISTED = 'Its repository does not list it as a worktree any more, so git cannot check it. Delete it in Finder if you are sure.'
@@ -738,16 +740,32 @@ async function hasTrackedFiles(real: string, path: string, deadline: number): Pr
   return found
 }
 
-/** True when a package in this node_modules folder is a git repository: a clone somebody works in, not an installed copy. */
+/**
+ * True when a package in this node_modules folder is a git repository: a clone somebody works in, not an installed copy.
+ * Package folders are followed through their own nested node_modules, and through the folders pnpm and scoped packages
+ * use as containers. The depth bound keeps a pathological dependency tree bounded; hitting it is an error, so the lane
+ * becomes unknown rather than looking unchanged.
+ */
 async function hasClonedPackage(modules: string, deadline: number): Promise<boolean> {
-  if (await pathExists(join(modules, '.git'))) return true
-  for (const name of await readdir(modules)) {
-    ignoredBudgetLeft(deadline)
-    const path = join(modules, name)
-    if (await pathExists(join(path, '.git'))) return true
-    if (name.startsWith('@') && (await isRealFolder(path)) && (await hasClonedPackage(path, deadline))) return true
+  const scan = async (folder: string, level: number): Promise<boolean> => {
+    if (await pathExists(join(folder, '.git'))) return true
+    for (const name of await readdir(folder)) {
+      ignoredBudgetLeft(deadline)
+      const path = join(folder, name)
+      if (await pathExists(join(path, '.git'))) return true
+      if (!(await isRealFolder(path))) continue
+      if (name.startsWith('@') || name === '.pnpm') {
+        if (await scan(path, level)) return true
+        continue
+      }
+      const nested = join(path, 'node_modules')
+      if (!(await isRealFolder(nested))) continue
+      if (level >= MODULES_LEVELS_AT_MOST) throw new Error('git ignored-file scan reached its node_modules depth bound')
+      if (await scan(nested, level + 1)) return true
+    }
+    return false
   }
-  return false
+  return scan(modules, 0)
 }
 
 /**

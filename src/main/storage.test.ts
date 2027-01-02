@@ -1198,6 +1198,20 @@ describe('scanStorage worktree state', () => {
     for (const name of ['plain', 'scoped']) expect(rowOf(report, name)).toMatchObject({ state: 'ignored', ignoredFiles: ['node_modules'] })
   }, 30000)
 
+  it('does not treat node_modules as derived when a package in a nested node_modules is a git repository', async () => {
+    const repo = makeRepo('node_modules/\n')
+    const worktreesDir = temp('regatta-storage-state-transitive-clone-')
+    const clone = join(addWorktree(repo, worktreesDir, 'proj', 'transitive-clone'), 'node_modules', 'ui', 'node_modules', 'formatter')
+    mkdirSync(clone, { recursive: true })
+    sh(['init', '-b', 'main'], clone)
+    writeFileSync(join(clone, 'format.js'), 'module.exports = (x) => x\n')
+    sh(['add', 'format.js'], clone)
+    sh([...IDENTITY, 'commit', '-m', 'only here'], clone)
+
+    const row = rowOf(await scanStorage(deps({ worktreesDir })), 'transitive-clone')
+    expect(row).toMatchObject({ state: 'ignored', ignoredFiles: ['node_modules'], removable: true })
+  }, 30000)
+
   it('names node_modules when a package directly in it is a clone, also through a link, and not for ordinary installs', async () => {
     const repo = makeRepo('node_modules/\n')
     const worktreesDir = temp('regatta-storage-state-module-clones-')
