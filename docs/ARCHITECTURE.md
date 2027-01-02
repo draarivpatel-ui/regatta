@@ -40,7 +40,8 @@ const off = bridge.on('session:status', ({ id, status }) => { ... })
 - `StatusTracker` (`src/main/status/tracker.ts`) is pure logic with unit tests. States:
   `starting`, `working`, `waiting` (needs you), `idle` (ready), `quiet` (no signal), `done`, `failed`.
   Silence never counts as finished. The empty input box of an agent Regatta knows counts as ready only after
-  eight silent seconds, with no sign of work anywhere on the screen. OpenCode's `esc interrupt` counts as work.
+  eight silent seconds, with no sign of work. OpenCode's `esc interrupt` counts as work. For GitHub Copilot,
+  only the working row under the input box counts, not words in the answer or the moving welcome picture.
 - Claude Code reports events through hooks injected with `--settings`; Codex through `notify`. `Interrupt` and
   `StopFailure` are only asked for when the installed version has them, since an older one warns about the name.
   GitHub Copilot gets a temporary per-pane plugin through `--plugin-dir`; it only reports the session facts its
@@ -49,7 +50,8 @@ const off = bridge.on('session:status', ({ id, status }) => { ... })
   the local `HookServer` (`src/main/hooks.ts`). `COPILOT_HOOK_ALLOW_LOCALHOST=1` is limited to that pane process,
   but the person's hooks and repository hooks in that Copilot session can also reach localhost while it is present,
   and child processes inherit the same allowance.
-  Copilot is checked without a GitHub sign-in; signed-in GitHub-hosted turns, account state and usage are not covered.
+  The Linux check used a local provider, not a signed-in GitHub model, account or usage data, background work,
+  agent question forms, MCP sharing or the real CLI on macOS.
   Other agents are read from their screen.
 
 ## Renderer layout
