@@ -2,7 +2,7 @@
 
 Regatta is a free, open-source desktop app (macOS first, then Windows and Linux) for people who run
 several AI coding agents at once. It runs the agent CLIs the user already has (Claude Code, Codex,
-Gemini CLI, Grok, Cursor Agent, OpenCode, Qwen Code, Amp, Aider, or a plain
+GitHub Copilot, Gemini CLI, Grok, Cursor Agent, OpenCode, Qwen Code, Amp, Aider, or a plain
 shell) in real terminals, side by side, and makes three things easy: seeing which agent needs you,
 sending work to many agents, and keeping only the work that passes your checks.
 
@@ -56,18 +56,20 @@ accounts and subscriptions.
   pick a layout, open Inbox, Broadcast, Settings, panels, change folder.
 - **Panes from before a restart:** off until "Bring my panes back when Regatta opens" is turned on in
   Settings, General. Then the panes that were open come back with their folder, agent, order and
-  layout. They have the usual header, one line and one button: "Continue chat" for Claude Code and
-  Codex, "Start Gemini CLI" and the like for a new chat with any other agent, "Open a new terminal"
+  layout. They have the usual header, one line and one button: "Continue chat" for Claude Code,
+  Codex and GitHub Copilot, "Start Gemini CLI" and the like for a new chat with any other agent, "Open a new terminal"
   for a terminal. A pane whose agent was removed from Settings has no button. Nothing starts and
   nothing is sent before the press, and the press sends no prompt. Continuing a chat warns that a
   saved goal or timed task may start again. Codex does not say when a person leaves a chat, so its
   chat is known from the first finished turn until the first key that may lead to another one, such
   as a slash that can begin a command, Arrow Up in an empty input, or a click that Codex gets. From
   then on, until its agent is started again, the pane offers "Choose the chat in Codex", which opens
-  Codex's own list of the chats of that folder. A chat that is already open stays in that pane. If
-  two panes saved one chat, a later copy offers a new chat while an earlier copy that can start is
-  waiting; when the earlier copy cannot start, the later one can continue instead. A live pane also
-  keeps every chat it used from being continued in another pane, even when the chat to save becomes unsure. A chat in a linked
+  Codex's own list of the chats of that folder. For GitHub Copilot, sending the literal `/clear`
+  command drops the saved chat id until Copilot names another one. Quitting keeps the id for Continue.
+  A chat that is already open stays in that pane. If two panes saved one chat, a later copy
+  offers a new chat while an earlier copy that can start is waiting; when the earlier copy cannot
+  start, the later one can continue instead. A live pane also keeps every chat it used from being
+  continued in another pane, even when the chat to save becomes unsure. A chat in a linked
   worktree continues only while that worktree and the project it was saved with share the same git
   folder. Otherwise the pane starts a new chat and says why. Its branch is asked from git when it
   starts again, and stays unknown when git cannot answer. While the setting is on, a plain left click

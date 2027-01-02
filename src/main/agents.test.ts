@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { oneAtATime } from './agents'
+import { copilotVersionProblem, oneAtATime } from './agents'
 
 it('gives a call that comes while the task runs the same answer, and runs again after that', async () => {
   let done = (_: string): void => undefined
@@ -20,4 +20,15 @@ it('runs again after a task that failed', async () => {
   const search = oneAtATime(task)
   await expect(search()).rejects.toThrow('no')
   expect(await search()).toBe('yes')
+})
+
+it.each([
+  ['GitHub Copilot CLI 1.0.129.', null],
+  ['GitHub Copilot CLI 0.0.421', null],
+  ['GitHub Copilot CLI 0.0.420', 'too old'],
+  ['copilot version: v1.34.0', 'not GitHub Copilot CLI'],
+  [null, 'did not answer']
+])('checks the copilot command version %s', (version, problem) => {
+  if (problem === null) expect(copilotVersionProblem(version)).toBeNull()
+  else expect(copilotVersionProblem(version)).toContain(problem)
 })

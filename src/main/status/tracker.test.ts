@@ -118,6 +118,154 @@ describe('StatusTracker: Claude Code with hooks', () => {
   })
 })
 
+
+describe('StatusTracker: GitHub Copilot with hooks', () => {
+  const rule = '─'.repeat(80)
+  const input = `${rule}\n❯\n${rule}\n← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab`
+  const wideInput = `╻${'▄'.repeat(145)}\n┃\n╹${'▀'.repeat(145)}\n← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab`
+  const permission = `│ Do you want to run this command?\n│ ❯ 1. Yes\n│   2. Yes, and do not ask again\n│   3. No (Esc)\n│ ↑/↓ to navigate · enter to select · esc to cancel\n╰${'─'.repeat(78)}`
+
+  it('lets the screen decide working, waiting and ready, and keeps only SessionEnd from hooks', () => {
+    const s = new StatusTracker('copilot', 'hooks')
+    expect(s.onHook('SessionStart', { session_id: '550e8400-e29b-41d4-a716-446655440000' })).toBeNull()
+    expect(s.get().state).toBe('starting')
+    s.onInput('fix the failing test\r')
+    expect(s.get().state).toBe('working')
+    expect(s.onHook('UserPromptSubmit', { prompt: 'fix the failing test', session_id: '550e8400-e29b-41d4-a716-446655440000' })).toBeNull()
+    expect(s.get().state).toBe('working')
+    s.onScreen(permission)
+    expect(s.get()).toMatchObject({ state: 'waiting', reason: 'asked a question' })
+    expect(s.onHook('Notification', { message: 'Permission needed', notification_type: 'permission_prompt' })).toBeNull()
+    s.onInput('\x1b')
+    s.onScreen(input)
+    expect(s.get().state).toBe('working')
+    s.onHook('SessionEnd', { session_id: '550e8400-e29b-41d4-a716-446655440000', reason: 'user_exit' })
+    expect(s.get()).toMatchObject({ state: 'idle', reason: 'session ended' })
+  })
+
+  it.each(['shell_completed', 'shell_detached_completed', 'agent_completed', 'agent_idle'])('keeps the screen state through %s about a background job', (notification_type) => {
+    const s = new StatusTracker('copilot', 'hooks')
+    s.onInput('fix it\r')
+    expect(s.onHook('Notification', { message: 'Background work changed', notification_type })).toBeNull()
+    expect(s.get().state).toBe('working')
+  })
+
+  it.each(['\x1b', '3'])('a copilot dialog answered by %s leaves waiting and rests at the input box', (key) => {
+    const c = clock()
+    const s = new StatusTracker('copilot', 'hooks', { now: c.now, quietAfterMs: 8000 })
+    s.onInput('fix it\r')
+    s.onScreen(permission)
+    expect(s.get().state).toBe('waiting')
+    s.onInput(key)
+    expect(s.get().state).toBe('working')
+    c.advance(100)
+    s.onOutput(' ● Operation cancelled by user\r\n')
+    s.onScreen(input)
+    expect(s.get().state).toBe('working')
+    c.advance(8000)
+    expect(s.tick()).toMatchObject({ state: 'idle', reason: 'at its input box' })
+  })
+
+  it('rests at Copilot\'s wide input box after a dialog answer', () => {
+    const c = clock()
+    const s = new StatusTracker('copilot', 'hooks', { now: c.now, quietAfterMs: 8000 })
+    s.onInput('fix it\r')
+    s.onScreen(permission)
+    expect(s.get().state).toBe('waiting')
+    s.onInput('\x1b')
+    c.advance(100)
+    s.onOutput(' ● Operation cancelled by user\r\n')
+    s.onScreen(wideInput)
+    expect(s.get().state).toBe('working')
+    c.advance(8000)
+    expect(s.tick()).toMatchObject({ state: 'idle', reason: 'at its input box' })
+  })
+
+  it('does not take a digit without a choice in the copilot dialog as its answer', () => {
+    const s = new StatusTracker('copilot', 'hooks')
+    s.onInput('fix it\r')
+    s.onScreen(permission)
+    expect(s.get().state).toBe('waiting')
+    s.onInput('4')
+    expect(s.get().state).toBe('waiting')
+  })
+
+  it('reads a copilot working screen after output as work again, without a hook or key', () => {
+    const c = clock()
+    const s = new StatusTracker('copilot', 'hooks', { now: c.now, quietAfterMs: 8000 })
+    s.onInput('fix it\r')
+    s.onOutput('done\r\n')
+    s.onScreen(input)
+    c.advance(8000)
+    expect(s.tick()).toMatchObject({ state: 'idle' })
+    c.advance(1000)
+    s.onOutput('background answer\r\n')
+    expect(s.get().state).toBe('idle')
+    s.onScreen(`background answer\n${input.replace(/←.*/, '◉ Working ctrl+c interrupt')}`)
+    expect(s.get()).toMatchObject({ state: 'working', reason: 'busy (shows ctrl+c interrupt)' })
+    c.advance(7000)
+    s.onOutput('still going\r\n')
+    s.onScreen(`background answer\nstill going\n${wideInput.replace(/←.*/, '● Working · 139 B ctrl+c interrupt')}`)
+    expect(s.get()).toMatchObject({ state: 'working', reason: 'busy (shows ctrl+c interrupt)' })
+    c.advance(7000)
+    expect(s.tick()).toBeNull()
+    expect(s.get().state).toBe('working')
+  })
+
+  it.each([
+    'I was thinking about the parser',
+    'The reasoning is in docs/notes.md',
+    'The screen reads: esc to cancel',
+    'Press Ctrl+C to interrupt it when you are done',
+    '◉ Working ctrl+c interrupt'
+  ])('rests after an answer even as the welcome picture moves: %s', (answer) => {
+    const c = clock()
+    const s = new StatusTracker('copilot', 'hooks', { now: c.now })
+    s.onInput('hello\r')
+    for (let i = 0; i < 12; i++) {
+      c.advance(1000)
+      const frame = i % 2 ? '█ ▘▝ ▐' : ' ▘▝ █'
+      s.onOutput(`\x1b[5;6H${frame}`)
+      s.onScreen(`${frame}\n${answer}\n/tmp/project\n${wideInput}`)
+      s.tick()
+    }
+    expect(s.get().state).toBe('idle')
+  })
+
+  it('waits at the unsigned account picker, not at an answer quoting it', () => {
+    const s = new StatusTracker('copilot', 'hooks')
+    const login = 'What account do you want to log into?\n❯ 1. GitHub.com\n  2. GitHub Enterprise Cloud with data residency (*.ghe.com)\n↑/↓ to navigate · enter to select'
+    s.onInput('/login\r')
+    s.onScreen(login)
+    expect(s.get().state).toBe('waiting')
+    s.onInput('\x1b')
+    s.onScreen(`${login}\n${input}`)
+    expect(s.get().state).not.toBe('waiting')
+  })
+
+  it('does not read a quoted question above a draft as a permission request', () => {
+    const s = new StatusTracker('copilot', 'hooks')
+    s.onScreen(`The program asks (y/n)\n${wideInput.replace('┃', '┃ draft')}`)
+    expect(s.get().state).not.toBe('waiting')
+  })
+
+  it('does not take the copilot welcome picture that never stops moving for work', () => {
+    const c = clock()
+    const s = new StatusTracker('copilot', 'hooks', { now: c.now, quietAfterMs: 8000 })
+    s.onInput('hello\r')
+    for (const frame of ['█ ▘▝ ▐', ' ▘▝ █', '╴╶', '  ']) {
+      c.advance(1000)
+      s.onOutput(`\x1b[5;6H${frame}`)
+      s.onScreen(`${frame}\n${wideInput}`)
+    }
+    c.advance(4000)
+    expect(s.tick()).toMatchObject({ state: 'idle', reason: 'at its input box' })
+    s.onOutput('\x1b[7;6H▘▝')
+    s.onScreen(`▘▝\n${wideInput}`)
+    expect(s.get().state).toBe('idle')
+  })
+})
+
 describe('StatusTracker: question words inside an answer', () => {
   const boxes: Array<[('claude' | 'qwen'), string]> = [
     ['claude', `${'─'.repeat(80)}\n❯\n${'─'.repeat(80)}\n  ? for shortcuts`],

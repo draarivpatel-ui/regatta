@@ -58,7 +58,7 @@ function agent(kind: DetectedAgent['kind'], signals: DetectedAgent['signals']): 
     signals,
     installed: true,
     path: `/bin/${kind}`,
-    version: null
+    version: kind === 'copilot' ? 'GitHub Copilot CLI 1.0.129.' : null
   }
 }
 
@@ -95,7 +95,7 @@ function setup(a: DetectedAgent, start: (...args: unknown[]) => Promise<void> | 
   const manager = new SessionManager({
     env: () => ({}),
     agents: () => [a],
-    hooks: { claudeSettings: () => '{}', codexArgs: () => [] } as never,
+    hooks: { claudeSettings: () => '{}', codexArgs: () => [], copilotPlugin: () => ({ dir: '/tmp/regatta-copilot-test-plugin', cleanup: () => {} }) } as never,
     workspaceRoot: () => '/tmp',
     emit: (channel, payload) => {
       if (channel === 'session:data') output.push(payload)
@@ -1625,6 +1625,65 @@ describe('the end of a turn of Codex (as 0.180.0 reports and paints it)', () => 
     expect(calls).toEqual(['start', 'end', 'start', 'end', 'start'])
   })
 })
+
+it('gives the next Copilot prompt its own step after an answer describing the interrupt key', async () => {
+  vi.useFakeTimers()
+  try {
+    const { manager, calls } = setup(agent('copilot', 'hooks'), () => {}, undefined, 8)
+    const info = await manager.create({ agent: 'copilot', cols: 80, rows: 24 })
+    manager.write(info.id, 'explain the shortcut\r')
+    await vi.advanceTimersByTimeAsync(200)
+    const box = `╻${'▄'.repeat(79)}\r\n┃\r\n╹${'▀'.repeat(79)}\r\n Interactive · Manual Approval`
+    ptys[0]!.data(`Press Ctrl+C to interrupt it when you are done\r\n${box}`)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(manager.get(info.id)?.status.state).toBe('idle')
+    manager.write(info.id, 'change a file\r')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(calls).toEqual(['start', 'end', 'start'])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('the first Copilot prompt makes one undo step that holds every edit', async () => {
+  const project = mkdtempSync(join(tmpdir(), 'regatta-copilot-step-'))
+  const base = mkdtempSync(join(tmpdir(), 'regatta-copilot-step-store-'))
+  onTestFinished(() => {
+    for (const dir of [project, base]) rmSync(dir, { recursive: true, force: true })
+  })
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: project, timeout: 5000 })
+  writeFileSync(join(project, 'a.txt'), 'before a\n')
+  writeFileSync(join(project, 'b.txt'), 'before b\n')
+  const store = new Checkpoints({ baseDir: () => base, emitChanged() {} })
+  const { manager, steps } = setup(agent('copilot', 'hooks'), () => {})
+  steps.prepare.mockImplementation((id: unknown, cwd: unknown) => void store.prepare(String(id), String(cwd)))
+  steps.release.mockImplementation((id: unknown) => store.release(String(id)))
+  steps.start.mockImplementation((id: unknown, kind: unknown, cwd: unknown, label: unknown) => store.stepStart(String(id), kind as DetectedAgent['kind'], String(cwd), String(label)))
+  steps.end.mockImplementation((id: unknown) => store.stepEnd(String(id)))
+  const info = await manager.create({ agent: 'copilot', cwd: project, cols: 80, rows: 24 })
+  const pty = ptys[0]!
+  manager.write(info.id, 'change both files\r')
+  await vi.waitUntil(() => pty.write.mock.calls.flat().includes('change both files\r'), { timeout: 5000 })
+
+  const chat = '550e8400-e29b-41d4-a716-446655440000'
+  await manager.onHook(info.id, 'SessionStart', { session_id: chat, source: 'new', initial_prompt: 'change both files' })
+  expect(manager.get(info.id)?.status.state).toBe('working')
+  await manager.onHook(info.id, 'UserPromptSubmit', { session_id: chat, prompt: 'change both files' })
+  expect(manager.get(info.id)?.status.state).toBe('working')
+  writeFileSync(join(project, 'a.txt'), 'agent a\n')
+  writeFileSync(join(project, 'b.txt'), 'agent b\n')
+  pty.data('Both files are changed.\r\n❯\r\n')
+  await vi.waitUntil(() => manager.get(info.id)?.status.state === 'idle', { timeout: 5000 })
+  await vi.waitUntil(() => store.list(info.id).length === 1, { timeout: 5000 })
+
+  expect(steps.start).toHaveBeenCalledTimes(1)
+  expect(steps.end).toHaveBeenCalledTimes(1)
+  const [step] = store.list(info.id)
+  expect(step?.files.map((file) => file.path).sort()).toEqual(['a.txt', 'b.txt'])
+  expect((await store.rollback(step!.id)).verified).toBe(true)
+  expect(readFileSync(join(project, 'a.txt'), 'utf8')).toBe('before a\n')
+  expect(readFileSync(join(project, 'b.txt'), 'utf8')).toBe('before b\n')
+}, 20_000)
 
 it('keeps hook-ended undo points in the repository of each project', async () => {
   const projectA = mkdtempSync(join(tmpdir(), 'regatta-project-a-'))

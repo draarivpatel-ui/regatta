@@ -14,7 +14,7 @@ import { isCustomAgentKind } from '../../shared/agents'
 import type { AgentKind, SessionState, SessionStatus, SignalSource } from '../../shared/types'
 import { hasVisibleText } from './ansi'
 import { openDialog } from './dialogs'
-import { inputBoxOpen } from './input-box'
+import { copilotWorking, inputBoxOpen } from './input-box'
 import { looksLikeAgentPrompt, looksLikeShellPrompt, matchWaiting, matchWorking } from './patterns'
 
 export interface TrackerOptions {
@@ -127,17 +127,23 @@ export class StatusTracker {
     return this.bare
   }
 
-  /** Raw output arrived. Only counts as activity. */
+  /** Raw output arrived. Only counts as activity. Copilot is the exception: its welcome picture never stops moving, so only its parsed screen may speak. */
   onOutput(chunk: string): SessionStatus | null {
     // For a program Regatta does not know, the bell alone is a sign of life too.
     const rang = !this.screenGuesses && chunk.includes('\x07')
     if (this.isFinal() || (!hasVisibleText(chunk) && !rang)) return null
     const t = this.now()
-    this.lastOutputAt = t
-    if (this.hookAuthority(t)) return null
     const submittedRecently = this.lastSubmitAt > 0 && t - this.lastSubmitAt <= this.submitWindowMs
     const s = this.status.state
     const answers = this.agent !== 'shell' && t >= this.touchedAt && t - this.touchedAt <= ECHO_MS
+    if (this.agent === 'copilot') {
+      // The moving welcome picture is neither work nor the echo of a key. Echo still counts for undo steps.
+      if (s === 'working' && this.echo && !answers) this.echo = false
+      else if (answers && (s === 'quiet' || ((s === 'starting' || s === 'idle') && submittedRecently))) this.echo = true
+      return null
+    }
+    this.lastOutputAt = t
+    if (this.hookAuthority(t)) return null
     if (s === 'working' && this.echo && !answers) {
       this.echo = false
       return this.status
@@ -180,13 +186,25 @@ export class StatusTracker {
     }
 
     // A dialog can stay on screen for a moment after the answer. Once it is gone, the same words are a new question.
-    const dialog = openDialog(
-      this.agent,
-      (this.agent === 'qwen' || this.agent === 'grok' ? filled.slice(-13) : recent).map((r) => r.text)
-    )
+    const dialogRows = this.agent === 'qwen' || this.agent === 'grok' ? filled.slice(-13) : this.agent === 'copilot' ? filled.slice(-32) : recent
+    const rows = dialogRows.map((r) => r.text)
+    const dialog = openDialog(this.agent, rows)
     this.liveDialog = dialog?.text ?? null
     if (!dialog) this.answeredDialog = null
     else if (dialog.text !== this.answeredDialog) return this.set('waiting', dialog.label, 'output')
+
+    // Copilot draws its own status under the input box. Neither an answer above it nor the moving
+    // welcome picture tells us anything about work, even when the answer quotes a keyboard hint.
+    if (this.agent === 'copilot') {
+      if (copilotWorking(rows)) {
+        this.lastOutputAt = this.now()
+        return this.set('working', 'busy (shows ctrl+c interrupt)', 'output')
+      }
+      this.boxOpen = inputBoxOpen('copilot', rows)
+      if (this.status.state === 'waiting' && this.status.source === 'output') return this.set('working', 'answered', 'output')
+      if (this.bare) return this.set('idle', 'at its prompt', 'output')
+      return null
+    }
 
     // The lowest question on screen is live if the cursor sits on it, or if nobody answered it
     // and the agent has not started working again below it.
@@ -242,6 +260,14 @@ export class StatusTracker {
     this.boxOpen = false // until the screen is read again
     if (!submit) {
       this.touchedAt = this.now()
+      // Copilot's numbered questions take their answer without Enter: a digit picks that answer and Escape picks No.
+      if (this.agent === 'copilot' && this.status.state === 'waiting' && this.liveDialog !== null) {
+        const digit = /^[1-9]$/u.test(data) && new RegExp(`(^|\\n)\\s*[│┃]?\\s*[●›❯]?\\s*${data}\\.`, 'u').test(this.liveDialog)
+        if (data === '\x1b' || digit) {
+          this.answeredDialog = this.liveDialog
+          return this.set('working', 'answered', 'input')
+        }
+      }
       return null
     }
     this.touchedAt = -Infinity
@@ -265,6 +291,11 @@ export class StatusTracker {
    */
   onHook(event: string, payload: unknown): SessionStatus | null {
     if (this.isFinal()) return null
+    // Copilot's hooks only carry facts the screen cannot show: the chat id (used by SessionManager)
+    // and the end of a session. Its working, waiting and ready states come from the screen alone.
+    if (this.agent === 'copilot') {
+      return event === 'SessionEnd' ? this.set('idle', 'session ended', 'hook') : null
+    }
     this.lastHookAt = this.now()
     const p = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {}
     const message = String(p['message'] ?? '')

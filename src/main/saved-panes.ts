@@ -36,7 +36,7 @@ export interface SavedPane {
   project?: string
   branch: string | null
   account: string | null
-  /** The id the agent itself gave the chat. Only Claude Code and Codex tell us. */
+  /** The id the agent itself gave the chat. Only Claude Code, Codex and Copilot tell us. */
   chat: string | null
   /** The person may have left the chat of this Codex pane, so nobody knows which one was last. Then `chat` is null. */
   unsure: boolean
@@ -66,7 +66,10 @@ export function isChatId(value: unknown): value is string {
 
 /** The arguments that open this chat again. Only the agents whose chats we know by id can do it. */
 export function resumeArgs(agent: AgentKind, chat: string): string[] {
-  return agent === 'claude' ? ['--resume', chat] : agent === 'codex' ? ['resume', chat] : []
+  if (agent === 'claude') return ['--resume', chat]
+  if (agent === 'codex') return ['resume', chat]
+  if (agent === 'copilot') return [`--resume=${chat}`]
+  return []
 }
 
 /** Opens Codex's own list of the chats of this folder. The person picks one there, and Escape opens a new chat. */
@@ -385,6 +388,11 @@ export class PaneList {
     const slot = this.find(id)
     if (slot?.info) slot.usedChats.add(chat)
     if (slot?.pane.chat !== chat) this.patch(id, empty ? { chat: null, begun: false } : { chat, begun: true }, true)
+  }
+
+  /** Copilot cleared its chat and is still running: the empty replacement has no id yet. */
+  cleared(id: string): void {
+    this.patch(id, { chat: null, begun: false }, true)
   }
 
   /** Codex names the chat a turn ended in. While nothing is saved, nothing is looked up either. */

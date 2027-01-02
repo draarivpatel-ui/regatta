@@ -64,6 +64,109 @@ function confirmation(rows: string[]): boolean {
  */
 const GEMINI_QUESTION = /^Enter to (?:select|submit)(?: · [^·]+)* · Esc to cancel\s*$/
 
+/** Copilot's numbered selection dialogs end in these key hints, wrapped onto several rows in a narrow pane. */
+const COPILOT_KEYS_TEXT = '↑/↓ to navigate · enter to select · esc to cancel'
+const COPILOT_KEYS_COMPACT = COPILOT_KEYS_TEXT.replace(/\s+/gu, '')
+const copilotCompact = (row: string): string => unframed(row).replace(/\s+/gu, '')
+const copilotRule = (row: string | undefined): boolean =>
+  row !== undefined && (/^[─━\s]+$/u.test(unframed(row).trim()) || /^(?:╻▄+|╹▀+)$/u.test(row.trim()))
+const copilotInput = (row: string | undefined): boolean => row !== undefined && /^(?:❯|┃)(?:\s|$)/u.test(row.trim())
+const copilotBottomFrame = (row: string): boolean => row.trimStart().startsWith('╰')
+
+/** The rows the key hint stands on, or null. The wrap can split it inside a word. */
+function copilotKeys(rows: string[]): { start: number; end: number } | null {
+  for (let end = 0; end < rows.length; end++) {
+    let text = ''
+    for (let start = end; start >= 0 && end - start < 3; start--) {
+      text = copilotCompact(rows[start]!) + text
+      if (text === COPILOT_KEYS_COMPACT) return { start, end }
+      if (text.length >= COPILOT_KEYS_COMPACT.length) break
+    }
+  }
+  return null
+}
+
+/**
+ * Copilot draws numbered choices inside its frame, with one pointer. The trust question, permission menus and
+ * pickers share that shape; all of them wait for the person, whatever the exact choice words are. The return
+ * is cut to the dialog itself: Copilot's input and status rows below it change while the same question waits.
+ */
+function copilotNumberedDialog(rows: string[]): { rows: string[] } | null {
+  const keys = copilotKeys(rows)
+  if (!keys) return null
+
+  // The live dialog ends at its own bottom frame. A permission menu can leave Copilot's awaiting-approval
+  // status on that same row or just under it, while the trust dialog keeps the ordinary input box below.
+  let bottom = -1
+  for (let i = keys.end + 1; i < rows.length; i++) {
+    if (copilotBottomFrame(rows[i]!)) {
+      bottom = i
+      break
+    }
+    if (!FRAME.test(rows[i]!) && rows[i]!.trim() !== '') break
+  }
+  if (bottom === -1) return null
+
+  let next = 0
+  let count = 0
+  let pointers = 0
+  let first = -1
+  let i = keys.start - 1
+  while (i >= 0 && FRAME.test(rows[i]!)) i--
+  for (; i >= 0; i--) {
+    const choice = CHOICE.exec(unframed(rows[i]!))
+    if (!choice) {
+      // A narrow pane wraps a long choice onto rows of their frame that have no number.
+      if (rows[i]!.trimStart().startsWith('│')) continue
+      break
+    }
+    const n = Number(choice[2])
+    if (count === 0) next = n
+    else if (n !== next - 1) return null
+    if (choice[1]) pointers++
+    count++
+    next = n
+    if (n === 1) {
+      first = i
+      break
+    }
+  }
+  if (first === -1 || count < 2 || pointers !== 1) return null
+
+  const trust = rows.slice(0, bottom).map(copilotCompact).join('').toLowerCase().includes('doyoutrustthefiles')
+  let inputAt = -1
+  for (let at = bottom + 1; at + 2 < rows.length; at++) {
+    if (copilotRule(rows[at]) && copilotInput(rows[at + 1]) && copilotRule(rows[at + 2])) {
+      inputAt = at
+      break
+    }
+  }
+  if (inputAt !== -1) {
+    // Copilot leaves at most two interface rows (the sign-in line and the folder line) above its input box.
+    // In a narrow pane those rows wrap. A signed-out trust question is before the first turn, so when those
+    // rows begin with its sign-in line they are still its chrome however often they wrapped. Output before
+    // them means that the question was answered. Any other question keeps the two-row rule: more rows are
+    // output and the frame is only what an answer left behind.
+    const between = rows.slice(bottom + 1, inputAt).filter((row) => row.trim() !== '' && !FRAME.test(row))
+    const signedOutTrust = trust && copilotCompact(between.join('')).toLowerCase().startsWith('pleaseuse/logintosignintousecopilot')
+    if (!signedOutTrust && between.length > 2) return null
+  } else if (!rows.slice(bottom + 1).every((row) => row.trim() === '' || FRAME.test(row) || unframed(row).includes('awaiting approval'))) {
+    return null
+  }
+
+  let top = first
+  for (let at = first - 1; at >= 0; at--) {
+    if (rows[at]!.trimStart().startsWith('╭')) {
+      top = at
+      break
+    }
+  }
+  const cut = rows.slice(top, bottom + 1)
+  const frameEnd = /^[\s\u2500-\u257f█▀▄]+/u.exec(rows[bottom]!)?.[0].trimEnd()
+  if (frameEnd) cut[cut.length - 1] = frameEnd
+  return { rows: cut }
+}
+
 function geminiQuestion(rows: string[]): boolean {
   let i = rows.length - 1
   while (i >= 0 && FRAME.test(rows[i]!)) i--
@@ -236,6 +339,17 @@ export function openDialog(agent: AgentKind, rows: string[]): Dialog | null {
       if (queued) rows = queued
       else rows = rows.slice(-8)
       if (queued || qwenWaits(last) || confirmation(rows)) label = PERMISSION
+      break
+    }
+    case 'copilot': {
+      const open = copilotNumberedDialog(rows)
+      if (open) {
+        rows = open.rows
+        label = QUESTION
+      } else if (last.trim() === '↑/↓ to navigate · enter to select' && rows.at(-4)?.trim() === 'What account do you want to log into?') {
+        rows = rows.slice(-4)
+        label = QUESTION
+      }
       break
     }
     case 'opencode': {
