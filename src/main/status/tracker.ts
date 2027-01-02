@@ -129,23 +129,25 @@ export class StatusTracker {
 
   /** Raw output arrived. Only counts as activity. Copilot is the exception: its welcome picture never stops moving, so only its parsed screen may speak. */
   onOutput(chunk: string): SessionStatus | null {
-    if (this.isFinal() || this.agent === 'copilot') return null
     // For a program Regatta does not know, the bell alone is a sign of life too.
     const rang = !this.screenGuesses && chunk.includes('\x07')
-    if (!hasVisibleText(chunk) && !rang) return null
+    if (this.isFinal() || (!hasVisibleText(chunk) && !rang)) return null
     const t = this.now()
-    this.lastOutputAt = t
-    if (this.hookAuthority(t)) return null
     const submittedRecently = this.lastSubmitAt > 0 && t - this.lastSubmitAt <= this.submitWindowMs
     const s = this.status.state
     const answers = this.agent !== 'shell' && t >= this.touchedAt && t - this.touchedAt <= ECHO_MS
+    if (this.agent === 'copilot') {
+      // The moving welcome picture is neither work nor the echo of a key. Echo still counts for undo steps.
+      if (s === 'working' && this.echo && !answers) this.echo = false
+      else if (answers && (s === 'quiet' || ((s === 'starting' || s === 'idle') && submittedRecently))) this.echo = true
+      return null
+    }
+    this.lastOutputAt = t
+    if (this.hookAuthority(t)) return null
     if (s === 'working' && this.echo && !answers) {
       this.echo = false
       return this.status
     }
-    // Copilot can wake itself when a background shell or helper finishes. Its hooks do not report that turn,
-    // so visible output that is not echo of a key is the only sign of it.
-    if (this.agent === 'copilot' && s === 'idle' && !answers) return this.set('working', 'printing output', 'output')
     if (answers && (s === 'quiet' || ((s === 'starting' || s === 'idle') && submittedRecently))) {
       this.set('working', 'printing output', 'output')
       this.echo = true
