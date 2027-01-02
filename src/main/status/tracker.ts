@@ -180,9 +180,10 @@ export class StatusTracker {
     }
 
     // A dialog can stay on screen for a moment after the answer. Once it is gone, the same words are a new question.
+    const dialogRows = this.agent === 'qwen' || this.agent === 'grok' ? filled.slice(-13) : this.agent === 'copilot' ? filled.slice(-32) : recent
     const dialog = openDialog(
       this.agent,
-      (this.agent === 'qwen' || this.agent === 'grok' ? filled.slice(-13) : recent).map((r) => r.text)
+      dialogRows.map((r) => r.text)
     )
     this.liveDialog = dialog?.text ?? null
     if (!dialog) this.answeredDialog = null
