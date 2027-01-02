@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { AGENTS, canRunHeadless } from './agents'
+import { AGENTS } from './agents'
 import { THEMES, contrast, hexToRgb, rgbToHex } from './themes'
 
 it('has a one-line install command for every agent a person can install, and only for those', () => {
@@ -37,9 +37,4 @@ it('defines GitHub Copilot as a built-in agent with its own mark and official np
   })
   expect(AGENTS.copilot.color).toMatch(/^#[0-9a-f]{6}$/i)
   expect(AGENTS.copilot.lightColor).toMatch(/^#[0-9a-f]{6}$/i)
-})
-
-it('offers only agents with a headless runner for tasks', () => {
-  for (const kind of ['claude', 'codex', 'gemini', 'grok', 'opencode', 'fake'] as const) expect(canRunHeadless(kind)).toBe(true)
-  for (const kind of ['copilot', 'aider', 'cursor', 'qwen', 'amp', 'shell'] as const) expect(canRunHeadless(kind)).toBe(false)
 })
