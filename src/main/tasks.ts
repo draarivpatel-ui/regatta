@@ -4,7 +4,7 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { isBuiltInAgentKind } from '../shared/agents'
+import { agentDefinition, canRunTasks, isBuiltInAgentKind } from '../shared/agents'
 import type { CheckSpec, HeatState } from '../shared/heats'
 import type { StartHeatOptions } from '../shared/ipc'
 import type { AgentKind } from '../shared/types'
@@ -98,14 +98,17 @@ export class TaskStore {
       return this.sendBack(id, patch.note)
     }
     if (!isEditable(found.status)) throw new Error('A task can be edited only while it is to do, failed or stopped.')
+    const assignee = patch.assignee ?? found.assignee
+    const sameAgent =
+      found.assignee.kind === 'agent' && assignee.kind === 'agent' && assignee.agent === found.assignee.agent
     const merged = validate({
       title: patch.title ?? found.title,
       prompt: patch.prompt ?? found.prompt,
-      assignee: patch.assignee ?? found.assignee,
+      assignee,
       backups: patch.backups ?? found.backups,
       checks: patch.checks ?? found.checks,
       note: patch.note ?? found.note
-    })
+    }, sameAgent)
     this.tasks = this.tasks.map((task) =>
       task.id === id ? { ...task, ...merged, updatedAt: this.clock() } : task
     )
@@ -302,7 +305,7 @@ function isEditable(status: TaskStatus): boolean {
   return EDITABLE_STATUSES.includes(status)
 }
 
-function validate(input: NewTask): NewTask {
+function validate(input: NewTask, keepAssignee = false): NewTask {
   const title = (input.title ?? '').trim()
   const prompt = (input.prompt ?? '').trim()
   const note = (input.note ?? '').trim()
@@ -314,11 +317,15 @@ function validate(input: NewTask): NewTask {
   if (!assignee || (assignee.kind !== 'agent' && assignee.kind !== 'crew')) throw new Error('Pick an agent or a crew member.')
   if (assignee.kind === 'agent') {
     if (!isBuiltInAgentKind(assignee.agent)) throw new Error('Pick an agent Regatta knows.')
+    if (!keepAssignee && !canRunTasks(assignee.agent)) throw new Error(`${agentDefinition(assignee.agent).name} cannot run tasks.`)
   } else if (!assignee.teammateId || !assignee.teammateId.trim()) {
     throw new Error('Pick a crew member.')
   }
   const backups = Array.isArray(input.backups) ? [...new Set(input.backups)] : []
-  for (const kind of backups) if (!isBuiltInAgentKind(kind)) throw new Error('Pick agents Regatta knows.')
+  for (const kind of backups) {
+    if (!isBuiltInAgentKind(kind)) throw new Error('Pick agents Regatta knows.')
+    if (!canRunTasks(kind)) throw new Error(`${agentDefinition(kind).name} cannot run tasks.`)
+  }
   if (backups.length > 3) throw new Error('Take at most three backups (four attempts in all).')
   const checks = (Array.isArray(input.checks) ? input.checks : []).map((check) => ({
     name: (check.name ?? '').trim(),

@@ -247,10 +247,42 @@ describe('TaskStore create, edit, remove', () => {
     expect(() => store.create(input({ title: 'x'.repeat(121) }), 'you')).toThrow(/120 characters/)
     expect(() => store.create(input({ assignee: { kind: 'crew', teammateId: '  ' } as Task['assignee'] }), 'you')).toThrow(/crew member/)
     expect(() => store.create(input({ assignee: { kind: 'agent', agent: 'nope' as AgentKind } }), 'you')).toThrow(/Regatta knows/)
+    expect(() => store.create(input({ assignee: { kind: 'agent', agent: 'copilot' } }), 'you')).toThrow(/cannot run tasks/)
+    expect(() => store.create(input({ backups: ['copilot'] }), 'you')).toThrow(/cannot run tasks/)
     expect(() => store.create(input({ checks: [{ name: 'test', command: ' ', kind: 'required' }] }), 'you')).toThrow(/name and a command/)
     expect(() => store.create(input({ checks: [CHECKS[0]!, { ...CHECKS[0]! }] }), 'you')).toThrow(/share the name test/)
     expect(() => store.create(input({ backups: ['codex', 'gemini', 'grok', 'opencode'] }), 'you')).toThrow(/three backups/)
     expect(store.list()).toHaveLength(0)
+  })
+
+  it('keeps an already saved pane-only assignee unchanged, but refuses a new one', () => {
+    const dir = tempDir()
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, 'tasks.json'),
+      JSON.stringify([
+        {
+          id: 'saved-copilot',
+          title: 'Old Copilot task',
+          prompt: 'Document the setup.',
+          assignee: { kind: 'agent', agent: 'copilot' },
+          backups: [],
+          checks: [],
+          status: 'todo',
+          heatId: null,
+          createdBy: 'mcp',
+          createdAt: 5,
+          updatedAt: 5,
+          note: ''
+        }
+      ]),
+      'utf8'
+    )
+    const { store } = harness(dir)
+    const edited = store.update('saved-copilot', { title: 'Renamed Copilot task' })
+    expect(pick(edited, 'saved-copilot').assignee).toEqual({ kind: 'agent', agent: 'copilot' })
+    expect(() => store.update('saved-copilot', { assignee: { kind: 'agent', agent: 'shell' } })).toThrow(/cannot run tasks/)
+    expect(pick(store.list(), 'saved-copilot').assignee).toEqual({ kind: 'agent', agent: 'copilot' })
   })
 
   it('edits the words and the plan, and never the tracked fields', () => {

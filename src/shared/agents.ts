@@ -220,6 +220,16 @@ export function customAgentDefinition(config: CustomAgentConfig): AgentDefinitio
   }
 }
 
+const TASK_AGENT_KINDS = new Set<BuiltInAgentKind>(['claude', 'codex', 'gemini', 'grok', 'opencode', 'fake'])
+
+/**
+ * Whether Regatta can run this agent without a pane and measure the tokens of that run.
+ * Tasks, heats, flows, night watch and budgets all use this one answer.
+ */
+export function canRunTasks(kind: AgentKind): boolean {
+  return isBuiltInAgentKind(kind) && TASK_AGENT_KINDS.has(kind)
+}
+
 export const AGENT_ORDER: AgentKind[] = [
   'claude',
   'codex',

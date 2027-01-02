@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
-import { agentDefinition, isCustomAgentKind } from '@shared/agents'
+import { agentDefinition, canRunTasks, isCustomAgentKind } from '@shared/agents'
 import type { CheckSpec } from '@shared/heats'
 import type { Teammate } from '@shared/chat'
 import type { AgentKind, DetectedAgent } from '@shared/types'
@@ -31,8 +31,6 @@ interface TaskDraft {
   note: string
 }
 
-const taskAgent = (kind: AgentKind): boolean => kind !== 'copilot'
-
 function draftOf(task: Task | null, installed: DetectedAgent[], teammates: Teammate[]): TaskDraft {
   const first = installed[0]?.kind ?? 'claude'
   if (task) {
@@ -40,9 +38,9 @@ function draftOf(task: Task | null, installed: DetectedAgent[], teammates: Teamm
       title: task.title,
       prompt: task.prompt,
       kind: task.assignee.kind,
-      agent: task.assignee.kind === 'agent' && taskAgent(task.assignee.agent) ? task.assignee.agent : first,
+      agent: task.assignee.kind === 'agent' ? task.assignee.agent : first,
       teammateId: task.assignee.kind === 'crew' ? task.assignee.teammateId : (teammates[0]?.id ?? ''),
-      backups: task.backups.filter(taskAgent),
+      backups: task.backups.filter(canRunTasks),
       checks: task.checks.map((check) => ({ ...check })),
       note: task.note
     }
@@ -70,8 +68,8 @@ interface TaskEditorProps {
 }
 
 export function TaskEditor({ task, agents, teammates: crew, saving, serverError, onSave, onClose }: TaskEditorProps): React.JSX.Element {
-  const installed = agents.filter((agent) => agent.installed && !isCustomAgentKind(agent.kind) && taskAgent(agent.kind))
-  const teammates = crew.filter((mate) => taskAgent(mate.agent))
+  const installed = agents.filter((agent) => agent.installed && !isCustomAgentKind(agent.kind) && canRunTasks(agent.kind))
+  const teammates = crew.filter((mate) => canRunTasks(mate.agent))
   const [draft, setDraft] = useState<TaskDraft>(() => draftOf(task, installed, teammates))
   const [localError, setLocalError] = useState<string | null>(null)
 
@@ -85,6 +83,12 @@ export function TaskEditor({ task, agents, teammates: crew, saving, serverError,
   const agentChoices = installed.length > 0
     ? installed.map((agent) => ({ kind: agent.kind, name: agent.name }))
     : [{ kind: draft.agent, name: agentDefinition(draft.agent).name ?? draft.agent }]
+  if (draft.kind === 'agent' && !canRunTasks(draft.agent)) {
+    const marked = { kind: draft.agent, name: `${agentDefinition(draft.agent).name ?? draft.agent} (cannot run tasks)` }
+    const at = agentChoices.findIndex((agent) => agent.kind === draft.agent)
+    if (at === -1) agentChoices.unshift(marked)
+    else agentChoices[at] = marked
+  }
   const patchCheck = (index: number, patch: Partial<CheckSpec>): void =>
     set({ checks: draft.checks.map((check, i) => (i === index ? { ...check, ...patch } : check)) })
 
