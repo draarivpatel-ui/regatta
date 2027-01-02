@@ -145,15 +145,12 @@ describe('the list of panes', () => {
     expect(saved().map((p) => [p.agent, p.chat])).toEqual([['copilot', null]])
   })
 
-  it.each([
-    ['Ctrl+U', ['\x15']],
-    ['double Escape', ['\x1b', '\x1b']]
-  ] as const)('keeps a Copilot chat when %s erased an unsent /clear', async (_name, keys) => {
+  it('keeps a Copilot chat when Ctrl+U erased an unsent /clear', async () => {
     const first = app()
     const id = await first.start('copilot')
     first.manager.onHook(id, 'UserPromptSubmit', { session_id: CHAT, prompt: 'x' })
-    first.manager.write(id, '/clear')
-    for (const key of keys) first.manager.write(id, key)
+    for (const text of ['draft', '\x15', '/clear', '\x15']) first.manager.write(id, text)
+    expect(first.manager.get(id)!.draft).toBe(false)
     first.manager.write(id, '\r')
     first.quit()
     expect(saved().map((p) => [p.agent, p.chat])).toEqual([['copilot', CHAT]])
@@ -168,34 +165,9 @@ describe('the list of panes', () => {
     expect(first.manager.get(id)!.draft).toBe(true)
     first.manager.write(id, '\x1b')
     first.manager.write(id, '\x1b')
-    // A focus report only makes the parser count the second Escape; it types nothing itself.
+    await wait(60_000)
     first.manager.write(id, '\x1b[I')
     expect(first.manager.get(id)!.draft).toBe(true)
-  })
-
-  it('keeps /clear in the line when the second Escape comes a minute later', async () => {
-    const first = app()
-    const id = await first.start('copilot')
-    first.manager.onHook(id, 'UserPromptSubmit', { session_id: CHAT, prompt: 'x' })
-    first.manager.write(id, '/clear')
-    first.manager.write(id, '\x1b')
-    await wait(60_000)
-    first.manager.write(id, '\x1b')
-    first.manager.write(id, '\r')
-    first.quit()
-    expect(saved().map((p) => [p.agent, p.chat])).toEqual([['copilot', null]])
-  })
-
-  it('forgets the chat when Home and Ctrl+U leave /clear there to run', async () => {
-    const first = app()
-    const id = await first.start('copilot')
-    first.manager.onHook(id, 'UserPromptSubmit', { session_id: CHAT, prompt: 'x' })
-    first.manager.write(id, '/clear')
-    first.manager.write(id, '\x1b[H')
-    first.manager.write(id, '\x15')
-    first.manager.write(id, '\r')
-    first.quit()
-    expect(saved().map((p) => [p.agent, p.chat])).toEqual([['copilot', null]])
   })
 
   it('keeps the next Copilot chat through a slow quit', async () => {

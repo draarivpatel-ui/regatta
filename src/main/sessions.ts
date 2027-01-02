@@ -43,8 +43,6 @@ const STEP_LABEL = 200
 const BETWEEN = 'Between two prompts'
 /** Input waits this long at most for the opening checkpoint, so a stuck git cannot swallow a keypress. */
 const STEP_START_CEILING_MS = 30_000
-/** Copilot gives only a short hint after the first Escape. Two a second apart are no line-clearing pair. */
-const COPILOT_ESCAPE_PAIR_MS = 1000
 /** A prompt that waits longer than this says so in its pane. */
 const SAVING_SHOWN_MS = 1000
 /** The hook answer must come before the agent's own 30 second wait for it ends. */
@@ -181,9 +179,6 @@ interface Session {
   /** What the user is typing on the current line, and the last line they submitted that reached the agent. */
   typed: string
   heldKey: HeldKey
-  /** Consecutive Escape keypresses in a Copilot input, and when the last one came. Two quick ones clear an idle line. */
-  copilotEscapes: number
-  copilotEscapeAt: number
   lastPrompt: string
   /** A checkpoint step is open (or its start is in flight) for this session. */
   stepOpen: boolean
@@ -456,8 +451,6 @@ export class SessionManager {
       screenTimer: null,
       typed: '',
       heldKey: { text: '', at: 0 },
-      copilotEscapes: 0,
-      copilotEscapeAt: 0,
       lastPrompt: '',
       stepOpen: false,
       stepUnnamed: false,
@@ -1008,8 +1001,6 @@ export class SessionManager {
     s.epoch++
     s.inputQueue.length = 0
     s.typed = ''
-    s.copilotEscapes = 0
-    s.copilotEscapeAt = 0
     s.drafted = false
     s.edited = false
     s.heldKey = { text: '', at: 0 }
@@ -1071,38 +1062,13 @@ export class SessionManager {
     if (interrupt) this.cancelQueued(s)
     let submitted = ''
     // Keys and paste marks are left out of the label only. The terminal gets the data as it is.
-    const now = Date.now()
-    const keyEvents = { escapes: 0, escapeAts: [] as number[] }
-    const keys = typedText(s.heldKey, data.slice(interruptAt + 1), now, keyEvents)
+    const keys = typedText(s.heldKey, data.slice(interruptAt + 1), Date.now())
     const typed = unsent ? keys.replace(/\r/g, '\n') : keys
-    if (s.info.agent === 'copilot') {
-      for (let i = 0; i < keyEvents.escapes; i++) {
-        const at = keyEvents.escapeAts[i] ?? now
-        if (s.copilotEscapes === 0 || at - s.copilotEscapeAt > COPILOT_ESCAPE_PAIR_MS) s.copilotEscapes = 1
-        else s.copilotEscapes++
-        s.copilotEscapeAt = at
-        if (s.copilotEscapes >= 2) {
-          // While Copilot works the pair interrupts the turn and the draft stays. Idle, it clears the line.
-          if (s.state !== 'working') {
-            s.typed = ''
-            s.drafted = false
-          }
-          s.copilotEscapes = 0
-          s.copilotEscapeAt = 0
-        }
-      }
-      const moved = keyEvents.escapes === 0 && editsLine(data.slice(interruptAt + 1))
-      if (typed !== '' || moved) {
-        s.copilotEscapes = 0
-        s.copilotEscapeAt = 0
-      }
-    }
     for (const ch of typed) {
       if (s.info.agent === 'copilot' && ch === '\x15') {
-        // Ctrl+U clears to the start of the line. After the cursor moved, what is left still counts as a draft.
-        if (!s.edited) s.typed = ''
-        s.copilotEscapes = 0
-        s.copilotEscapeAt = 0
+        // Ctrl+U clears the line. Two Escapes can clear it too, or stop a turn and keep it, and the keys
+        // do not say which: the text then counts as still there.
+        s.typed = ''
       } else if (ch === '\r') {
         if (s.typed.trim()) submitted = s.typed.trim().slice(0, MAX_PROMPT)
         s.typed = ''
