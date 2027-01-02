@@ -190,7 +190,7 @@ describe('StatusTracker: GitHub Copilot with hooks', () => {
     expect(s.get().state).toBe('waiting')
   })
 
-  it('reads output after a copilot turn rested as work again, without a hook or key', () => {
+  it('reads a copilot working screen after output as work again, without a hook or key', () => {
     const c = clock()
     const s = new StatusTracker('copilot', 'hooks', { now: c.now, quietAfterMs: 8000 })
     s.onInput('fix it\r')
@@ -200,7 +200,31 @@ describe('StatusTracker: GitHub Copilot with hooks', () => {
     expect(s.tick()).toMatchObject({ state: 'idle' })
     c.advance(1000)
     s.onOutput('background answer\r\n')
-    expect(s.get()).toMatchObject({ state: 'working', reason: 'printing output' })
+    expect(s.get().state).toBe('idle')
+    s.onScreen(`background answer\nesc to cancel\n${input}`)
+    expect(s.get()).toMatchObject({ state: 'working', reason: 'busy (shows esc to interrupt)' })
+    c.advance(7000)
+    s.onOutput('still going\r\n')
+    s.onScreen(`background answer\nstill going\nesc to cancel\n${input}`)
+    c.advance(7000)
+    expect(s.tick()).toBeNull()
+    expect(s.get().state).toBe('working')
+  })
+
+  it('does not take the copilot welcome picture that never stops moving for work', () => {
+    const c = clock()
+    const s = new StatusTracker('copilot', 'hooks', { now: c.now, quietAfterMs: 8000 })
+    s.onInput('hello\r')
+    for (const frame of ['█ ▘▝ ▐', ' ▘▝ █', '╴╶', '  ']) {
+      c.advance(1000)
+      s.onOutput(`\x1b[5;6H${frame}`)
+      s.onScreen(`${frame}\n${wideInput}`)
+    }
+    c.advance(4000)
+    expect(s.tick()).toMatchObject({ state: 'idle', reason: 'at its input box' })
+    s.onOutput('\x1b[7;6H▘▝')
+    s.onScreen(`▘▝\n${wideInput}`)
+    expect(s.get().state).toBe('idle')
   })
 })
 

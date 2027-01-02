@@ -127,11 +127,12 @@ export class StatusTracker {
     return this.bare
   }
 
-  /** Raw output arrived. Only counts as activity. */
+  /** Raw output arrived. Only counts as activity. Copilot is the exception: its welcome picture never stops moving, so only its parsed screen may speak. */
   onOutput(chunk: string): SessionStatus | null {
+    if (this.isFinal() || this.agent === 'copilot') return null
     // For a program Regatta does not know, the bell alone is a sign of life too.
     const rang = !this.screenGuesses && chunk.includes('\x07')
-    if (this.isFinal() || (!hasVisibleText(chunk) && !rang)) return null
+    if (!hasVisibleText(chunk) && !rang) return null
     const t = this.now()
     this.lastOutputAt = t
     if (this.hookAuthority(t)) return null
@@ -225,6 +226,8 @@ export class StatusTracker {
       if (seconds !== null && seconds >= this.workedFor && sinceEnd < LATE_PAINT_MS && !this.queuedSubmit) return null
       if (seconds !== null) this.workedFor = seconds
       if (working) {
+        // Copilot's raw output is not activity (its welcome picture never stops moving), but a working screen is.
+        if (this.agent === 'copilot') this.lastOutputAt = t
         if (Number.isFinite(this.turnEndedAt)) this.queuedSubmit = false
         return this.set('working', working.label, 'output')
       }
