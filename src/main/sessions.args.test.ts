@@ -9,11 +9,11 @@ import { createWorktree } from './git'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DetectedAgent } from '../shared/types'
 
-const spawned: { file: string; args: string[] }[] = []
+const spawned: { file: string; args: string[]; env?: Record<string, string> }[] = []
 
 vi.mock('@lydell/node-pty', () => ({
-  spawn: vi.fn((file: string, args: string[]) => {
-    spawned.push({ file, args })
+  spawn: vi.fn((file: string, args: string[], opts?: { env?: Record<string, string> }) => {
+    spawned.push({ file, args, env: opts?.env })
     return { pid: 4242, write: vi.fn(), resize: vi.fn(), kill: vi.fn(), onData: () => {}, onExit: () => {} }
   })
 }))
@@ -76,6 +76,30 @@ describe('extra arguments for a pane', () => {
   it('adds nothing without the dependency', async () => {
     await setup(agent('claude', 'hooks')).create({ agent: 'claude', cols: 80, rows: 24 })
     expect(spawned[0]!.args).toEqual(['--base', '--settings', '{"hooks":{}}'])
+  })
+
+  it('starts Copilot with its temporary hook plugin and localhost hooks enabled only in that pane', async () => {
+    const cleanup = vi.fn()
+    const copilotPlugin = vi.fn(() => ({ dir: '/tmp/regatta-copilot-test-plugin', cleanup }))
+    const manager = new SessionManager({
+      env: () => ({}),
+      agents: () => [agent('copilot' as never, 'hooks')],
+      hooks: { copilotPlugin } as never,
+      workspaceRoot: () => '/tmp',
+      emit: () => {},
+      quietAfterSec: () => 60,
+      createWorktree: async () => {
+        throw new Error('not used')
+      },
+      extraArgs: () => ['--additional-mcp-config', '{}']
+    })
+    managers.push(manager)
+    await manager.create({ agent: 'copilot' as never, cols: 80, rows: 24 })
+    expect(copilotPlugin).toHaveBeenCalledOnce()
+    expect(spawned[0]!.args).toEqual(['--base', '--plugin-dir', '/tmp/regatta-copilot-test-plugin', '--additional-mcp-config', '{}'])
+    expect(spawned[0]!.env).toMatchObject({ COPILOT_HOOK_ALLOW_LOCALHOST: '1' })
+    manager.disposeAll()
+    expect(cleanup).toHaveBeenCalledOnce()
   })
 })
 

@@ -34,7 +34,7 @@ vi.mock('@lydell/node-pty', () => ({
   }
 }))
 
-const { PaneList, PANES_FILE, isOwnCodexChat, markRemovedAccount, readPanesFile, removePanesFiles, savedFolders } = await import('./saved-panes')
+const { PaneList, PANES_FILE, isOwnCodexChat, markRemovedAccount, readPanesFile, removePanesFiles, resumeArgs, savedFolders } = await import('./saved-panes')
 const { SessionManager } = await import('./sessions')
 
 const CHAT = '550e8400-e29b-41d4-a716-446655440000'
@@ -65,8 +65,8 @@ function app(saving = true, codexHome = join(dir, 'codex')) {
   const list = new PaneList({ dir, codexHome: () => codexHome })
   const manager = new SessionManager({
     env: () => ({ SECRET_TOKEN: 'key-in-the-environment' }),
-    agents: () => [agent('claude'), agent('codex'), agent('gemini'), agent('shell')],
-    hooks: { claudeSettings: () => '{}', codexArgs: () => ['-c', 'notify=["x"]'] } as never,
+    agents: () => [agent('claude'), agent('codex'), { ...agent('gemini'), kind: 'copilot' as never, name: 'GitHub Copilot', short: 'copilot', command: 'copilot', signals: 'hooks' }, agent('gemini'), agent('shell')],
+    hooks: { claudeSettings: () => '{}', codexArgs: () => ['-c', 'notify=["x"]'], copilotPlugin: () => ({ dir: '/tmp/regatta-copilot-test-plugin', cleanup: () => {} }) } as never,
     workspaceRoot: () => dir,
     emit: () => undefined,
     quietAfterSec: () => 60,
@@ -119,6 +119,19 @@ describe('the list of panes', () => {
     quit()
     await wait(700)
     expect(saved().map((p) => p.agent)).toEqual(['claude', 'shell'])
+  })
+
+
+  it('knows how Copilot resumes a chat by id', () => {
+    expect(resumeArgs('copilot' as never, CHAT)).toEqual([`--resume=${CHAT}`])
+  })
+
+  it('learns a Copilot chat id from its hook and saves it', async () => {
+    const first = app()
+    const id = await first.start('copilot' as never)
+    first.manager.onHook(id, 'UserPromptSubmit', { session_id: CHAT, prompt: 'x' })
+    first.quit()
+    expect(saved().map((p) => [p.agent, p.chat])).toEqual([['copilot', CHAT]])
   })
 
   it('keeps the place and the chat of a pane that is started again', async () => {

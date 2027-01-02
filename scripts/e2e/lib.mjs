@@ -36,7 +36,7 @@ export const repo = fileURLToPath(new URL('../..', import.meta.url))
 const standinsDir = join(repo, 'scripts', 'e2e', 'standins')
 
 /** The command each agent runs as (src/shared/agents.ts). The world test fails if this list drifts. */
-export const AGENT_COMMANDS = ['claude', 'codex', 'gemini', 'grok', 'cursor-agent', 'aider', 'opencode', 'qwen', 'amp']
+export const AGENT_COMMANDS = ['claude', 'codex', 'copilot', 'gemini', 'grok', 'cursor-agent', 'aider', 'opencode', 'qwen', 'amp']
 /** The service CLIs that get a stand-in (src/main/services.ts). The world test fails if this list drifts. */
 export const SERVICE_COMMANDS = ['gh', 'glab', 'stripe', 'wrangler', 'supabase', 'vercel']
 /** Services left without a stand-in and hidden from PATH, so one row always reads "Not installed". */
