@@ -74,6 +74,35 @@ const COPILOT_KEYS = /^↑\/↓ to navigate · enter to select · esc to cancel\
 function copilotNumberedDialog(rows: string[]): boolean {
   const keys = rows.findLastIndex((row) => COPILOT_KEYS.test(unframed(row).trim()))
   if (keys === -1) return false
+
+  // The live dialog ends at its own bottom frame. Copilot's input and status rows stay below it, so
+  // ignore that fixed chrome before measuring where the frame is. Once output or another prompt follows,
+  // the frame in the rows above is only what the answer left behind.
+  let end = rows.length
+  while (end > 0 && rows[end - 1]!.trim() === '') end--
+  let status = -1
+  for (let i = end - 1; i >= Math.max(0, end - 4); i--) {
+    if (unframed(rows[i]!).includes('← open sidebar')) {
+      status = i
+      break
+    }
+  }
+  if (status >= 3) {
+    const rule = (row: string | undefined): boolean => row !== undefined && /^[─━\s]+$/u.test(unframed(row).trim())
+    const input = (row: string | undefined): boolean => row !== undefined && /^❯(?:\s|$)/u.test(unframed(row).trim())
+    if (rule(rows[status - 1]) && input(rows[status - 2]) && rule(rows[status - 3])) {
+      // There are at most two status lines above the input box in the live interface.
+      for (let i = status - 4; i >= Math.max(0, status - 6); i--) {
+        if (rows[i]!.trimStart().startsWith('╰')) {
+          end = i + 1
+          break
+        }
+      }
+    }
+  }
+  end--
+  if (end < keys || end - keys > 1) return false
+
   let next = 0
   let count = 0
   let pointers = 0
