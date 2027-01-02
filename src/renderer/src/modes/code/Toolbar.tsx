@@ -189,6 +189,7 @@ function NewPaneMenuItems({ close, pane, starting, setStarting }: {
   const pickFolder = useSessions((s) => s.pickFolder)
   const [choice, setChoice] = useState<{ path: string } | null>(null)
   const folder = choice?.path
+  const menuRef = useRef<HTMLDivElement>(null)
   const inFlight = useRef(false)
   const [isolate, setIsolate] = useState(false)
   const [showRecents, setShowRecents] = useState(false)
@@ -225,13 +226,15 @@ function NewPaneMenuItems({ close, pane, starting, setStarting }: {
   const checkedChoices = [...new Set([...visibleChoices, ...(showRecents ? hiddenRecents : [])])]
   const checkedKey = checkedChoices.filter((path) => path !== target).join('\0')
 
-  // A timed-out check cannot confirm an old missing-folder warning.
-  const noteFolderAnswer = useCallback((path: string, answer: 'folder' | 'missing' | 'not-folder' | 'unknown'): void => {
+  // A definitive answer is the only one that changes a row. The one look that follows a pick may
+  // drop a stale warning when the disk cannot answer; the two second looks may not, or a slow disk blinks it.
+  const noteFolderAnswer = useCallback((path: string, answer: 'folder' | 'missing' | 'not-folder' | 'unknown', unknownClears = false): void => {
     setMissingFolders((now) => {
       if (answer === 'missing' || answer === 'not-folder') {
         if (now[path] === answer) return now
         return { ...now, [path]: answer }
       }
+      if (answer === 'unknown' && !unknownClears) return now
       if (!(path in now)) return now
       const next = { ...now }
       delete next[path]
@@ -253,11 +256,14 @@ function NewPaneMenuItems({ close, pane, starting, setStarting }: {
   useEffect(() => {
     if (!target) return
     let alive = true
+    let first = true
     let timer: ReturnType<typeof setTimeout>
     const look = async (): Promise<void> => {
+      const afterPick = first
+      first = false
       const answer = await bridge.invoke('folder:state', target, true).catch(() => 'unknown' as const)
       if (!alive) return
-      noteFolderAnswer(target, answer)
+      noteFolderAnswer(target, answer, afterPick)
       timer = setTimeout(look, 2000)
     }
     void look()
@@ -269,14 +275,23 @@ function NewPaneMenuItems({ close, pane, starting, setStarting }: {
 
   const start = async (kind: Parameters<typeof createSession>[0]): Promise<void> => {
     if (!target || starting || inFlight.current) return
+    const menuElement = menuRef.current
     inFlight.current = true
     setStarting(true)
     const fromPane = choice ? undefined : verified ?? undefined
+    let started: Awaited<ReturnType<typeof createSession>> | null = null
     try {
-      if (await createSession(kind, target, isolate, fromPane)) close()
+      started = await createSession(kind, target, isolate, fromPane)
+      // A closed menu is gone even when the person opened it again meanwhile: that new menu is not the one that started this.
+      if (started && menuElement?.isConnected !== false) close()
     } finally {
       inFlight.current = false
       setStarting(false)
+    }
+    if (!started) {
+      setTimeout(() => {
+        menuElement?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
+      }, 0)
     }
   }
 
@@ -379,7 +394,7 @@ function NewPaneMenuItems({ close, pane, starting, setStarting }: {
   )
 
   return (
-    <div className="max-h-[calc(100vh-64px)] overflow-y-auto">
+    <div ref={menuRef} className="max-h-[calc(100vh-64px)] overflow-y-auto">
       {severalProjects ? (
         <>
           {projectSection}
