@@ -156,13 +156,22 @@ describe('StatusTracker: GitHub Copilot with hooks', () => {
     s.onScreen(permission)
     expect(s.get().state).toBe('waiting')
     s.onInput(key)
-    expect(s.get().state).toBe('waiting')
+    expect(s.get().state).toBe('working')
     c.advance(100)
     s.onOutput(' ● Operation cancelled by user\r\n')
     s.onScreen(input)
     expect(s.get().state).toBe('working')
     c.advance(8000)
     expect(s.tick()).toMatchObject({ state: 'idle', reason: 'at its input box' })
+  })
+
+  it('does not take a digit without a choice in the copilot dialog as its answer', () => {
+    const s = new StatusTracker('copilot', 'hooks')
+    s.onInput('fix it\r')
+    s.onScreen(permission)
+    expect(s.get().state).toBe('waiting')
+    s.onInput('4')
+    expect(s.get().state).toBe('waiting')
   })
 })
 

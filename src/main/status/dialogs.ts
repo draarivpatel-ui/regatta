@@ -132,6 +132,7 @@ function copilotNumberedDialog(rows: string[]): { rows: string[] } | null {
   }
   if (first === -1 || count < 2 || pointers !== 1) return null
 
+  const trust = copilotCompact(rows.slice(0, bottom).join('')).includes('doyoutrustthefiles')
   let inputAt = -1
   for (let at = bottom + 1; at + 2 < rows.length; at++) {
     if (copilotRule(rows[at]) && copilotInput(rows[at + 1]) && copilotRule(rows[at + 2])) {
@@ -141,9 +142,11 @@ function copilotNumberedDialog(rows: string[]): { rows: string[] } | null {
   }
   if (inputAt !== -1) {
     // Copilot leaves at most two interface rows (the sign-in line and the folder line) above its input box.
-    // Anything more is output, so the frame is only what an answer left behind.
+    // In a narrow pane those rows wrap. The folder-trust question can only stand there before the first turn,
+    // so those wrapped rows are still its chrome. After any later question, more rows are output and the frame
+    // is only what an answer left behind.
     const between = rows.slice(bottom + 1, inputAt).filter((row) => row.trim() !== '' && !FRAME.test(row))
-    if (between.length > 2) return null
+    if (!trust && between.length > 2) return null
   } else if (!rows.slice(bottom + 1).every((row) => row.trim() === '' || FRAME.test(row) || unframed(row).includes('awaiting approval'))) {
     return null
   }
