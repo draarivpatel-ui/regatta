@@ -23,8 +23,8 @@ export function folderAnswer<T>(run: () => Promise<T>, isFolder: (value: T) => b
 
 export interface FolderExistsChecker {
   check: (path: string) => Promise<boolean>
-  /** The detailed answer. By default a wait over 3 seconds is unknown for this caller; null waits for the disk. */
-  checkState: (path: string, timeoutMs?: number | null) => Promise<FolderState>
+  /** The detailed answer. By default a wait over 3 seconds is unknown for this caller. */
+  checkState: (path: string, timeoutMs?: number) => Promise<FolderState>
 }
 
 interface Entry {
@@ -100,16 +100,9 @@ export function createFolderExistsChecker(statFn: FolderStat = defaultStat, limi
     if (entry.queued && entry.waiters === 0) dropQueued(entry)
   }
 
-  const checkState = (path: string, timeoutMs?: number | null): Promise<FolderState> => {
+  const checkState = (path: string, timeoutMs?: number): Promise<FolderState> => {
     const entry = entryFor(path)
     entry.waiters++
-    if (timeoutMs === null) {
-      void entry.raw.then(
-        () => waiterDone(entry),
-        () => waiterDone(entry)
-      )
-      return entry.raw
-    }
     const wait = timeoutMs ?? WAITING_ROW_MS
     return new Promise((resolve) => {
       let settled = false

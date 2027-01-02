@@ -62,7 +62,7 @@ export function setGitFolderChecker(checker: FolderExistsChecker | null): void {
 
 /** The folder problem spawn or a negative rev-parse can hide, or null when the path is a folder or unknown. */
 async function gitFolderProblemAsync(cwd: string): Promise<GitFolderProblem | null> {
-  const state = await gitFolderChecker.checkState(cwd, null)
+  const state = await gitFolderChecker.checkState(cwd)
   if (state === 'not-folder') return 'path-not-folder'
   if (state === 'missing') return 'folder-missing'
   return null
@@ -82,7 +82,7 @@ async function spawnStartFailure(cwd: string): Promise<{ problem: GitFolderProbl
       ? `The path ${cwd} is not a folder.`
       : problem === 'folder-missing'
         ? `The folder ${cwd} is not there.`
-        : 'The git program is not there.'
+        : `The folder ${cwd} did not answer.`
   }
 }
 
@@ -609,7 +609,7 @@ function namesFromList(event: string, output: string): string[] {
     if (entry === 'hook from hookdir') return event
     // Every listed entry counts, a "disabled" one too: a hook's name may itself contain a tab, so
     // "disabled<TAB>name" cannot be trusted to mean disabled. Names are shown as git printed them.
-    const shown = entry.replace(/[\u0000-\u001f\u007f]/g, ' ').trim()
+    const shown = entry.replace(/[\^@-\^_\u007f]/g, ' ').trim()
     return `${event} (${shown || 'unnamed'})`
   })
 }
