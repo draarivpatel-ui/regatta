@@ -56,6 +56,14 @@ async function waitFor(t, label, fn, timeout = 15000) {
       last = String(err?.message ?? err).split('\n')[0]
     }
   }
+  try {
+    save(`debug-${label.replace(/\W+/g, '-').slice(0, 48)}`, `state=${await stateOf(t)}\n${await textOf(t)}`)
+    const id = await t.sessionId(0)
+    const raw = await t.win.evaluate((sessionId) => window.regatta.invoke('session:snapshot', sessionId), id)
+    writeFileSync(join(out, `debug-${label.replace(/\W+/g, '-').slice(0, 48)}.raw`), raw.data)
+  } catch {
+    // Debugging output must never hide the real failure.
+  }
   throw new Error(`${label} was not seen${last ? ` (${last})` : ''}`)
 }
 
@@ -235,7 +243,7 @@ async function providerTurnRun() {
       await pressInPane(t, 'Enter')
       await waitFor(t, 'the provider input screen after trust', async () => {
         const text = await textOf(t)
-        return !/Do you trust the files in this folder\?/.test(text) ? text : null
+        return !/Do you trust the files in this folder\?/.test(text) && /probe-provider\/probe-model/.test(text) ? text : null
       }, 60000)
       await t.waitForState(0, 'idle', 45000)
       await snapshot(t, 'provider-01-ready')
@@ -312,7 +320,7 @@ async function commandScreen(t, command, name, expectRe) {
   await typeSlash(t, command)
   const shown = await waitFor(t, `${command} screen`, async () => {
     const text = await textOf(t)
-    return differed(before, text) && expectRe.test(text) ? text : null
+    return differed(before, text) && expectRe.test(text) && !expectRe.test(before) ? text : null
   }, 12000)
   save(`${name}-shown`, `state=${await stateOf(t)}\n${shown}`)
   await t.shot(`${name}-shown`).catch(() => undefined)
@@ -351,13 +359,13 @@ async function enterAndRestartRun() {
     })
 
     await t.step('/login is shown and left without signing in', async () => {
-      const { shown, left } = await commandScreen(t, '/login', 'enter-05-login', /sign in|login|device|github\.com|browser|code/i)
+      const { shown, left } = await commandScreen(t, '/login', 'enter-05-login', /github enterprise|github\.com|choose.*account|device code|verification code/i)
       check('/login changed the real copilot screen', differed(shown, left) || differed(await textOf(t), shown), '')
       check('no sign-in completed in the invented home', !/signed in|logged in|authentication successful/i.test(await textOf(t)), '')
     })
 
     await t.step('/help is shown and left', async () => {
-      const { shown } = await commandScreen(t, '/help', 'enter-06-help', /help|command|shortcut|clear|login|exit/i)
+      const { shown } = await commandScreen(t, '/help', 'enter-06-help', /show full help|GLOBAL|shortcut/i)
       check('/help showed copilot help', /help|command|shortcut|clear|login|exit/i.test(shown), flatten(shown).slice(0, 120))
     })
 
