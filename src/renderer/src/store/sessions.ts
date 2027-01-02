@@ -2,7 +2,7 @@ import type { EventChannels } from '@shared/ipc'
 import { create } from 'zustand'
 import { registerAgentDefinitions } from '@shared/agents'
 import { getLayout } from '@shared/layouts'
-import type { AgentKind, DetectedAgent, ReturnedPane, ReturnedPanes, SessionInfo, WorkspaceInfo } from '@shared/types'
+import type { AgentKind, DetectedAgent, PaneProject, ReturnedPane, ReturnedPanes, SessionInfo, WorkspaceInfo } from '@shared/types'
 import { bridge } from '../lib/bridge'
 import { useAccounts } from './accounts'
 import { useUi } from './ui'
@@ -23,7 +23,7 @@ interface SessionsState {
   /** The "Ask before closing a pane" preference, cached from prefs. */
   confirmClosePane: boolean
   init: () => Promise<void>
-  createSession: (agent: AgentKind, cwd?: string, isolate?: boolean, fromPane?: string) => Promise<SessionInfo | null>
+  createSession: (agent: AgentKind, cwd?: string, isolate?: boolean, fromPane?: PaneProject) => Promise<SessionInfo | null>
   removeSession: (id: string, opts?: { force?: boolean }) => Promise<void>
   restartSession: (id: string) => Promise<void>
   /** The button of a pane from before a restart. */

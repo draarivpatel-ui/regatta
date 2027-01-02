@@ -51,6 +51,7 @@ import type {
   LaunchSetOptions,
   MemorySample,
   PaneNotice,
+  PaneProject,
   Prefs,
   ReturnedKind,
   ReturnedPanes,
@@ -71,7 +72,7 @@ export interface InvokeChannels {
   'agents:removeCustom': (id: CustomAgentKind) => DetectedAgent[]
   /** `problem` says what kept the search from being complete. */
   'agents:rescan': () => { agents: DetectedAgent[]; problem: string | null }
-  'session:project': (id: string) => string | null
+  'session:project': (id: string) => PaneProject | null
   'session:create': (opts: CreateSessionOptions) => SessionInfo
   'session:list': () => SessionInfo[]
   'session:snapshot': (id: string) => { data: string; end: number }

@@ -901,20 +901,39 @@ describe('release return faults', () => {
     expect(b.kinds()).toEqual(['other-project'])
   })
 
-  it('uses the open workspace for plus on a returned worktree whose project path was reused', async () => {
+  it('refuses plus on a returned worktree whose project path was reused', async () => {
     initGit(work)
     const lane = join(dir, 'lane')
     addWorktree(work, lane, 'saved-branch')
     plant(pane({ cwd: lane, worktree: lane, project: work, branch: 'saved-branch' }))
     const moved = join(dir, 'moved')
+    const { back, manager } = app({ root: moved, repositoryIdentity: realRepositoryIdentity })
+    const fromPane = (await manager.paneProject(back.state().panes[0]!.id))!
+    expect(fromPane?.project).toBe(work)
     renameSync(work, moved)
     git(moved, 'worktree', 'repair', lane)
     mkdirSync(work)
     initGit(work)
-    const { back, manager } = app({ root: moved, repositoryIdentity: realRepositoryIdentity })
-    const fromPane = back.state().panes[0]!.id
-    const next = await manager.create({ agent: 'shell', cwd: work, fromPane, cols: 80, rows: 24 })
-    expect(next.cwd).toBe(moved)
+    await expect(manager.create({ agent: 'shell', cwd: work, fromPane, cols: 80, rows: 24 })).rejects.toThrow('can no longer confirm')
+    expect(spawned).toHaveLength(0)
+  })
+
+  it.each([true, false])('refuses a returned pane link retargeted after lookup (same repository %s)', async (same) => {
+    initGit(work)
+    const link = join(dir, 'linked')
+    symlinkSync(work, link, 'dir')
+    plant(pane({ cwd: link, project: link }))
+    const { back, manager } = app({ repositoryIdentity: realRepositoryIdentity })
+    const id = back.state().panes[0]!.id
+    const fromPane = (await manager.paneProject(id))!
+    expect(fromPane?.project).toBe(link)
+    const other = join(same ? work : dir, 'other')
+    mkdirSync(other)
+    if (!same) initGit(other)
+    renameSync(link, link + '-old')
+    symlinkSync(other, link, 'dir')
+    await expect(manager.create({ agent: 'shell', cwd: link, fromPane, cols: 80, rows: 24 })).rejects.toThrow('can no longer confirm')
+    expect(spawned).toHaveLength(0)
   })
 
   it('saves the moved project with the new chat, so that chat continues after the next restart', async () => {

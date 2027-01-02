@@ -520,7 +520,7 @@ else if (!isFirst) {
       return { agents, problem }
     })
   )
-  handle('session:project', async (id) => (await s.paneProject(id))?.project ?? null)
+  handle('session:project', (id) => s.paneProject(id))
   handle('session:create', (opts) => s.create(opts))
   handle('session:list', () => s.list())
   handle('session:snapshot', (id) => s.snapshot(id))

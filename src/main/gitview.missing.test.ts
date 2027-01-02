@@ -101,7 +101,7 @@ it('does not blame Git when a folder returns between spawn and the folder check'
     return statSync(path)
   }))
   try {
-    await expect(gitOverview(repo)).rejects.toThrow('Git could not start. Try again.')
+    await expect(gitOverview(repo)).rejects.toThrow('Git could not start. Try again. If this keeps happening, check that Git is installed.')
   } finally {
     setGitFolderChecker(null)
   }
@@ -115,7 +115,7 @@ it('reports a failed start with an empty PATH', async () => {
   const saved = process.env['PATH']
   process.env['PATH'] = empty
   try {
-    await expect(gitOverview(repo)).rejects.toThrow('Git could not start. Try again.')
+    await expect(gitOverview(repo)).rejects.toThrow('Git could not start. Try again. If this keeps happening, check that Git is installed.')
   } finally {
     if (saved === undefined) delete process.env['PATH']
     else process.env['PATH'] = saved

@@ -15,6 +15,7 @@ import {
   Users,
   Workflow
 } from 'lucide-react'
+import type { PaneProject } from '@shared/types'
 import { agentDefinition } from '@shared/agents'
 import { LAYOUTS, getLayout, layoutFits, layoutFitReason, type LayoutDef, type LayoutId } from '@shared/layouts'
 import { useSessions } from '../../store/sessions'
@@ -155,16 +156,30 @@ function menuVersion(version: string): string {
 
 type SourcePane = { id: string; project?: string; cwd: string }
 
-function NewPaneMenuItems({ close, pane }: { close: () => void; pane?: SourcePane }): React.JSX.Element {
+function NewPaneMenuItems({ close, pane, starting, setStarting }: {
+  close: () => void
+  pane?: SourcePane
+  starting: boolean
+  setStarting: (value: boolean) => void
+}): React.JSX.Element {
   const preferredProject = pane?.project ?? pane?.cwd
-  const [verified, setVerified] = useState<string | null>(null)
+  // Undefined while looking, null when the open workspace should be shown instead.
+  const [verified, setVerified] = useState<PaneProject | null>()
   useEffect(() => {
     if (!pane) return
     let alive = true
-    void bridge.invoke('session:project', pane.id).then((project) => {
-      if (alive) setVerified(project)
-    }).catch(() => undefined)
-    return () => { alive = false }
+    const finish = (project: PaneProject | null): void => {
+      if (!alive) return
+      alive = false
+      clearTimeout(timer)
+      setVerified(project)
+    }
+    const timer = setTimeout(() => finish(null), 15_000)
+    void bridge.invoke('session:project', pane.id).then(finish, () => finish(null))
+    return () => {
+      alive = false
+      clearTimeout(timer)
+    }
   }, [pane?.id])
   const agents = useSessions((s) => s.agents)
   const sessions = useSessions((s) => s.sessions)
@@ -174,7 +189,7 @@ function NewPaneMenuItems({ close, pane }: { close: () => void; pane?: SourcePan
   const pickFolder = useSessions((s) => s.pickFolder)
   const [choice, setChoice] = useState<{ path: string } | null>(null)
   const folder = choice?.path
-  const starting = useRef(false)
+  const inFlight = useRef(false)
   const [isolate, setIsolate] = useState(false)
   const [showRecents, setShowRecents] = useState(false)
   const [missingFolders, setMissingFolders] = useState<Record<string, 'missing' | 'not-folder'>>({})
@@ -191,7 +206,8 @@ function NewPaneMenuItems({ close, pane }: { close: () => void; pane?: SourcePan
     ])
   ]
   const severalProjects = openProjects.length > 1
-  const target = folder ?? verified ?? projectRoot
+  const looking = pane && !choice && verified === undefined
+  const target = looking ? null : folder ?? verified?.project ?? projectRoot
   const allChoices = [...new Set([...openProjects, ...recents, ...(folder ? [folder] : [])])]
   const visibleChoices = [
     ...new Set([
@@ -209,21 +225,17 @@ function NewPaneMenuItems({ close, pane }: { close: () => void; pane?: SourcePan
   const checkedChoices = [...new Set([...visibleChoices, ...(showRecents ? hiddenRecents : [])])]
   const checkedKey = checkedChoices.filter((path) => path !== target).join('\0')
 
-  // A definitive answer is the only thing that changes a row: unknown keeps what is already known,
-  // so a path known missing never flickers back to ordinary while a recheck is still waiting.
+  // A timed-out check cannot confirm an old missing-folder warning.
   const noteFolderAnswer = useCallback((path: string, answer: 'folder' | 'missing' | 'not-folder' | 'unknown'): void => {
     setMissingFolders((now) => {
       if (answer === 'missing' || answer === 'not-folder') {
         if (now[path] === answer) return now
         return { ...now, [path]: answer }
       }
-      if (answer === 'folder') {
-        if (!(path in now)) return now
-        const next = { ...now }
-        delete next[path]
-        return next
-      }
-      return now
+      if (!(path in now)) return now
+      const next = { ...now }
+      delete next[path]
+      return next
     })
   }, [])
 
@@ -256,11 +268,16 @@ function NewPaneMenuItems({ close, pane }: { close: () => void; pane?: SourcePan
   }, [target, choice, noteFolderAnswer])
 
   const start = async (kind: Parameters<typeof createSession>[0]): Promise<void> => {
-    if (!target || starting.current) return
-    starting.current = true
-    const created = await createSession(kind, target, isolate, choice ? undefined : pane?.id)
-    starting.current = false
-    if (created) close()
+    if (!target || starting || inFlight.current) return
+    inFlight.current = true
+    setStarting(true)
+    const fromPane = choice ? undefined : verified ?? undefined
+    try {
+      if (await createSession(kind, target, isolate, fromPane)) close()
+    } finally {
+      inFlight.current = false
+      setStarting(false)
+    }
   }
 
   const projectChoice = (path: string): React.JSX.Element => {
@@ -316,9 +333,10 @@ function NewPaneMenuItems({ close, pane }: { close: () => void; pane?: SourcePan
     </>
   )
 
+  const action = isolate ? `Start an agent in a worktree of ${targetName}` : `Start an agent in ${targetName}`
   const agentSection = (
     <>
-      <MenuLabel>{isolate ? `Start an agent in a worktree of ${targetName}` : `Start an agent in ${targetName}`}</MenuLabel>
+      <MenuLabel>{starting ? 'Starting…' : looking ? "Looking for this pane's project…" : action}</MenuLabel>
       {targetGone && (
         <div data-testid="agent-folder-reason" className="px-2 pb-1 text-[11px] text-faint">
           {targetProblem === 'not-folder' ? 'not a folder' : 'not there'}
@@ -330,6 +348,7 @@ function NewPaneMenuItems({ close, pane }: { close: () => void; pane?: SourcePan
           icon={<AgentBadge kind={a.kind} size={18} />}
           label={a.name}
           hint={a.version ? menuVersion(a.version) : undefined}
+          disabled={starting || !target}
           onClick={() => start(a.kind)}
         />
       ))}
@@ -338,6 +357,7 @@ function NewPaneMenuItems({ close, pane }: { close: () => void; pane?: SourcePan
           icon={<AgentBadge kind="shell" size={18} />}
           label="Terminal"
           hint="your shell"
+          disabled={starting || !target}
           onClick={() => start('shell')}
         />
       )}
@@ -411,6 +431,8 @@ export function NewPaneMenu({
   buttonClassName?: string
   focusFallback?: () => HTMLElement | null
 }): React.JSX.Element {
+  // Keep the start locked even if the menu is closed and reopened.
+  const [starting, setStarting] = useState(false)
   return (
     <Popover
       align="end"
@@ -432,7 +454,7 @@ export function NewPaneMenu({
         )
       }
     >
-      {(close) => <NewPaneMenuItems close={close} pane={pane} />}
+      {(close) => <NewPaneMenuItems key={pane?.id} close={close} pane={pane} starting={starting} setStarting={setStarting} />}
     </Popover>
   )
 }

@@ -581,28 +581,34 @@ describe('a pane in a second project', () => {
 describe('pane project identity', () => {
   const options = { agent: 'gemini' as const, cols: 80, rows: 24 }
 
-  it('checks the pane project again at start when its link changed after opening the menu', async () => {
+  it.each(['removed', 'retargeted'])('refuses a start when the project folder is %s after lookup', async (change) => {
     const open = makeRepo('workspace')
     const other = makeRepo('other')
-    const link = join(temp(), 'linked')
-    symlinkSync(other, link, 'dir')
-    vi.stubEnv('REGATTA_WORKTREES_DIR', join(temp(), 'worktrees'))
-    const { manager } = setupManager(open, (path) => path === link ? 'echo link > marker' : 'echo workspace > marker')
-    const pane = await manager.create({ ...options, cwd: link, isolate: true })
-    await waitFor(() => spawned.length === 1)
-    const plus = { ...options, cwd: link, fromPane: pane.id }
-    expect((await manager.create(plus)).cwd).toBe(link)
+    const folder = join(temp(), 'project')
+    if (change === 'removed') renameSync(other, folder)
+    else symlinkSync(other, folder, 'dir')
+    const trees = join(temp(), 'worktrees')
+    vi.stubEnv('REGATTA_WORKTREES_DIR', trees)
+    const setup = vi.fn(() => 'echo ran > marker')
+    const { manager } = setupManager(open, setup)
+    const pane = await manager.create({ ...options, cwd: folder })
+    const fromPane = (await manager.paneProject(pane.id))!
+    expect(fromPane?.project).toBe(folder)
+    const plus = { ...options, cwd: folder, fromPane }
+    expect((await manager.create(plus)).cwd).toBe(folder)
+    await waitFor(() => spawned.length === 2)
 
-    const replacement = makeRepo('replacement')
-    renameSync(link, link + '-old')
-    symlinkSync(replacement, link, 'dir')
-    expect((await manager.create(plus)).cwd).toBe(open)
-    const next = await manager.create({ ...plus, isolate: true })
-    await waitFor(() => spawned.length === 4)
-    expect(readFileSync(join(next.cwd, 'README.md'), 'utf8')).toBe('workspace')
-    expect(readFileSync(join(next.cwd, 'marker'), 'utf8').trim()).toBe('workspace')
+    renameSync(folder, folder + '-old')
+    if (change === 'retargeted') symlinkSync(makeRepo('replacement'), folder, 'dir')
+    const reason = change === 'removed' ? 'is not there' : 'can no longer confirm'
+    await expect(manager.create({ ...plus, isolate: true })).rejects.toThrow(reason)
+    await expect(manager.create(plus)).rejects.toThrow(reason)
+    expect(manager.list()).toHaveLength(2)
+    expect(spawned).toHaveLength(2)
+    expect(existsSync(trees)).toBe(false)
+    expect(setup).not.toHaveBeenCalled()
     // Picking the same row explicitly is an instruction to use it.
-    expect((await manager.create({ ...options, cwd: link })).cwd).toBe(link)
+    if (change === 'retargeted') expect((await manager.create({ ...options, cwd: folder })).cwd).toBe(folder)
   }, 20_000)
 
   it('keeps the old pane and brief when a different repository takes its place', async () => {

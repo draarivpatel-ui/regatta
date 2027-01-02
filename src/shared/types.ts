@@ -164,14 +164,21 @@ export interface LimitInfo {
   resumeScheduled: boolean
 }
 
+export interface PaneProject {
+  id: string
+  project: string
+  folder: string
+  repository: string
+}
+
 export interface CreateSessionOptions {
   agent: AgentKind
   cols: number
   rows: number
   /** The folder the pane runs in. With `isolate`, the project folder the worktree is made from. */
   cwd?: string
-  /** The pane whose default project was used. Absent for an explicit folder choice. */
-  fromPane?: string
+  /** The pane and repository confirmed when the menu chose its default. */
+  fromPane?: PaneProject
   title?: string
   /** Extra arguments appended after the agent's defaults. */
   args?: string[]

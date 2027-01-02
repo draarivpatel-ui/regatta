@@ -9,7 +9,7 @@ import { spawn, type IPty } from '@lydell/node-pty'
 import { Terminal as HeadlessTerminal } from '@xterm/headless'
 import { isCustomAgentKind } from '../shared/agents'
 import type { EventChannels } from '../shared/ipc'
-import type { AgentKind, CreateSessionOptions, DetectedAgent, ForegroundProgram, LaunchSetOptions, LimitInfo, PaneNotice, SessionInfo, SessionState, SessionStatus, WorktreeInfo } from '../shared/types'
+import type { AgentKind, CreateSessionOptions, DetectedAgent, ForegroundProgram, LaunchSetOptions, LimitInfo, PaneNotice, PaneProject, SessionInfo, SessionState, SessionStatus, WorktreeInfo } from '../shared/types'
 import type { HookServer } from './hooks'
 import { CHOOSE_ARGS, isChatId, resumeArgs, type PaneList } from './saved-panes'
 import { runShell, tail } from './heats/checks'
@@ -23,6 +23,7 @@ const execFile = promisify(execFileCb)
 
 /** Names a shell can have at its prompt, as the system reports them. */
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'tcsh', 'nu', 'pwsh'])
+const UNCONFIRMED_PROJECT = 'Regatta can no longer confirm the project for this pane.'
 const SNAPSHOT_LIMIT = 512 * 1024
 const FLUSH_MS = 8
 /** How long the answer to a key must pause before it is sent. Programs often write one screen in two or three parts. */
@@ -343,7 +344,7 @@ export class SessionManager {
   }
 
   /** A saved path can now point to a different checkout. Ask again at start, even after showing the menu. */
-  async paneProject(id: string): Promise<{ project: string; repository: string } | null> {
+  async paneProject(id: string): Promise<PaneProject | null> {
     const live = this.sessions.get(id)
     const pane = live?.info ?? this.deps.panes?.list().find((slot) => !slot.live && slot.id === id)?.pane
     const identity = this.deps.repositoryIdentity
@@ -353,7 +354,9 @@ export class SessionManager {
     const repository = await identity(checkout)
     if (!repository || (live?.repository && !sameRepository(live.repository, repository))) return null
     if (project !== checkout && (await identity(project)) !== repository) return null
-    return { project, repository }
+    // Even two folders in the same repository can trade places behind a link.
+    const folder = folderId(project)
+    return folder ? { id, project, folder, repository } : null
   }
 
   /**
@@ -371,11 +374,13 @@ export class SessionManager {
     const id = returned?.id ?? randomUUID().slice(0, 8)
     const returning = typeof returned?.id === 'string'
     const chat = returning ? (returned.chat ?? null) : null
-    const source = opts.fromPane ? await this.paneProject(opts.fromPane) : null
-    const preferred = source && source.project === opts.cwd ? source : null
-    const requested = opts.fromPane ? (preferred?.project ?? this.deps.workspaceRoot()) : opts.cwd
-    const explicit = requested ? resolve(requested) : null
+    const explicit = opts.cwd ? resolve(opts.cwd) : null
     if (explicit && !isDirectory(explicit)) throw new Error(`The folder ${explicit} is not there.`)
+    const shown = opts.fromPane
+    const preferred = shown ? await this.paneProject(shown.id) : null
+    if (shown && (!preferred || preferred.project !== opts.cwd || preferred.folder !== shown.folder || preferred.repository !== shown.repository)) {
+      throw new Error(UNCONFIRMED_PROJECT)
+    }
     // A pane with a folder of its own does not need the project, which may be gone.
     const returnedProject = returning && returned?.project ? resolve(returned.project) : null
     const knownProject = (project ? resolve(project) : null) ?? returnedProject ?? preferred?.project
@@ -394,7 +399,7 @@ export class SessionManager {
     }
     const repository = returned?.checkedRepository ?? (this.deps.repositoryIdentity ? await this.deps.repositoryIdentity(cwd) : null)
     if (preferred && repository !== preferred.repository) {
-      throw new Error('The repository changed before the pane could start. Check the folder and try again.')
+      throw new Error(UNCONFIRMED_PROJECT)
     }
     if (returned && repository && this.deps.repositoryIdentity) {
       const projectRepository = belongsTo === cwd ? repository : await this.deps.repositoryIdentity(belongsTo)
