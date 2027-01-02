@@ -418,6 +418,26 @@ const COPILOT_TRUST_SCROLL_SHORT = `[Current] Sessions Issues Pull requests Gist
 │ ↑/↓ to navigate · pgup/pgdn to scroll · enter to select · esc to cancel                          │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯`
 
+// Copilot 1.0.129's color mode menu draws the key hints below the bottom frame.
+const COPILOT_THEME = `[Current] Sessions Issues Pull requests Gists
+ Defaults for future sessions: unchanged. ┃
+ ┃
+ ● MCP Servers reloaded: 0 servers connected ┃
+ ┃
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ Select a Color Mode                                                          │
+│ Color modes control Copilot's semantic colors.                               │
+│ ──────────────────────────────────────────────────────────────────────────── │
+│   1. Default                                                                 │
+│ ❯ 2. GitHub ✓                                                                │
+│   3. Dim                                                                     │
+│   4. Contrast                                                                │
+│   5. Colorblind                                                              │
+│                                                                              │
+│ GitHub Dark & Light theme                                                    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ ↑/↓ to navigate · enter to select · esc to cancel`
+
 // The permission menu of the real Copilot 1.0.129 capture, with Copilot's approval note on the frame row.
 const COPILOT_PERMISSION_CAPTURED = `╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ Probe permission prompt│
@@ -695,6 +715,10 @@ describe('open dialogs', () => {
       s.onScreen(screen)
       expect(s.get().state).toBe('waiting')
     }
+  })
+
+  it('copilot reads the color mode menu with its keys below the frame', () => {
+    expect(read('copilot', COPILOT_THEME)).toBe('waiting')
   })
 
   it.each([40, 50, 125])('copilot reads the account picker in a %i column pane', (width) => {

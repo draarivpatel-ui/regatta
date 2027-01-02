@@ -122,13 +122,14 @@ function copilotAccountPicker(rows: string[]): { rows: string[] } | null {
  * Copilot draws numbered choices inside its frame, with one pointer. The trust question, permission menus and
  * pickers share that shape; all of them wait for the person, whatever the exact choice words are. The return
  * is cut to the dialog itself: Copilot's input and status rows below it change while the same question waits.
- * A scrollable menu can show only its first choice.
+ * A scrollable menu can show only its first choice, and the theme menu puts the keys under the bottom frame.
  */
 function copilotNumberedDialog(rows: string[]): { rows: string[] } | null {
   const keys = copilotKeys(rows)
   if (!keys) return null
 
-  // The live dialog ends at its own bottom frame. A permission menu can leave Copilot's
+  // The live dialog usually ends at its own bottom frame after the keys. The color mode menu puts
+  // the keys under that frame instead, so both orders count. A permission menu can leave Copilot's
   // awaiting-approval status on the bottom row or just under it.
   let bottom = -1
   for (let i = keys.end + 1; i < rows.length; i++) {
@@ -138,13 +139,15 @@ function copilotNumberedDialog(rows: string[]): { rows: string[] } | null {
     }
     if (!FRAME.test(rows[i]!) && rows[i]!.trim() !== '') break
   }
+  if (bottom === -1 && keys.start > 0 && copilotBottomFrame(rows[keys.start - 1]!)) bottom = keys.start - 1
   if (bottom === -1) return null
 
+  const choicesEnd = bottom < keys.start ? bottom : keys.start
   let next = 0
   let count = 0
   let pointers = 0
   let first = -1
-  let i = keys.start - 1
+  let i = choicesEnd - 1
   while (i >= 0 && FRAME.test(rows[i]!)) i--
   for (; i >= 0; i--) {
     const choice = CHOICE.exec(unframed(rows[i]!))
@@ -174,16 +177,23 @@ function copilotNumberedDialog(rows: string[]): { rows: string[] } | null {
       break
     }
   }
+  const interfaceRow = (index: number): boolean => index < keys.start || index > keys.end
   if (inputAt !== -1) {
     // Copilot leaves at most two interface rows (the sign-in line and the folder line) above its input box.
     // In a narrow pane those rows wrap. A signed-out trust question is before the first turn, so when those
     // rows begin with its sign-in line they are still its chrome however often they wrapped. Output before
     // them means that the question was answered. Any other question keeps the two-row rule: more rows are
     // output and the frame is only what an answer left behind.
-    const between = rows.slice(bottom + 1, inputAt).filter((row) => row.trim() !== '' && !FRAME.test(row))
+    const between = rows
+      .slice(bottom + 1, inputAt)
+      .filter((row, at) => interfaceRow(bottom + 1 + at) && row.trim() !== '' && !FRAME.test(row))
     const signedOutTrust = trust && copilotCompact(between.join('')).toLowerCase().startsWith('pleaseuse/logintosignintousecopilot')
     if (!signedOutTrust && between.length > 2) return null
-  } else if (!rows.slice(bottom + 1).every((row) => row.trim() === '' || FRAME.test(row) || unframed(row).includes('awaiting approval'))) {
+  } else if (
+    !rows
+      .slice(bottom + 1)
+      .every((row, at) => !interfaceRow(bottom + 1 + at) || row.trim() === '' || FRAME.test(row) || unframed(row).includes('awaiting approval'))
+  ) {
     return null
   }
 
@@ -197,6 +207,7 @@ function copilotNumberedDialog(rows: string[]): { rows: string[] } | null {
   const cut = rows.slice(top, bottom + 1)
   const frameEnd = /^[\s\u2500-\u257f█▀▄]+/u.exec(rows[bottom]!)?.[0].trimEnd()
   if (frameEnd) cut[cut.length - 1] = frameEnd
+  if (keys.start > bottom) cut.push(...rows.slice(keys.start, keys.end + 1))
   return { rows: cut }
 }
 
